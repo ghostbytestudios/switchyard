@@ -39,3 +39,24 @@ jobs:
       - name: Unit and integration tests
         run: npm test
       - run: npm run build
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Build, lint and test Rust crates
+        run: |
+          set -euo pipefail
+          found=0
+          while IFS= read -r manifest; do
+            found=1
+            echo "::group::$manifest"
+            cargo fmt --manifest-path "$manifest" --all --check
+            cargo clippy --manifest-path "$manifest" --all-targets --locked -- -D warnings
+            cargo test --manifest-path "$manifest" --locked
+            echo "::endgroup::"
+          done < <(find backend -name Cargo.toml -not -path '*/target/*' | sort)
+          test "$found" = 1

@@ -1,0 +1,45 @@
+{
+  "cases": [
+    {
+      "name": "anthropic-key",
+      "plaintext": "sk-ant-api03-RUSTSEALEDEXAMPLE-0001",
+      "sealed": {
+        "ct": "6OVSTzaDAmuoGlEARrlqmMRaGD86CfspPCeSio0YHMuo/mM=",
+        "epk": "MCowBQYDK2VuAyEAsLLLM3yrvi+t0oVxvvcHb09g3H6jKJNV5+Ql8b9KHFA=",
+        "iv": "jNPjdUR2gbuicwoJ",
+        "tag": "WotqrYgSBetHSqmWTeEyFw==",
+        "v": 1
+      },
+      "tenantId": "tenant-a"
+    },
+    {
+      "name": "openai-key",
+      "plaintext": "sk-proj-RUSTSEALEDEXAMPLE000002",
+      "sealed": {
+        "ct": "R8auDUGtFhhap3rXd7xGI1umQyH7vDVn5thTHIwJvA==",
+        "epk": "MCowBQYDK2VuAyEAMgjp3el+aIT3lSl8A+rqMQDEGaAvIZFRpwykuD+SNzY=",
+        "iv": "DGrAjLxkKKMXZhg2",
+        "tag": "UTPWMTBtGNMKoXHlFommTA==",
+        "v": 1
+      },
+      "tenantId": "tenant-b"
+    },
+    {
+      "name": "unicode",
+      "plaintext": "schlüssel-🔑-значение",
+      "sealed": {
+        "ct": "7VEQmiGYIGJmPZF+NRAuax4ELPyiq/fVqnyedV15k5U=",
+        "epk": "MCowBQYDK2VuAyEATyzMOMtBFR6F9a9LpdWF2uwj/wQzfvKy18b+fk5eF0M=",
+        "iv": "I83q6gsAU+kXpPv1",
+        "tag": "jLqLREts9xxDZdAv5asWAg==",
+        "v": 1
+      },
+      "tenantId": "tenant-c"
+    }
+  ],
+  "privateKey": "MC4CAQAwBQYDK2VuBCIEIDh5hVMbEI6AiJxXC0XviMB5YuOvzfBxxgp/IF3PWS9s",
+  "publicKey": "MCowBQYDK2VuAyEAv2QVSJTm/M6F7V16/uv+WDwkUroBcTPj8iILXEwaMXM=",
+  "scheme": "switchyard-keyvault-v1",
+  "sealedBy": "rust",
+  "wrongTenant": "tenant-wrong"
+}
