@@ -5,6 +5,7 @@ import type { TenantTx } from './client';
 export const RUN_EXECUTE = 'run.execute';
 export const RUN_DEAD = 'run.execute.dead';
 export const WORKFLOW_SCHEDULE = 'workflow.schedule';
+export const RUN_CANCEL_CHANNEL = 'switchyard_run_cancel';
 
 export type RunJob = { tenantId: string; runId: string };
 export type ScheduleJob = { tenantId: string; workflowId: string };

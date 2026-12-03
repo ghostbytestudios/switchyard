@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { createDb, createBoss, queueDepth, useBoss } from '@switchyard/db';
 import { registerByokProviders } from '@switchyard/providers';
+import { stopCancelListener } from './cancellation';
 import { createHandlers, WORKER_QUEUES } from './handlers';
 
 registerByokProviders();
@@ -35,6 +36,7 @@ async function shutdown() {
   stopping = true;
   server.close();
   await boss.stop({ graceful: true, close: true, timeout: 60_000 });
+  await stopCancelListener();
   await pool.end();
   process.exit(0);
 }

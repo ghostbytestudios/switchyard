@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
-import { and, asc, desc, eq, gt } from 'drizzle-orm';
-import { enqueueRun, schema, type Db, type ScheduleJob } from '@switchyard/db';
+import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
+import { enqueueRun, RUN_CANCEL_CHANNEL, schema, type Db, type ScheduleJob } from '@switchyard/db';
 import { chaosSettings, runRequest, type StoredRunEvent } from '@switchyard/shared';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
 
@@ -105,6 +105,7 @@ export async function cancelRun(ctx: Ctx, runId: string) {
     if (!run) throw new ApiError(404, 'Run not found.');
     if (!['queued', 'running', 'waiting'].includes(run.status)) throw new ApiError(409, `The run already ${run.status}.`);
     await t.update(schema.runs).set({ status: 'cancelled', finishedAt: new Date() }).where(eq(schema.runs.id, runId));
+    await t.execute(sql`select pg_notify(${RUN_CANCEL_CHANNEL}, ${runId})`);
     await audit(t, ctx, 'run.cancelled', runId);
   });
 }

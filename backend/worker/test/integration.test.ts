@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   ApiError,
+  cancelRun,
   createApiKey,
   createFromTemplate,
   ctxFor,
@@ -36,6 +37,7 @@ import {
   type ScheduleJob,
 } from '@switchyard/db';
 import { createHandlers } from '../src/handlers';
+import { stopCancelListener } from '../src/cancellation';
 
 const url = process.env.DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -46,6 +48,7 @@ suite('backend against Postgres', () => {
   let globex: Ctx;
   let approver: Ctx;
   let triageId: string;
+  let incidentId: string;
 
   beforeAll(async () => {
     acme = ctxFor(db, await sessionFor(db, 'demo@switchyard.dev', 'acme'));
@@ -53,10 +56,12 @@ suite('backend against Postgres', () => {
     approver = ctxFor(db, await sessionFor(db, 'approver@switchyard.dev', 'acme'));
     const wfs = await listWorkflows(acme);
     triageId = wfs.find((w) => w.name === 'Support ticket triage')!.id;
+    incidentId = wfs.find((w) => w.name === 'Incident summary')!.id;
   });
 
   afterAll(async () => {
     await stopBoss();
+    await stopCancelListener();
     await pool.end();
   });
 
@@ -184,6 +189,29 @@ suite('backend against Postgres', () => {
       const events = await listRunEvents(acme, run.id);
       expect(events.some((e) => e.type === 'loop.revise')).toBe(true);
       expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i + 1));
+    });
+  });
+
+  describe('cancellation', () => {
+    it('aborts a running run when a cancel is notified', async () => {
+      const run = await startRun(acme, incidentId, {
+        input: { text: 'A long incident with repeated 502 errors' },
+        seed: 4812,
+        chaos: { failureRate: 0, malformedRate: 0, latencyMs: [400, 700] },
+      });
+      const boss = await getBoss();
+      const [job] = await boss.fetch<RunJob>(RUN_EXECUTE);
+      expect(job?.data.runId).toBe(run.id);
+      await boss.complete(RUN_EXECUTE, job!.id);
+
+      const running = handlers.run([job!]);
+      await new Promise((r) => setTimeout(r, 200));
+      await cancelRun(acme, run.id);
+      await running;
+
+      expect((await getRun(acme, run.id)).status).toBe('cancelled');
+      const events = await listRunEvents(acme, run.id);
+      expect(events.at(-1)).toMatchObject({ type: 'run.completed', status: 'cancelled' });
     });
   });
 
