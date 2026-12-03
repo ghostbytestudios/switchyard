@@ -6,11 +6,6 @@ import type { RunView } from '@/lib/run-state';
 
 const NODE_HEIGHT = 56;
 
-/**
- * The signature view: each node's timing bars sit level with the node, so the
- * graph and the run trace read as one picture. Follows the canvas's pan and
- * zoom through the shared viewport.
- */
 export function TimelineLane({ nodes, positions, view }: { nodes: WorkflowNode[]; positions: Record<string, { y: number }>; view: RunView }) {
   const { y: vy, zoom } = useViewport();
   const span = Math.max(view.t, 1000) * 1.15;

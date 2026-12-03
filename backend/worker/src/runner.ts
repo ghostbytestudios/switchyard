@@ -15,11 +15,6 @@ import type { ModelProvider, RunEvent } from '@switchyard/shared';
 
 const tools = createToolRegistry(builtinTools);
 
-/**
- * Executes (or resumes) one run: load it, stream its events into run_events,
- * save the snapshot. Each database write is its own short tenant-scoped
- * transaction, so the frontend sees events while the run is still going.
- */
 export async function processRun(db: Db, tenantId: string, runId: string) {
   const loaded = await withTenant(db, tenantId, async (t) => {
     const [run] = await t.select().from(schema.runs).where(eq(schema.runs.id, runId));
@@ -40,7 +35,6 @@ export async function processRun(db: Db, tenantId: string, runId: string) {
     t.update(schema.runs).set({ status: 'running', startedAt: run.startedAt ?? new Date() }).where(eq(schema.runs.id, runId)),
   );
 
-  // ---- event persistence: buffered, token chunks merged per flush ----------
   let seq = loaded.lastSeq;
   let buffer: RunEvent[] = [];
   let flushing: Promise<void> = Promise.resolve();
@@ -67,7 +61,6 @@ export async function processRun(db: Db, tenantId: string, runId: string) {
   };
   const flushTimer = setInterval(() => void flush(), 150);
 
-  // ---- cancellation: the API marks the run cancelled; we notice and abort --
   const controller = new AbortController();
   const cancelPoll = setInterval(async () => {
     const [row] = await withTenant(db, tenantId, (t) =>
@@ -128,7 +121,6 @@ export async function processRun(db: Db, tenantId: string, runId: string) {
   }
 }
 
-/** Opens tenant model keys referenced by the graph. Plaintext stays in this process. */
 async function preloadProviderKeys(
   db: Db,
   tenantId: string,
@@ -151,7 +143,6 @@ async function preloadProviderKeys(
   }
 }
 
-/** Consecutive token chunks from the same node become one stored event. */
 export function mergeTokens(events: RunEvent[]): RunEvent[] {
   const out: RunEvent[] = [];
   for (const e of events) {

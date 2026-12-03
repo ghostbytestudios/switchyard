@@ -10,22 +10,8 @@ import {
   type KeyObject,
 } from 'node:crypto';
 
-/**
- * Sealed-box encryption for tenants' model API keys (bring your own key).
- *
- * The web tier only holds the PUBLIC key: it can seal a key when a user saves
- * it, but it can never open one. Only the worker holds the PRIVATE key, and it
- * opens a sealed key in memory right before calling the model provider.
- *
- *   X25519 (ephemeral) + HKDF-SHA256 -> AES-256-GCM
- *
- * The tenant id is bound in as additional authenticated data, so a sealed key
- * copied into another tenant's row fails to open.
- */
-
 export type SealedSecret = {
   v: 1;
-  /** Ephemeral public key, base64 DER (SPKI). */
   epk: string;
   iv: string;
   ct: string;
@@ -85,14 +71,12 @@ export function open(sealed: SealedSecret, privateKey: KeyObject, tenantId: stri
   return Buffer.concat([decipher.update(Buffer.from(sealed.ct, 'base64')), decipher.final()]).toString('utf8');
 }
 
-/** What the UI may show about a stored key: never the key itself. */
 export function maskKey(plaintext: string): string {
   const tail = plaintext.slice(-4);
   const head = plaintext.slice(0, Math.min(7, Math.max(0, plaintext.length - 8)));
   return `${head}…${tail}`;
 }
 
-/** Patterns that must never appear in logs, events or error messages. */
 export const SECRET_PATTERNS = [/sk-ant-[A-Za-z0-9_-]{10,}/, /sk-(proj-)?[A-Za-z0-9]{20,}/];
 
 export function redact(text: string): string {

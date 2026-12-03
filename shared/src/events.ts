@@ -1,9 +1,3 @@
-/**
- * Everything that happens during a run is an event. The worker stores events
- * in `run_events`; the frontend streams them over SSE and rebuilds the graph
- * status, timeline and output from them. Times are ms since the run started.
- */
-
 export type NodeStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'waiting';
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
 
@@ -23,5 +17,4 @@ export type RunEventBody =
 
 export type RunEvent = RunEventBody & { t: number };
 
-/** An event as stored and streamed, with its database id and sequence number. */
 export type StoredRunEvent = RunEvent & { id: number; seq: number };

@@ -2,15 +2,6 @@ import type { ModelProvider } from '@switchyard/shared';
 
 export { createSimulatedProvider, type SimulatedOptions } from './simulated';
 
-/**
- * Bring-your-own-key providers plug in here. The worker decrypts a tenant's
- * key (backend/keyvault) and passes it to one of these factories; the key
- * never leaves the worker process.
- *
- * Each adapter translates its vendor's streaming and tool-call format into
- * the StreamEvent shape in shared/src/provider.ts. Not implemented yet: the
- * simulated provider covers the demo, and the interface is the contract.
- */
 export type ByokFactory = (apiKey: string, model: string) => ModelProvider;
 
 export const byokProviders: Record<string, ByokFactory> = {};

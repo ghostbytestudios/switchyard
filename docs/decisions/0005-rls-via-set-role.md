@@ -3,10 +3,20 @@
 **Status:** accepted
 
 ## Context
-Filtering by `tenant_id` in application code fails open: one missed `where` leaks another workspace's data. Neon gives one owner role per database, and table owners bypass RLS unless it is forced.
+
+A `tenant_id` filter in application code is not safe. If one query does not have the `where` clause, the query shows data from a different workspace.
+
+Neon gives one owner role for each database. Row-level security (RLS) does not apply to the table owner, unless the table forces it.
 
 ## Decision
-A non-owner role, `switchyard_app`, with grants on tenant tables and `tenant_isolation` policies keyed on `app_tenant()`. Each tenant transaction runs `set local role switchyard_app` and sets `app.tenant_id` locally. The owner connection is used only for migrations, seeding, session lookup and the queue.
+
+- Make a role that is not the owner: `switchyard_app`. Give it grants on the tenant tables.
+- Add `tenant_isolation` policies that use `app_tenant()`.
+- In each tenant transaction, run `set local role switchyard_app` and set `app.tenant_id` with `set local`.
+- Use the owner connection only for migrations, seeding, session lookup and the queue.
 
 ## Consequences
-A query without a tenant returns nothing instead of everything. `set local` scopes both settings to the transaction, so pooled connections can't leak a tenant. Integration tests prove that one workspace can't read or write another's rows.
+
+- A query without a tenant gives no rows. It does not give all rows.
+- `set local` keeps the two settings in the transaction. Thus a pooled connection does not keep a tenant for the next transaction.
+- The integration tests show that a workspace cannot read or write the rows of a different workspace.

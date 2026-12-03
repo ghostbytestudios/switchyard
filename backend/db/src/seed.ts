@@ -3,11 +3,6 @@ import { incidentSummary, supportTriage, type WorkflowTemplate } from '@switchya
 import { createDb } from './client';
 import { memberships, tenants, users, variables, workflows, workflowVersions } from './schema';
 
-/**
- * Demo data: two workspaces (so tenant isolation can be shown), a demo user
- * who belongs to both, and an approver. Safe to run more than once.
- * Runs as the owner connection, which row-level security does not restrict.
- */
 const { db, pool } = createDb();
 
 async function upsertUser(email: string, name: string) {

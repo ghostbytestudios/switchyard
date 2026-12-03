@@ -1,9 +1,3 @@
-/**
- * Every model, simulated or real, sits behind this interface. Adding a real
- * provider (bring your own key) means writing one more adapter; the engine
- * never knows which one it is talking to.
- */
-
 export type ChatMessage =
   | { role: 'user'; content: string }
   | { role: 'assistant'; content: string; toolCalls?: ToolCall[] }
@@ -18,7 +12,6 @@ export type GenerateRequest = {
   system: string;
   messages: ChatMessage[];
   tools: ToolSpec[];
-  /** Deterministic seed for this call. Real providers ignore it. */
   seed?: number;
   signal?: AbortSignal;
 };
@@ -34,7 +27,6 @@ export interface ModelProvider {
   generate(req: GenerateRequest): AsyncIterable<StreamEvent>;
 }
 
-/** Thrown by providers for failures worth retrying (rate limits, 5xx, timeouts). */
 export class RetryableError extends Error {
   readonly code: string;
   constructor(message: string, code: string) {
