@@ -10,11 +10,6 @@ function reducer(state: RunView, action: Action): RunView {
   return action.type === 'reset' ? emptyRun() : applyEvent(state, action.event);
 }
 
-/**
- * Streams a run's events over SSE. The server closes each stream after a few
- * seconds (serverless functions are short-lived); EventSource reconnects with
- * Last-Event-ID and picks up where it left off, so nothing is missed.
- */
 export function useRun(runId: string | null): RunView {
   const [view, dispatch] = useReducer(reducer, undefined, emptyRun);
 

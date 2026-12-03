@@ -1,13 +1,5 @@
 import type { ToolSpec } from '@switchyard/shared';
 
-/**
- * Tools are real, deterministic code. Only the model is simulated: an agent
- * decides to call a tool, and the engine actually runs it.
- *
- * The built-in tools read demo fixtures. A real deployment would swap these
- * for tenant-scoped database queries or HTTP calls.
- */
-
 export type ToolContext = { tenantId?: string; signal?: AbortSignal };
 
 export type ToolDef = ToolSpec & {

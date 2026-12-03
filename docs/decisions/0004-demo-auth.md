@@ -3,10 +3,14 @@
 **Status:** accepted, temporary
 
 ## Context
-The interesting parts are tenancy, roles and the run engine. A full auth integration would delay those and add a third-party dependency to the demo.
+
+The important parts of the project are tenancy, roles and the run engine. A full auth integration makes these parts late. It also adds a third-party dependency to the demo.
 
 ## Decision
-The server acts as `DEMO_USER_EMAIL`. An httpOnly cookie (`sy_ws`) picks the active workspace, and membership is checked on every request, so roles and row-level security behave exactly as they would with real users.
+
+The server acts as the user in `DEMO_USER_EMAIL`. An httpOnly cookie (`sy_ws`) selects the active workspace. The server checks the membership on each request. Thus roles and row-level security work as they do with real users.
 
 ## Consequences
-Anyone with the URL is the demo user, which is fine for a portfolio demo. Real auth (Auth.js or a hosted provider) replaces `getSession` in `frontend/src/lib/server.ts` and nothing else.
+
+- Each person with the URL is the demo user. This is satisfactory for a portfolio demo.
+- Real auth, for example Auth.js or a hosted provider, replaces `getSession` in `frontend/src/lib/server.ts`. No other code changes.

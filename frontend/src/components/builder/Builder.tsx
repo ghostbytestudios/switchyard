@@ -43,13 +43,11 @@ function BuilderInner({ workflowId, graph, sampleInput, latestRunId, canRun, can
   const [chaos, setChaos] = useState<ChaosForm>({ failureRate: 0.1, malformedRate: 0.05, maxLatency: 900, seed: 4812 });
   const [error, setError] = useState<string>();
   const [engine, setEngine] = useState<Engine>('checking');
-  // React Flow owns layout (position, measured size, selection); run status is merged in on render.
   const [layout, setLayout] = useState<(SyNode | NoteNode)[]>(() =>
     graph.nodes.map((node) => ({ id: node.id, type: node.type === 'note' ? 'note' : 'sy', position: node.position, data: { node } }) as SyNode | NoteNode),
   );
   const positions = useMemo(() => Object.fromEntries(layout.map((n) => [n.id, n.position])), [layout]);
 
-  // Wake the worker (it sleeps on free hosting) as soon as the builder opens.
   useEffect(() => {
     let cancelled = false;
     (async () => {

@@ -62,6 +62,14 @@ select set_config('app.tenant_id', $1, true);
 
 `switchyard_app` does not own the tables and does not have `BYPASSRLS`. Thus the `tenant_isolation` policies apply. If the code does not set the tenant, `app_tenant()` is null and no row matches. See [ADR 0005](decisions/0005-rls-via-set-role.md).
 
+The migration `infra/db/migrations/0002_rls.sql` defines these rules:
+
+| Table | Rule for `switchyard_app` |
+| --- | --- |
+| Tables with `tenant_id` | Read and write only the rows of the current tenant |
+| `tenants` | Read and update only the current tenant |
+| `users` | Read only the users that are members of the current tenant |
+
 The same policy method protects `pgboss.job_common` and `pgboss.schedule`. A tenant transaction can only add jobs and schedules for its own tenant.
 
 The `memberships` table holds the roles: owner, editor, approver and viewer. `requireRole` in `backend/api/src/context.ts` checks the role before each write. Each write adds an `audit_log` row.
