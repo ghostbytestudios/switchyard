@@ -12,13 +12,23 @@ import {
 } from '@switchyard/engine';
 import { loadPrivateKey, open, redact, type SealedSecret } from '@switchyard/keyvault';
 import type { ModelProvider, RunEvent } from '@switchyard/shared';
+import { watchCancel } from './cancellation';
+import { emitTimings, mark, newTimings, since } from './metrics';
 
 const tools = createToolRegistry(builtinTools);
 
+const FLUSH_MS = Number(process.env.WORKER_FLUSH_MS ?? 300);
+
 export async function processRun(db: Db, tenantId: string, runId: string) {
+  const timings = newTimings();
+  const runStart = mark();
+
+  const loadStart = mark();
+  timings.txCount += 1;
   const loaded = await withTenant(db, tenantId, async (t) => {
     const [run] = await t.select().from(schema.runs).where(eq(schema.runs.id, runId));
     if (!run) return null;
+    if (run.status === 'cancelled' || run.status === 'succeeded') return { skip: true as const };
     const [version] = await t.select().from(schema.workflowVersions).where(eq(schema.workflowVersions.id, run.versionId));
     const approvalRows = await t.select().from(schema.approvals).where(eq(schema.approvals.runId, runId));
     const vars = await t.select().from(schema.variables);
@@ -26,52 +36,66 @@ export async function processRun(db: Db, tenantId: string, runId: string) {
       .select({ lastSeq: max(schema.runEvents.seq) })
       .from(schema.runEvents)
       .where(eq(schema.runEvents.runId, runId));
+    await t
+      .update(schema.runs)
+      .set({ status: 'running', startedAt: run.startedAt ?? new Date() })
+      .where(eq(schema.runs.id, runId));
     return { run, version: version!, approvalRows, vars, lastSeq: lastSeq ?? 0 };
   });
-  if (!loaded || loaded.run.status === 'cancelled' || loaded.run.status === 'succeeded') return;
+  timings.loadMs = since(loadStart);
+  if (!loaded || 'skip' in loaded) return;
   const { run, version, approvalRows, vars } = loaded;
 
-  await withTenant(db, tenantId, (t) =>
-    t.update(schema.runs).set({ status: 'running', startedAt: run.startedAt ?? new Date() }).where(eq(schema.runs.id, runId)),
-  );
-
   let seq = loaded.lastSeq;
+  const toRow = (e: RunEvent) => ({
+    tenantId,
+    runId,
+    seq: ++seq,
+    type: e.type,
+    nodeId: 'nodeId' in e ? e.nodeId : null,
+    t: e.t,
+    body: JSON.parse(redact(JSON.stringify(e))) as RunEvent,
+  });
+
   let buffer: RunEvent[] = [];
   let flushing: Promise<void> = Promise.resolve();
   const flush = () => {
     const batch = mergeTokens(buffer);
     buffer = [];
     if (batch.length === 0) return flushing;
-    flushing = flushing.then(() =>
-      withTenant(db, tenantId, async (t) => {
-        await t.insert(schema.runEvents).values(
-          batch.map((e) => ({
-            tenantId,
-            runId,
-            seq: ++seq,
-            type: e.type,
-            nodeId: 'nodeId' in e ? e.nodeId : null,
-            t: e.t,
-            body: JSON.parse(redact(JSON.stringify(e))) as RunEvent,
-          })),
-        );
-      }),
-    );
+    timings.eventCount += batch.length;
+    flushing = flushing.then(async () => {
+      const flushStart = mark();
+      timings.txCount += 1;
+      try {
+        await withTenant(db, tenantId, async (t) => {
+          await t.insert(schema.runEvents).values(batch.map(toRow));
+        });
+      } finally {
+        timings.flushMs += since(flushStart);
+        timings.flushCount += 1;
+      }
+    });
     return flushing;
   };
-  const flushTimer = setInterval(() => void flush(), 150);
+  const flushTimer = setInterval(() => void flush(), FLUSH_MS);
 
   const controller = new AbortController();
-  const cancelPoll = setInterval(async () => {
-    const [row] = await withTenant(db, tenantId, (t) =>
-      t.select({ status: schema.runs.status }).from(schema.runs).where(eq(schema.runs.id, runId)),
-    );
-    if (row?.status === 'cancelled') controller.abort(new Error('Run cancelled'));
-  }, 1000);
+  const unwatch = await watchCancel(runId, controller);
+
+  let providerMs = 0;
+  const timedSleep = async (ms: number, signal?: AbortSignal) => {
+    const sleepStart = mark();
+    try {
+      await sleepAbortable(ms, signal);
+    } finally {
+      providerMs += since(sleepStart);
+    }
+  };
 
   const providerKeys = new Map<string, ModelProvider>();
   const providerFor = (model: string): ModelProvider => {
-    if (model === 'simulated') return createSimulatedProvider({ chaos: run.chaos, sleep: sleepAbortable });
+    if (model === 'simulated') return createSimulatedProvider({ chaos: run.chaos, sleep: timedSleep });
     const cached = providerKeys.get(model);
     if (cached) return cached;
     throw new ProviderNotConfiguredError(model);
@@ -79,6 +103,7 @@ export async function processRun(db: Db, tenantId: string, runId: string) {
   await preloadProviderKeys(db, tenantId, version.graph, providerKeys);
 
   try {
+    const engineStart = mark();
     const result = await executeRun({
       graph: version.graph,
       input: run.input,
@@ -95,10 +120,22 @@ export async function processRun(db: Db, tenantId: string, runId: string) {
         buffer.push(e);
       },
     });
+    timings.engineMs = since(engineStart);
+
     clearInterval(flushTimer);
-    await flush();
-    await withTenant(db, tenantId, (t) =>
-      t
+    await flushing;
+    const finalBatch = mergeTokens(buffer);
+    buffer = [];
+
+    const finalizeStart = mark();
+    timings.txCount += 1;
+    await withTenant(db, tenantId, async (t) => {
+      if (finalBatch.length > 0) {
+        timings.eventCount += finalBatch.length;
+        await t.insert(schema.runEvents).values(finalBatch.map(toRow));
+        timings.flushCount += 1;
+      }
+      await t
         .update(schema.runs)
         .set({
           status: result.status,
@@ -109,13 +146,17 @@ export async function processRun(db: Db, tenantId: string, runId: string) {
           costUsd: String(result.costUsd),
           finishedAt: result.status === 'waiting' ? null : new Date(),
         })
-        .where(eq(schema.runs.id, runId)),
-    );
+        .where(eq(schema.runs.id, runId));
+    });
+    timings.statusMs += since(finalizeStart);
     return result.status;
   } finally {
     clearInterval(flushTimer);
-    clearInterval(cancelPoll);
+    unwatch();
     await flush().catch(() => {});
+    timings.providerMs = providerMs;
+    timings.totalMs = since(runStart);
+    emitTimings(runId, timings);
   }
 }
 
