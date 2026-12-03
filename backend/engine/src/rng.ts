@@ -1,4 +1,3 @@
-/** Small seeded PRNG (mulberry32). Same seed, same sequence, on every machine. */
 export type Rng = () => number;
 
 export function mulberry32(seed: number): Rng {
@@ -12,10 +11,6 @@ export function mulberry32(seed: number): Rng {
   };
 }
 
-/**
- * Derive a seed for one node attempt. Each node gets its own stream, so the
- * order in which parallel branches finish never changes what they produce.
- */
 export function deriveSeed(seed: number, ...parts: (string | number)[]): number {
   let h = (seed ^ 0x811c9dc5) >>> 0;
   for (const ch of parts.join('|')) {

@@ -5,7 +5,6 @@ import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
 type Props = {
   session: Session;
-  /** Breadcrumb trail after "Workflows"; the last item is the page title. */
   title?: React.ReactNode;
   actions?: React.ReactNode;
   children: React.ReactNode;

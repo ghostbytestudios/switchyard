@@ -5,15 +5,9 @@ type Params = { params: Promise<{ id: string }> };
 
 export const dynamic = 'force-dynamic';
 
-/** How long one stream stays open. Short, because serverless functions are. */
 const STREAM_MS = 20_000;
 const POLL_MS = 350;
 
-/**
- * Server-sent events for a run. Reads new rows from run_events and forwards
- * them. The browser's EventSource reconnects with Last-Event-ID when this
- * stream ends, so a run of any length streams across several short requests.
- */
 export const GET = route(async (req: Request, { params }: Params) => {
   const ctx = await getCtx();
   const { id } = await params;

@@ -1,13 +1,3 @@
-/**
- * Resolves {{ ... }} references in node config strings.
- *
- * - A string that is exactly one reference returns the raw value, so
- *   "{{ nodes.crm.output }}" can pass an object to a tool.
- * - Anything else interpolates, turning objects into JSON.
- * - Unknown paths resolve to undefined / empty string, never throw: a skipped
- *   branch simply has no output.
- */
-
 export type TemplateScope = {
   $input: unknown;
   $state: Record<string, unknown>;
@@ -44,7 +34,6 @@ export function resolveString(template: string, scope: TemplateScope): string {
   return stringify(resolveTemplate(template, scope));
 }
 
-/** Every node id a template refers to through nodes.<id>; used for validation. */
 export function referencedNodes(template: string): string[] {
   const ids: string[] = [];
   for (const match of template.matchAll(REF)) {

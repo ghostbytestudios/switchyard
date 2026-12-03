@@ -1,6 +1,3 @@
--- Core schema. Every table that holds tenant data carries tenant_id, and
--- 0002_rls.sql locks those tables to the tenant set for the transaction.
-
 create table tenants (
   id uuid primary key default gen_random_uuid(),
   name text not null,
@@ -92,7 +89,6 @@ create table approvals (
   primary key (run_id, node_id)
 );
 
--- Workspace variables, referenced in node settings as {{ $vars.key }}.
 create table variables (
   tenant_id uuid not null references tenants(id) on delete cascade,
   key text not null check (key ~ '^[a-z][a-z0-9_]{0,39}$'),
@@ -100,7 +96,6 @@ create table variables (
   primary key (tenant_id, key)
 );
 
--- Bring-your-own-key model credentials, sealed with backend/keyvault.
 create table provider_keys (
   id uuid primary key default gen_random_uuid(),
   tenant_id uuid not null references tenants(id) on delete cascade,
@@ -112,7 +107,6 @@ create table provider_keys (
   created_at timestamptz not null default now()
 );
 
--- Workspace API keys for webhook triggers. Only a SHA-256 hash is stored.
 create table api_keys (
   id uuid primary key default gen_random_uuid(),
   tenant_id uuid not null references tenants(id) on delete cascade,
@@ -135,7 +129,6 @@ create table audit_log (
 );
 create index on audit_log (tenant_id, at desc);
 
--- Job queue. Claimed with FOR UPDATE SKIP LOCKED (backend/db/src/queue.ts).
 create table jobs (
   id bigserial primary key,
   tenant_id uuid not null references tenants(id) on delete cascade,

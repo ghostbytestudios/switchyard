@@ -7,15 +7,6 @@ import {
 } from '@switchyard/shared';
 import { between, mulberry32, type Rng } from '../rng';
 
-/**
- * A model that is not a model. It answers in character for a few personas,
- * calls tools the way a real model would, streams tokens, reports usage, and
- * fails on purpose when chaos settings ask it to.
- *
- * Given the same seed it produces the same run every time, which makes runs
- * replayable and the engine testable.
- */
-
 export type SimulatedOptions = {
   chaos: ChaosSettings;
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -103,7 +94,6 @@ function compose(persona: string, req: GenerateRequest, rng: Rng): string {
   }
 }
 
-/** The first {...} block inside a prompt, e.g. a customer record a template pasted in. */
 function embeddedJson(s: string): unknown {
   const start = s.indexOf('{');
   const end = s.lastIndexOf('}');
@@ -115,7 +105,6 @@ function embeddedJson(s: string): unknown {
   }
 }
 
-/** Arguments a simulated model would pick for a tool, guessed from the prompt. */
 function argsFor(tool: string, prompt: string): Record<string, unknown> {
   if (tool === 'crm.lookup_customer') {
     return { email: /[\w.+-]+@[\w-]+\.[\w.]+/.exec(prompt)?.[0] ?? 'dana@example.com' };
@@ -158,7 +147,7 @@ export function createSimulatedProvider(opts: SimulatedOptions): ModelProvider {
 
       let text = compose(req.persona, req, rng);
       if (text.startsWith('{') && rng() < chaos.malformedRate) {
-        text = text.slice(0, Math.floor(text.length / 2)); // truncated JSON
+        text = text.slice(0, Math.floor(text.length / 2));
       }
 
       const chunks = text.match(/\S+\s*/g) ?? [text];

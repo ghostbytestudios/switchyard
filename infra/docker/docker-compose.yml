@@ -1,4 +1,3 @@
-# Local Postgres for development. Production uses Neon (see docs/deployment.md).
 services:
   postgres:
     image: postgres:17-alpine

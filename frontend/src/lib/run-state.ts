@@ -1,11 +1,5 @@
 import type { NodeStatus, RunStatus, StoredRunEvent } from '@switchyard/shared';
 
-/**
- * Folds the event stream into what the builder draws: node statuses, timing
- * bars per attempt, streamed text, run totals. Pure, so a finished run can be
- * replayed by feeding it the stored events again.
- */
-
 export type Attempt = { start: number; end?: number; failed?: boolean; error?: string };
 
 export type NodeView = {
@@ -28,7 +22,6 @@ export type RunView = {
   error?: string;
   lastTextNode?: string;
   lastId: number;
-  /** Event times restart at 0 when a run resumes after approval; this keeps the axis growing. */
   resumeOffset: number;
 };
 
