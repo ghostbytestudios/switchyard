@@ -1,6 +1,6 @@
 # 0004. Demo sign-in until real auth
 
-**Status:** accepted, temporary
+**Status:** superseded by [ADR 0009](0009-oauth-sign-in.md). The demo cookie stays only as a local-development fallback.
 
 ## Context
 

@@ -51,6 +51,16 @@ A `schedule` node is an entry node, as a `trigger` node is. It has a cron expres
 - **Templates.** `{{ $input.text }}`, `{{ nodes.<id>.output }}`, `{{ $state.<key> }}`, `{{ $vars.<key> }}`.
 - **Simulated provider.** Each node has a seeded PRNG (mulberry32). The seed comes from the run seed and the node id. Personas (triage, researcher, writer, reviewer) give the text and the tool calls. The chaos settings add failures, incorrect output and latency.
 
+## Sign-in
+
+Auth.js (NextAuth) signs in users with GitHub and Google over OAuth 2. [ADR 0009](decisions/0009-oauth-sign-in.md) gives the reasons.
+
+1. The browser opens `/login` and selects a provider. The route handler `/api/auth/[...nextauth]` starts the OAuth flow.
+2. The provider returns the user. The sign-in callback finds or makes a user by the verified email. A new user gets a personal workspace with the owner role. An optional `AUTH_ALLOWED_EMAILS` list can refuse an email.
+3. The session is a signed JWT cookie. `getSession` in `frontend/src/lib/server.ts` reads the session, then resolves the active workspace with the `sy_ws` cookie. Thus the session resolves to one tenant.
+4. A page redirects to `/login` without a session. A route handler returns 401. The webhook endpoint uses a workspace API key, not a user session.
+5. The flag `SWITCHYARD_DEMO_AUTH` keeps the demo user as a local-development fallback. The sign-in lookup and the workspace setup use the owner connection.
+
 ## Multi-tenancy
 
 Each tenant query goes through `withTenant(db, tenantId, fn)`. This function runs:

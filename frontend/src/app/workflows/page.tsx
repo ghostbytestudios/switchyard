@@ -1,15 +1,17 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { listTemplates, listWorkflows } from '@switchyard/api';
 import { AppShell } from '@/components/AppShell';
 import { UseTemplateButton } from '@/components/UseTemplateButton';
-import { getCtx, getSession } from '@/lib/server';
+import { getCtx, tryGetSession } from '@/lib/server';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Workflows' };
 
 export default async function WorkflowsPage() {
-  const session = await getSession();
-  const workflows = await listWorkflows(await getCtx());
+  const session = await tryGetSession();
+  if (!session) redirect('/login');
+  const workflows = await listWorkflows(await getCtx(session));
   const canEdit = session.active.role === 'owner' || session.active.role === 'editor';
   const fmt = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' });
 

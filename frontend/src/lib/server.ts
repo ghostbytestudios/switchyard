@@ -1,25 +1,38 @@
 import 'server-only';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { ApiError, ctxFor, sessionFor, type Ctx, type Session } from '@switchyard/api';
-import { createDb, type Db } from '@switchyard/db';
+import { ApiError, ctxFor, normalizeEmail, sessionFor, type Ctx, type Session } from '@switchyard/api';
+import { auth, demoAuthEnabled } from '@/auth';
+import { getDb } from '@/lib/db';
 
-const globalForDb = globalThis as unknown as { __switchyardDb?: Db };
-export function getDb(): Db {
-  globalForDb.__switchyardDb ??= createDb().db;
-  return globalForDb.__switchyardDb;
-}
+export { getDb };
 
 export const WORKSPACE_COOKIE = 'sy_ws';
 
-export async function getSession(): Promise<Session> {
-  const email = process.env.DEMO_USER_EMAIL ?? 'demo@switchyard.dev';
-  const slug = (await cookies()).get(WORKSPACE_COOKIE)?.value;
-  return sessionFor(getDb(), email, slug);
+function demoEmail(): string | undefined {
+  if (!demoAuthEnabled) return undefined;
+  return process.env.DEMO_USER_EMAIL ?? 'demo@switchyard.dev';
 }
 
-export async function getCtx(): Promise<Ctx> {
-  return ctxFor(getDb(), await getSession());
+export async function getSession(): Promise<Session> {
+  const authed = (await auth())?.user?.email;
+  const email = authed ?? demoEmail();
+  if (!email) throw new ApiError(401, 'Sign in to continue.');
+  const slug = (await cookies()).get(WORKSPACE_COOKIE)?.value;
+  return sessionFor(getDb(), normalizeEmail(email), slug);
+}
+
+export async function tryGetSession(): Promise<Session | null> {
+  try {
+    return await getSession();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return null;
+    throw err;
+  }
+}
+
+export async function getCtx(session?: Session): Promise<Ctx> {
+  return ctxFor(getDb(), session ?? (await getSession()));
 }
 
 export function route<A extends unknown[]>(fn: (...args: A) => Promise<Response | unknown>) {

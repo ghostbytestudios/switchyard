@@ -220,3 +220,19 @@ textarea { padding: 8px 10px; resize: vertical; line-height: 1.5; }
 @media (forced-colors: active) {
   .sy-node, .tab[aria-selected='true']::after { border-color: CanvasText; }
 }
+
+.userbox { display: flex; align-items: center; gap: 10px; }
+.userbox form { display: flex; }
+
+.auth { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--bg-sunk); }
+.auth-card {
+  width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 14px;
+  padding: 28px; background: var(--bg-chrome); border: 1px solid var(--line); border-radius: 12px;
+}
+.auth-brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
+.auth-title { font-size: 20px; margin: 4px 0 0; }
+.auth-sub { margin: 0 0 4px; font-size: 13px; }
+.auth-actions { display: flex; flex-direction: column; gap: 10px; }
+.auth-actions form { display: flex; }
+.auth-btn { width: 100%; justify-content: center; }
+.auth-demo { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--line); }
