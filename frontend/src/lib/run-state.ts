@@ -1,0 +1,117 @@
+import type { NodeStatus, RunStatus, StoredRunEvent } from '@switchyard/shared';
+
+/**
+ * Folds the event stream into what the builder draws: node statuses, timing
+ * bars per attempt, streamed text, run totals. Pure, so a finished run can be
+ * replayed by feeding it the stored events again.
+ */
+
+export type Attempt = { start: number; end?: number; failed?: boolean; error?: string };
+
+export type NodeView = {
+  status: NodeStatus;
+  attempts: Attempt[];
+  text: string;
+  output?: unknown;
+  error?: string;
+  waitingMessage?: string;
+};
+
+export type RunView = {
+  status: RunStatus;
+  nodes: Record<string, NodeView>;
+  state: Record<string, unknown>;
+  tokens: number;
+  costUsd: number;
+  t: number;
+  output?: unknown;
+  error?: string;
+  lastTextNode?: string;
+  lastId: number;
+  /** Event times restart at 0 when a run resumes after approval; this keeps the axis growing. */
+  resumeOffset: number;
+};
+
+export const emptyRun = (): RunView => ({
+  status: 'queued',
+  nodes: {},
+  state: {},
+  tokens: 0,
+  costUsd: 0,
+  t: 0,
+  lastId: 0,
+  resumeOffset: 0,
+});
+
+const node = (v: RunView, id: string): NodeView =>
+  (v.nodes[id] ??= { status: 'pending', attempts: [], text: '' });
+
+function closeAttempt(n: NodeView, t: number, failed = false, error?: string) {
+  const last = n.attempts.at(-1);
+  if (last && last.end === undefined) Object.assign(last, { end: t, failed, error });
+}
+
+export function applyEvent(prev: RunView, e: StoredRunEvent): RunView {
+  if (e.id <= prev.lastId) return prev;
+  const v: RunView = structuredClone(prev);
+  v.lastId = e.id;
+  if (e.type === 'run.started' && e.resumed) v.resumeOffset = v.t;
+  const t = e.t + v.resumeOffset;
+  v.t = Math.max(v.t, t);
+  switch (e.type) {
+    case 'run.started':
+      v.status = 'running';
+      break;
+    case 'node.started':
+      node(v, e.nodeId).status = 'running';
+      node(v, e.nodeId).attempts.push({ start: t });
+      if (e.attempt > 1) node(v, e.nodeId).text = '';
+      break;
+    case 'node.token': {
+      node(v, e.nodeId).text += e.text;
+      v.lastTextNode = e.nodeId;
+      break;
+    }
+    case 'node.retrying':
+      closeAttempt(node(v, e.nodeId), t, true, e.error);
+      break;
+    case 'node.completed': {
+      const n = node(v, e.nodeId);
+      closeAttempt(n, t);
+      n.status = 'done';
+      n.output = e.output;
+      v.tokens = e.tokens;
+      break;
+    }
+    case 'node.failed': {
+      const n = node(v, e.nodeId);
+      closeAttempt(n, t, true, e.error);
+      n.status = 'failed';
+      n.error = e.error;
+      break;
+    }
+    case 'node.skipped':
+      node(v, e.nodeId).status = 'skipped';
+      break;
+    case 'node.waiting': {
+      const n = node(v, e.nodeId);
+      closeAttempt(n, t);
+      n.status = 'waiting';
+      n.waitingMessage = e.message;
+      break;
+    }
+    case 'state.updated':
+      v.state[e.key] = e.value;
+      break;
+    case 'run.completed':
+      v.status = e.status;
+      v.tokens = e.tokens;
+      v.costUsd = e.costUsd;
+      v.output = e.output;
+      v.error = e.error;
+      break;
+  }
+  return v;
+}
+
+export const isTerminal = (s: RunStatus) => s === 'succeeded' || s === 'failed' || s === 'cancelled';

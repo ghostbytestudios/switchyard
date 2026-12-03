@@ -1,0 +1,40 @@
+import { notFound } from 'next/navigation';
+import { ApiError, getWorkflow } from '@switchyard/api';
+import { AppShell } from '@/components/AppShell';
+import { Builder } from '@/components/builder/Builder';
+import { getCtx, getSession } from '@/lib/server';
+
+export const dynamic = 'force-dynamic';
+
+export default async function WorkflowPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const session = await getSession();
+  const data = await getWorkflow(await getCtx(), id).catch((err) => {
+    if (err instanceof ApiError && err.status === 404) notFound();
+    throw err;
+  });
+  const role = session.active.role;
+
+  return (
+    <AppShell
+      session={session}
+      title={
+        <>
+          <span aria-hidden="true" className="muted">/</span>
+          <h1>{data.workflow.name}</h1>
+          <span className="chip">v{data.workflow.currentVersion}</span>
+          <a href={`/api/workflows/${id}/export`} style={{ fontSize: 13 }}>Export JSON</a>
+        </>
+      }
+    >
+      <Builder
+        workflowId={id}
+        graph={data.version.graph}
+        sampleInput={data.workflow.sampleInput}
+        latestRunId={data.recentRuns[0]?.id ?? null}
+        canRun={role === 'owner' || role === 'editor'}
+        canApprove={role !== 'viewer'}
+      />
+    </AppShell>
+  );
+}

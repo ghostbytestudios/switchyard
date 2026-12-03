@@ -1,0 +1,30 @@
+# Render Blueprint for the run worker. When creating the Blueprint, set its
+# file path to infra/render/render.yaml. See docs/deployment.md.
+services:
+  - type: web # free plan; the frontend pings /health to wake it
+    name: switchyard-worker
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm ci --include=dev
+    startCommand: npm start --workspace @switchyard/worker
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - backend/**
+        - shared/**
+        - package-lock.json
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: WORKER_CONCURRENCY
+        value: "4"
+      - key: DATABASE_POOL_MAX
+        value: "5"
+      - key: DATABASE_URL # Neon pooled connection string
+        sync: false
+      - key: KEYVAULT_PUBLIC_KEY
+        sync: false
+      - key: KEYVAULT_PRIVATE_KEY # only the worker ever holds this
+        sync: false

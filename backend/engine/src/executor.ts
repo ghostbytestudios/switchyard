@@ -1,0 +1,426 @@
+import {
+  RetryableError,
+  type ChaosSettings,
+  type ChatMessage,
+  type ModelProvider,
+  type NodeOf,
+  type NodeStatus,
+  type RunEvent,
+  type RunEventBody,
+  type RunStatus,
+  type WorkflowEdge,
+  type WorkflowGraph,
+  type WorkflowNode,
+} from '@switchyard/shared';
+import { between, deriveSeed, mulberry32 } from './rng';
+import { resolveString, resolveTemplate, type TemplateScope } from './template';
+import type { ToolRegistry } from './tools';
+
+/**
+ * Runs a workflow graph.
+ *
+ * - Independent branches run in parallel.
+ * - A node runs once every incoming edge is resolved; if every incoming edge
+ *   was skipped (a router chose another route), the node is skipped too.
+ * - Retries with exponential backoff, per-node timeouts, step and token budgets.
+ * - An approval node with no decision yet pauses its branch. The run ends as
+ *   "waiting" with a snapshot; calling executeRun again with the snapshot and
+ *   the decision resumes exactly where it stopped.
+ *
+ * The executor has no I/O of its own: events go to onEvent, persistence is the
+ * caller's job (backend/worker). That keeps it fast to test.
+ */
+
+export type NodeRecord = {
+  status: NodeStatus;
+  output?: unknown;
+  attempts: number;
+  error?: string;
+};
+
+export type RunSnapshot = {
+  nodes: Record<string, NodeRecord>;
+  edges: Record<string, 'taken' | 'skipped'>;
+  state: Record<string, unknown>;
+  tokens: { input: number; output: number };
+  steps: number;
+};
+
+export type ApprovalDecision = { decision: 'approved' | 'rejected'; comment?: string; by?: string };
+
+export type ExecuteOptions = {
+  graph: WorkflowGraph;
+  input: Record<string, unknown>;
+  vars?: Record<string, unknown>;
+  snapshot?: RunSnapshot;
+  approvals?: Record<string, ApprovalDecision>;
+  seed: number;
+  chaos: ChaosSettings;
+  providerFor: (model: string) => ModelProvider;
+  tools: ToolRegistry;
+  onEvent: (event: RunEvent) => void | Promise<void>;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  now?: () => number;
+  limits?: { maxSteps?: number; maxTokens?: number };
+  signal?: AbortSignal;
+  tenantId?: string;
+};
+
+export type RunResult = {
+  status: Extract<RunStatus, 'succeeded' | 'failed' | 'waiting' | 'cancelled'>;
+  snapshot: RunSnapshot;
+  output?: unknown;
+  error?: string;
+  tokens: number;
+  costUsd: number;
+};
+
+/** Simulated pricing per token, roughly a mid-size hosted model. */
+const PRICE = { input: 3 / 1_000_000, output: 15 / 1_000_000 };
+
+export class GraphError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GraphError';
+  }
+}
+
+class BudgetError extends Error {}
+
+type NodeOutcome =
+  | { kind: 'done'; output: unknown; taken: (edge: WorkflowEdge) => boolean }
+  | { kind: 'waiting'; message: string };
+
+export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason ?? new Error('aborted'));
+      },
+      { once: true },
+    );
+  });
+}
+
+/** Checks edges point at real nodes and that the graph has no cycles. Returns a topological order. */
+export function validateGraph(graph: WorkflowGraph): string[] {
+  const nodes = graph.nodes.filter((n) => n.type !== 'note');
+  const ids = new Set(nodes.map((n) => n.id));
+  if (ids.size !== nodes.length) throw new GraphError('Two nodes share an id.');
+  const indegree = new Map([...ids].map((id) => [id, 0]));
+  for (const e of graph.edges) {
+    if (!ids.has(e.source) || !ids.has(e.target)) throw new GraphError(`Edge ${e.id} points at a missing node.`);
+    indegree.set(e.target, (indegree.get(e.target) ?? 0) + 1);
+  }
+  const queue = [...ids].filter((id) => indegree.get(id) === 0);
+  if (queue.length === 0) throw new GraphError('The workflow has no starting node.');
+  const order: string[] = [];
+  while (queue.length) {
+    const id = queue.shift()!;
+    order.push(id);
+    for (const e of graph.edges) {
+      if (e.source !== id) continue;
+      const left = (indegree.get(e.target) ?? 0) - 1;
+      indegree.set(e.target, left);
+      if (left === 0) queue.push(e.target);
+    }
+  }
+  if (order.length !== ids.size) throw new GraphError('The workflow has a cycle. Use a loop node instead.');
+  return order;
+}
+
+export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
+  const sleep = opts.sleep ?? defaultSleep;
+  const started = (opts.now ?? Date.now)();
+  const now = () => (opts.now ?? Date.now)() - started;
+  const maxSteps = opts.limits?.maxSteps ?? 50;
+  const maxTokens = opts.limits?.maxTokens ?? 200_000;
+  const resumed = Boolean(opts.snapshot);
+
+  const order = validateGraph(opts.graph);
+  const nodes = new Map(opts.graph.nodes.filter((n) => n.type !== 'note').map((n) => [n.id, n]));
+  const incoming = new Map<string, WorkflowEdge[]>();
+  const outgoing = new Map<string, WorkflowEdge[]>();
+  for (const id of nodes.keys()) {
+    incoming.set(id, []);
+    outgoing.set(id, []);
+  }
+  for (const e of opts.graph.edges) {
+    incoming.get(e.target)!.push(e);
+    outgoing.get(e.source)!.push(e);
+  }
+
+  const snap: RunSnapshot = structuredClone(
+    opts.snapshot ?? {
+      nodes: {},
+      edges: {},
+      state: structuredClone(opts.graph.state ?? {}),
+      tokens: { input: 0, output: 0 },
+      steps: 0,
+    },
+  );
+  for (const id of nodes.keys()) {
+    const rec = snap.nodes[id];
+    // A node that was mid-flight when a worker died, or paused for approval, runs again.
+    if (!rec || rec.status === 'running' || rec.status === 'waiting') {
+      snap.nodes[id] = { status: 'pending', attempts: rec?.attempts ?? 0 };
+    }
+  }
+
+  const emit = async (body: RunEventBody) => {
+    await opts.onEvent({ ...body, t: now() } as RunEvent);
+  };
+
+  const scope = (): TemplateScope => ({
+    $input: opts.input,
+    $state: snap.state,
+    $vars: opts.vars ?? {},
+    nodes: Object.fromEntries(Object.entries(snap.nodes).map(([id, r]) => [id, { output: r.output }])),
+  });
+
+  const cost = () => snap.tokens.input * PRICE.input + snap.tokens.output * PRICE.output;
+  const totalTokens = () => snap.tokens.input + snap.tokens.output;
+
+  const writeState = async (writes: Record<string, string>, output: unknown) => {
+    for (const [key, tpl] of Object.entries(writes)) {
+      const value = resolveTemplate(tpl, { ...scope(), output });
+      snap.state[key] = value;
+      await emit({ type: 'state.updated', key, value });
+    }
+  };
+
+  const callTool = async (nodeId: string, name: string, args: Record<string, unknown>, seed: number) => {
+    const tool = opts.tools.get(name);
+    if (!tool) throw new Error(`Unknown tool "${name}".`);
+    await emit({ type: 'node.tool_call', nodeId, tool: name, args });
+    const t0 = now();
+    const rng = mulberry32(seed);
+    await sleep(between(rng, opts.chaos.latencyMs[0] / 2, opts.chaos.latencyMs[1] / 2), opts.signal);
+    if (rng() < opts.chaos.failureRate) {
+      await emit({ type: 'node.tool_result', nodeId, tool: name, ok: false, ms: now() - t0 });
+      throw new RetryableError(`${name} returned 429 (simulated)`, 'rate_limited');
+    }
+    const result = await tool.run(args, { tenantId: opts.tenantId, signal: opts.signal });
+    await emit({ type: 'node.tool_result', nodeId, tool: name, ok: true, ms: now() - t0 });
+    return result;
+  };
+
+  const runAgent = async (node: NodeOf<'agent'>, attempt: number, signal: AbortSignal): Promise<NodeOutcome> => {
+    const { config } = node;
+    const provider = opts.providerFor(config.model);
+    const messages: ChatMessage[] = [{ role: 'user', content: resolveString(config.prompt, scope()) }];
+    const tools = opts.tools.specs(config.tools);
+    let text = '';
+    for (let turn = 0; turn < 4; turn++) {
+      const calls: { id: string; name: string; args: Record<string, unknown> }[] = [];
+      text = '';
+      for await (const ev of provider.generate({
+        persona: config.persona,
+        system: resolveString(config.instructions, scope()),
+        messages,
+        tools,
+        seed: deriveSeed(opts.seed, node.id, attempt, turn),
+        signal,
+      })) {
+        if (ev.type === 'text') {
+          text += ev.text;
+          await emit({ type: 'node.token', nodeId: node.id, text: ev.text });
+        } else if (ev.type === 'tool_call') {
+          calls.push(ev.call);
+        } else if (ev.type === 'usage') {
+          snap.tokens.input += ev.inputTokens;
+          snap.tokens.output += ev.outputTokens;
+          if (totalTokens() > maxTokens) throw new BudgetError(`Token budget of ${maxTokens} exceeded.`);
+        }
+      }
+      if (calls.length === 0) break;
+      messages.push({ role: 'assistant', content: text, toolCalls: calls });
+      for (const [i, call] of calls.entries()) {
+        const result = await callTool(node.id, call.name, call.args, deriveSeed(opts.seed, node.id, attempt, turn, 'tool', i));
+        messages.push({ role: 'tool', toolCallId: call.id, content: JSON.stringify(result) });
+      }
+    }
+
+    let output: unknown = { text };
+    if (text.trim().startsWith('{')) {
+      try {
+        output = JSON.parse(text);
+      } catch {
+        throw new RetryableError('Model returned malformed JSON', 'malformed_output');
+      }
+    }
+    await writeState(config.writeState, output);
+    return { kind: 'done', output, taken: () => true };
+  };
+
+  const runNode = async (node: WorkflowNode, attempt: number, signal: AbortSignal): Promise<NodeOutcome> => {
+    switch (node.type) {
+      case 'trigger':
+        return { kind: 'done', output: opts.input, taken: () => true };
+      case 'agent':
+        return runAgent(node, attempt, signal);
+      case 'tool': {
+        const args = Object.fromEntries(
+          Object.entries(node.config.args).map(([k, tpl]) => [k, resolveTemplate(tpl, scope())]),
+        );
+        const output = await callTool(node.id, node.config.tool, args, deriveSeed(opts.seed, node.id, attempt));
+        await writeState(node.config.writeState, output);
+        return { kind: 'done', output, taken: () => true };
+      }
+      case 'router': {
+        const value = resolveString(node.config.value, scope());
+        const route = node.config.routes.find((r) => r.equals === value)?.route ?? node.config.defaultRoute;
+        return { kind: 'done', output: { value, route }, taken: (e) => e.route === undefined || e.route === route };
+      }
+      case 'approval': {
+        const decision = opts.approvals?.[node.id];
+        if (!decision) return { kind: 'waiting', message: node.config.message };
+        return {
+          kind: 'done',
+          output: decision,
+          taken: (e) => (e.when ?? 'approved') === decision.decision,
+        };
+      }
+      case 'output':
+        return { kind: 'done', output: resolveTemplate(node.config.template, scope()), taken: () => true };
+      case 'note':
+        return { kind: 'done', output: null, taken: () => false };
+    }
+  };
+
+  const policy = (node: WorkflowNode) =>
+    node.type === 'agent' || node.type === 'tool'
+      ? { retries: node.config.retries, timeoutMs: node.config.timeoutMs }
+      : { retries: 0, timeoutMs: 60_000 };
+
+  const execute = async (node: WorkflowNode): Promise<NodeOutcome> => {
+    const { retries, timeoutMs } = policy(node);
+    const rec = snap.nodes[node.id]!;
+    for (let attempt = 1; ; attempt++) {
+      snap.steps++;
+      if (snap.steps > maxSteps) throw new BudgetError(`Step budget of ${maxSteps} exceeded.`);
+      rec.attempts = attempt;
+      await emit({ type: 'node.started', nodeId: node.id, attempt });
+      const controller = new AbortController();
+      const onAbort = () => controller.abort(opts.signal?.reason);
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
+      const timer = setTimeout(
+        () => controller.abort(new RetryableError(`Timed out after ${timeoutMs} ms`, 'timeout')),
+        timeoutMs,
+      );
+      try {
+        return await Promise.race([
+          runNode(node, attempt, controller.signal),
+          new Promise<never>((_, reject) =>
+            controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true }),
+          ),
+        ]);
+      } catch (err) {
+        if (opts.signal?.aborted) throw err;
+        const retryable = err instanceof RetryableError;
+        if (!retryable || attempt > retries) throw err;
+        const delayMs = 250 * 2 ** (attempt - 1) + between(mulberry32(deriveSeed(opts.seed, node.id, attempt, 'jitter')), 0, 100);
+        await emit({ type: 'node.retrying', nodeId: node.id, attempt, error: err.message, delayMs });
+        await sleep(delayMs, opts.signal);
+      } finally {
+        clearTimeout(timer);
+        opts.signal?.removeEventListener('abort', onAbort);
+      }
+    }
+  };
+
+  await emit({ type: 'run.started', resumed });
+
+  const running = new Map<string, Promise<void>>();
+  let failure: string | undefined;
+  let waiting = false;
+  const started_ = new Map<string, number>();
+
+  const resolveOutgoing = (id: string, taken: (e: WorkflowEdge) => boolean) => {
+    for (const e of outgoing.get(id) ?? []) snap.edges[e.id] = taken(e) ? 'taken' : 'skipped';
+  };
+
+  const readyNodes = () =>
+    order.filter((id) => {
+      if (snap.nodes[id]!.status !== 'pending' || running.has(id)) return false;
+      return (incoming.get(id) ?? []).every((e) => snap.edges[e.id] !== undefined);
+    });
+
+  for (;;) {
+    if (!failure && !opts.signal?.aborted) {
+      let progressed = true;
+      while (progressed) {
+        progressed = false;
+        for (const id of readyNodes()) {
+          const node = nodes.get(id)!;
+          const edgesIn = incoming.get(id) ?? [];
+          if (edgesIn.length > 0 && edgesIn.every((e) => snap.edges[e.id] === 'skipped')) {
+            snap.nodes[id]!.status = 'skipped';
+            resolveOutgoing(id, () => false);
+            await emit({ type: 'node.skipped', nodeId: id, reason: 'No incoming path was taken.' });
+            progressed = true;
+            continue;
+          }
+          snap.nodes[id]!.status = 'running';
+          started_.set(id, now());
+          const task = execute(node)
+            .then(async (outcome) => {
+              const rec = snap.nodes[id]!;
+              if (outcome.kind === 'waiting') {
+                rec.status = 'waiting';
+                waiting = true;
+                await emit({ type: 'node.waiting', nodeId: id, message: outcome.message });
+                return;
+              }
+              rec.status = 'done';
+              rec.output = outcome.output;
+              resolveOutgoing(id, outcome.taken);
+              await emit({
+                type: 'node.completed',
+                nodeId: id,
+                output: outcome.output,
+                tokens: totalTokens(),
+                ms: now() - (started_.get(id) ?? 0),
+              });
+            })
+            .catch(async (err: unknown) => {
+              const message = err instanceof Error ? err.message : String(err);
+              snap.nodes[id]!.status = 'failed';
+              snap.nodes[id]!.error = message;
+              failure ??= `${node.name}: ${message}`;
+              await emit({ type: 'node.failed', nodeId: id, error: message });
+            })
+            .finally(() => running.delete(id));
+          running.set(id, task);
+        }
+      }
+    }
+    if (running.size === 0) break;
+    await Promise.race(running.values());
+  }
+
+  const tokens = totalTokens();
+  const costUsd = Number(cost().toFixed(6));
+
+  if (opts.signal?.aborted) {
+    await emit({ type: 'run.completed', status: 'cancelled', tokens, costUsd });
+    return { status: 'cancelled', snapshot: snap, tokens, costUsd };
+  }
+  if (failure) {
+    await emit({ type: 'run.completed', status: 'failed', error: failure, tokens, costUsd });
+    return { status: 'failed', snapshot: snap, error: failure, tokens, costUsd };
+  }
+  if (waiting) {
+    await emit({ type: 'run.completed', status: 'waiting', tokens, costUsd });
+    return { status: 'waiting', snapshot: snap, tokens, costUsd };
+  }
+  const outputs = order.filter((id) => nodes.get(id)?.type === 'output' && snap.nodes[id]?.status === 'done');
+  const last = outputs.at(-1);
+  const output = last ? snap.nodes[last]?.output : undefined;
+  await emit({ type: 'run.completed', status: 'succeeded', output, tokens, costUsd });
+  return { status: 'succeeded', snapshot: snap, output, tokens, costUsd };
+}

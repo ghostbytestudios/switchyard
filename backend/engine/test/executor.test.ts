@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import type { ChaosSettings, RunEvent, WorkflowGraph } from '@switchyard/shared';
+import {
+  builtinTools,
+  createSimulatedProvider,
+  createToolRegistry,
+  executeRun,
+  GraphError,
+  incidentSummary,
+  resolveTemplate,
+  supportTriage,
+  type ExecuteOptions,
+} from '../src';
+
+const noChaos: ChaosSettings = { failureRate: 0, malformedRate: 0, latencyMs: [0, 0] };
+const instant = async () => {};
+
+function setup(overrides: Partial<ExecuteOptions> = {}) {
+  const events: RunEvent[] = [];
+  const chaos = overrides.chaos ?? noChaos;
+  const opts: ExecuteOptions = {
+    graph: supportTriage.graph,
+    input: supportTriage.sampleInput,
+    seed: 4812,
+    chaos,
+    providerFor: () => createSimulatedProvider({ chaos, sleep: instant }),
+    tools: createToolRegistry(builtinTools),
+    onEvent: (e) => void events.push(e),
+    sleep: instant,
+    now: () => 0,
+    ...overrides,
+  };
+  return { opts, events };
+}
+
+const types = (events: RunEvent[], nodeId: string) =>
+  events.filter((e) => 'nodeId' in e && e.nodeId === nodeId).map((e) => e.type);
+
+describe('support ticket triage', () => {
+  it('routes a billing ticket, skips the other branch and pauses for approval', async () => {
+    const { opts, events } = setup();
+    const result = await executeRun(opts);
+
+    expect(result.status).toBe('waiting');
+    expect(result.snapshot.state.category).toBe('billing');
+    expect(types(events, 'crm_lookup')).toContain('node.completed');
+    expect(types(events, 'kb_search')).toEqual(['node.skipped']);
+    expect(String(result.snapshot.state.draft)).toContain('INV-2291');
+    expect(result.snapshot.nodes.approve?.status).toBe('waiting');
+    expect(result.snapshot.nodes.send?.status).toBe('pending');
+  });
+
+  it('resumes from the snapshot once approved and returns the draft', async () => {
+    const first = await executeRun(setup().opts);
+    const { opts, events } = setup({ snapshot: first.snapshot, approvals: { approve: { decision: 'approved' } } });
+    const result = await executeRun(opts);
+
+    expect(result.status).toBe('succeeded');
+    expect(result.output).toBe(first.snapshot.state.draft);
+    // Nothing before the approval runs again.
+    expect(types(events, 'triage')).toEqual([]);
+    expect(types(events, 'send')).toContain('node.completed');
+  });
+
+  it('skips the send step when the reply is rejected', async () => {
+    const first = await executeRun(setup().opts);
+    const { opts } = setup({ snapshot: first.snapshot, approvals: { approve: { decision: 'rejected', comment: 'Too vague' } } });
+    const result = await executeRun(opts);
+
+    expect(result.status).toBe('succeeded');
+    expect(result.snapshot.nodes.send?.status).toBe('skipped');
+  });
+
+  it('routes a technical ticket to the knowledge base', async () => {
+    const { opts } = setup({ input: { text: 'The API returns a 502 error when I log in.' } });
+    const result = await executeRun(opts);
+    expect(result.snapshot.state.category).toBe('technical');
+    expect(result.snapshot.nodes.kb_search?.status).toBe('done');
+    expect(result.snapshot.nodes.crm_lookup?.status).toBe('skipped');
+  });
+});
+
+describe('determinism and chaos', () => {
+  const chaos: ChaosSettings = { failureRate: 0.35, malformedRate: 0.3, latencyMs: [0, 0] };
+
+  it('produces identical events for the same seed', async () => {
+    const a = setup({ chaos });
+    const b = setup({ chaos });
+    await executeRun(a.opts);
+    await executeRun(b.opts);
+    expect(a.events).toEqual(b.events);
+  });
+
+  it('recovers from injected failures with retries', async () => {
+    let retried = 0;
+    let succeeded = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const { opts, events } = setup({ chaos, seed });
+      const result = await executeRun(opts);
+      retried += events.filter((e) => e.type === 'node.retrying').length;
+      if (result.status === 'waiting') succeeded++;
+    }
+    expect(retried).toBeGreaterThan(0);
+    expect(succeeded).toBeGreaterThan(10);
+  });
+
+  it('fails the run when retries run out', async () => {
+    const harsh: ChaosSettings = { failureRate: 0.9, malformedRate: 0, latencyMs: [0, 0] };
+    const { opts, events } = setup({ chaos: harsh });
+    const result = await executeRun(opts);
+    expect(result.status).toBe('failed');
+    expect(events.at(-1)).toMatchObject({ type: 'run.completed', status: 'failed' });
+  });
+
+  it('stops at the step budget', async () => {
+    const { opts } = setup({ limits: { maxSteps: 3 } });
+    const result = await executeRun(opts);
+    expect(result.status).toBe('failed');
+    expect(result.error).toMatch(/Step budget/);
+  });
+});
+
+describe('parallel branches', () => {
+  it('runs both branches and joins them', async () => {
+    const { opts, events } = setup({ graph: incidentSummary.graph, input: incidentSummary.sampleInput });
+    const result = await executeRun(opts);
+    expect(result.status).toBe('succeeded');
+    expect(types(events, 'research')).toContain('node.tool_call');
+    expect(String(result.output)).toContain('dep-881');
+  });
+});
+
+describe('graph validation', () => {
+  it('rejects cycles', async () => {
+    const graph: WorkflowGraph = {
+      state: {},
+      nodes: [
+        { id: 'a', name: 'A', type: 'trigger', position: { x: 0, y: 0 }, config: { kind: 'manual' } },
+        { id: 'b', name: 'B', type: 'output', position: { x: 0, y: 0 }, config: { template: '' } },
+        { id: 'c', name: 'C', type: 'output', position: { x: 0, y: 0 }, config: { template: '' } },
+      ],
+      edges: [
+        { id: '1', source: 'a', target: 'b' },
+        { id: '2', source: 'b', target: 'c' },
+        { id: '3', source: 'c', target: 'b' },
+      ],
+    };
+    await expect(executeRun(setup({ graph }).opts)).rejects.toBeInstanceOf(GraphError);
+  });
+});
+
+describe('templates', () => {
+  const scope = { $input: { text: 'hi' }, $state: { n: 2 }, $vars: { co: 'Acme' }, nodes: { x: { output: { a: [1] } } } };
+
+  it('returns raw values for a whole reference', () => {
+    expect(resolveTemplate('{{ nodes.x.output }}', scope)).toEqual({ a: [1] });
+  });
+
+  it('interpolates mixed strings', () => {
+    expect(resolveTemplate('{{ $vars.co }} says {{ $input.text }} {{ $state.n }} {{ nodes.missing.output }}!', scope)).toBe(
+      'Acme says hi 2 !',
+    );
+  });
+});

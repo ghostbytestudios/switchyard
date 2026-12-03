@@ -1,0 +1,168 @@
+import {
+  bigserial,
+  integer,
+  jsonb,
+  numeric,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import type { ChaosSettings, RunStatus, WorkflowGraph } from '@switchyard/shared';
+
+/**
+ * Typed mirror of infra/db/migrations. The SQL files are the source of truth
+ * (they also hold the row-level security policies); keep this file in step.
+ */
+
+const created = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+
+export const tenants = pgTable('tenants', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  createdAt: created(),
+});
+
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  email: text('email').notNull().unique(),
+  name: text('name').notNull(),
+  createdAt: created(),
+});
+
+export type Role = 'owner' | 'editor' | 'approver' | 'viewer';
+
+export const memberships = pgTable(
+  'memberships',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    role: text('role').$type<Role>().notNull(),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.userId] })],
+);
+
+export const workflows = pgTable('workflows', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  currentVersion: integer('current_version').notNull().default(1),
+  sampleInput: jsonb('sample_input').$type<{ text: string }>().notNull(),
+  createdAt: created(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const workflowVersions = pgTable('workflow_versions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  workflowId: uuid('workflow_id').notNull(),
+  version: integer('version').notNull(),
+  graph: jsonb('graph').$type<WorkflowGraph>().notNull(),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+});
+
+export const runs = pgTable('runs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  workflowId: uuid('workflow_id').notNull(),
+  versionId: uuid('version_id').notNull(),
+  status: text('status').$type<RunStatus>().notNull().default('queued'),
+  input: jsonb('input').$type<Record<string, unknown>>().notNull(),
+  seed: integer('seed').notNull(),
+  chaos: jsonb('chaos').$type<ChaosSettings>().notNull(),
+  snapshot: jsonb('snapshot'),
+  output: jsonb('output'),
+  error: text('error'),
+  tokens: integer('tokens').notNull().default(0),
+  costUsd: numeric('cost_usd', { precision: 12, scale: 6 }).notNull().default('0'),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+  startedAt: timestamp('started_at', { withTimezone: true }),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+});
+
+export const runEvents = pgTable('run_events', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  runId: uuid('run_id').notNull(),
+  seq: integer('seq').notNull(),
+  type: text('type').notNull(),
+  nodeId: text('node_id'),
+  t: integer('t').notNull(),
+  body: jsonb('body').notNull(),
+  createdAt: created(),
+});
+
+export const approvals = pgTable(
+  'approvals',
+  {
+    runId: uuid('run_id').notNull(),
+    tenantId: uuid('tenant_id').notNull(),
+    nodeId: text('node_id').notNull(),
+    decision: text('decision').$type<'approved' | 'rejected'>().notNull(),
+    comment: text('comment'),
+    decidedBy: uuid('decided_by'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.nodeId] })],
+);
+
+export const variables = pgTable(
+  'variables',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    key: text('key').notNull(),
+    value: text('value').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.key] })],
+);
+
+export const providerKeys = pgTable('provider_keys', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  provider: text('provider').$type<'anthropic' | 'openai'>().notNull(),
+  label: text('label').notNull(),
+  sealed: jsonb('sealed').notNull(),
+  masked: text('masked').notNull(),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+});
+
+export const apiKeys = pgTable('api_keys', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  name: text('name').notNull(),
+  prefix: text('prefix').notNull(),
+  hash: text('hash').notNull().unique(),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+});
+
+export const auditLog = pgTable('audit_log', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  actor: uuid('actor'),
+  action: text('action').notNull(),
+  target: text('target'),
+  data: jsonb('data').notNull().default({}),
+  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const jobs = pgTable('jobs', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  kind: text('kind').notNull(),
+  payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+  status: text('status').$type<'queued' | 'running' | 'done' | 'dead'>().notNull().default('queued'),
+  runAt: timestamp('run_at', { withTimezone: true }).notNull().defaultNow(),
+  attempts: integer('attempts').notNull().default(0),
+  lockedAt: timestamp('locked_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  createdAt: created(),
+});

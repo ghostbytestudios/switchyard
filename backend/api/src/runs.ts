@@ -1,0 +1,112 @@
+import { randomInt } from 'node:crypto';
+import { and, asc, desc, eq, gt } from 'drizzle-orm';
+import { enqueue, schema } from '@switchyard/db';
+import { chaosSettings, runRequest, type StoredRunEvent } from '@switchyard/shared';
+import { ApiError, audit, requireRole, tx, type Ctx } from './context';
+
+export async function startRun(ctx: Ctx, workflowId: string, body: unknown) {
+  requireRole(ctx, 'run');
+  const parsed = runRequest.safeParse(body);
+  if (!parsed.success) throw new ApiError(400, `Invalid run request: ${parsed.error.issues[0]?.message}`);
+  const { input, seed = randomInt(1, 2 ** 31 - 1), chaos } = parsed.data;
+
+  return tx(ctx, async (t) => {
+    const [wf] = await t.select().from(schema.workflows).where(eq(schema.workflows.id, workflowId));
+    if (!wf) throw new ApiError(404, 'Workflow not found.');
+    const [version] = await t
+      .select({ id: schema.workflowVersions.id })
+      .from(schema.workflowVersions)
+      .where(and(eq(schema.workflowVersions.workflowId, workflowId), eq(schema.workflowVersions.version, wf.currentVersion)));
+    if (!version) throw new ApiError(409, 'This workflow has no saved version.');
+    const [run] = await t
+      .insert(schema.runs)
+      .values({
+        tenantId: ctx.tenantId,
+        workflowId,
+        versionId: version.id,
+        input,
+        seed,
+        chaos: chaosSettings.parse(chaos ?? {}),
+        createdBy: ctx.userId,
+      })
+      .returning({ id: schema.runs.id, seed: schema.runs.seed });
+    // Same transaction: the job exists if and only if the run does.
+    await enqueue(t, ctx.tenantId, 'run.execute', { runId: run!.id });
+    await audit(t, ctx, 'run.started', run!.id, { workflowId, seed });
+    return run!;
+  });
+}
+
+export async function getRun(ctx: Ctx, runId: string) {
+  requireRole(ctx, 'read');
+  return tx(ctx, async (t) => {
+    const [run] = await t.select().from(schema.runs).where(eq(schema.runs.id, runId));
+    if (!run) throw new ApiError(404, 'Run not found.');
+    return run;
+  });
+}
+
+export async function listRuns(ctx: Ctx, workflowId: string, limit = 20) {
+  requireRole(ctx, 'read');
+  return tx(ctx, (t) =>
+    t
+      .select({
+        id: schema.runs.id,
+        status: schema.runs.status,
+        tokens: schema.runs.tokens,
+        costUsd: schema.runs.costUsd,
+        createdAt: schema.runs.createdAt,
+        finishedAt: schema.runs.finishedAt,
+      })
+      .from(schema.runs)
+      .where(eq(schema.runs.workflowId, workflowId))
+      .orderBy(desc(schema.runs.createdAt))
+      .limit(limit),
+  );
+}
+
+/** Events after a given id, for SSE streaming and replay. */
+export async function listRunEvents(ctx: Ctx, runId: string, afterId = 0, limit = 500): Promise<StoredRunEvent[]> {
+  requireRole(ctx, 'read');
+  const rows = await tx(ctx, (t) =>
+    t
+      .select({ id: schema.runEvents.id, seq: schema.runEvents.seq, body: schema.runEvents.body })
+      .from(schema.runEvents)
+      .where(and(eq(schema.runEvents.runId, runId), gt(schema.runEvents.id, afterId)))
+      .orderBy(asc(schema.runEvents.id))
+      .limit(limit),
+  );
+  return rows.map((r) => ({ ...(r.body as object), id: r.id, seq: r.seq }) as StoredRunEvent);
+}
+
+export async function cancelRun(ctx: Ctx, runId: string) {
+  requireRole(ctx, 'run');
+  return tx(ctx, async (t) => {
+    const [run] = await t.select({ status: schema.runs.status }).from(schema.runs).where(eq(schema.runs.id, runId));
+    if (!run) throw new ApiError(404, 'Run not found.');
+    if (!['queued', 'running', 'waiting'].includes(run.status)) throw new ApiError(409, `The run already ${run.status}.`);
+    await t.update(schema.runs).set({ status: 'cancelled', finishedAt: new Date() }).where(eq(schema.runs.id, runId));
+    await audit(t, ctx, 'run.cancelled', runId);
+  });
+}
+
+export async function decideApproval(
+  ctx: Ctx,
+  runId: string,
+  nodeId: string,
+  decision: 'approved' | 'rejected',
+  comment?: string,
+) {
+  requireRole(ctx, 'approve');
+  return tx(ctx, async (t) => {
+    const [run] = await t.select().from(schema.runs).where(eq(schema.runs.id, runId)).for('update');
+    if (!run) throw new ApiError(404, 'Run not found.');
+    if (run.status !== 'waiting') throw new ApiError(409, 'This run is not waiting for approval.');
+    const nodes = (run.snapshot as { nodes?: Record<string, { status: string }> } | null)?.nodes ?? {};
+    if (nodes[nodeId]?.status !== 'waiting') throw new ApiError(409, 'That step is not waiting for approval.');
+    await t.insert(schema.approvals).values({ runId, tenantId: ctx.tenantId, nodeId, decision, comment, decidedBy: ctx.userId });
+    await t.update(schema.runs).set({ status: 'queued' }).where(eq(schema.runs.id, runId));
+    await enqueue(t, ctx.tenantId, 'run.execute', { runId });
+    await audit(t, ctx, `approval.${decision}`, runId, { nodeId, comment });
+  });
+}

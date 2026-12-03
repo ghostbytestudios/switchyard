@@ -1,0 +1,26 @@
+{
+  "name": "@switchyard/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@switchyard/db": "*",
+    "@switchyard/engine": "*",
+    "@switchyard/keyvault": "*",
+    "@switchyard/shared": "*",
+    "drizzle-orm": "^0.45.4",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "@switchyard/api": "*",
+    "vitest": "^5.1.2"
+  }
+}

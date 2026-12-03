@@ -1,0 +1,26 @@
+{
+  "name": "switchyard",
+  "private": true,
+  "description": "Multi-tenant agent workflow builder with a deterministic simulated model provider.",
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "backend/*",
+    "frontend"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace @switchyard/frontend",
+    "dev:worker": "npm run dev --workspace @switchyard/worker",
+    "db:up": "docker compose -p switchyard -f infra/docker/docker-compose.yml up -d",
+    "db:down": "docker compose -p switchyard -f infra/docker/docker-compose.yml down",
+    "db:migrate": "npm run migrate --workspace @switchyard/db",
+    "db:seed": "npm run seed --workspace @switchyard/db",
+    "keys:generate": "npm run generate --workspace @switchyard/keyvault",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspace @switchyard/frontend"
+  }
+}

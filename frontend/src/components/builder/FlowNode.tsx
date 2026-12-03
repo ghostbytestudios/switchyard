@@ -1,0 +1,69 @@
+'use client';
+
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
+import type { WorkflowNode } from '@switchyard/shared';
+import type { NodeView } from '@/lib/run-state';
+import { NodeIcon, StatusIcon } from '../icons';
+
+export type FlowNodeData = { node: WorkflowNode; view?: NodeView };
+export type SyNode = Node<FlowNodeData, 'sy'>;
+export type NoteNode = Node<FlowNodeData, 'note'>;
+
+const kindLabel: Record<WorkflowNode['type'], string> = {
+  trigger: 'Trigger',
+  agent: 'Agent',
+  tool: 'Tool',
+  router: 'Router',
+  approval: 'Approval',
+  output: 'Output',
+  note: 'Note',
+};
+
+function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: string } {
+  const failedAttempts = view?.attempts.filter((a) => a.failed).length ?? 0;
+  const kind = kindLabel[node.type];
+  switch (view?.status) {
+    case 'running':
+      return { text: `${kind}, running`, tone: 'var(--accent)' };
+    case 'waiting':
+      return { text: 'Waiting for a person', tone: 'var(--warn)' };
+    case 'failed':
+      return { text: `${kind}, failed`, tone: 'var(--danger-text)' };
+    case 'skipped':
+      return { text: `${kind}, not on this path` };
+    case 'done':
+      if (failedAttempts > 0) return { text: `${kind}, ${failedAttempts} ${failedAttempts === 1 ? 'retry' : 'retries'}`, tone: 'var(--warn)' };
+      if (node.type === 'router') return { text: `Router, chose ${(view.output as { route?: string })?.route ?? '?'}` };
+      return { text: kind };
+    default:
+      if (node.type === 'tool') return { text: `Tool, ${node.config.tool}` };
+      if (node.type === 'trigger') return { text: `Trigger, ${node.config.kind}` };
+      return { text: kind };
+  }
+}
+
+export function FlowNode({ data }: NodeProps<SyNode>) {
+  const { node, view } = data;
+  const status = view?.status ?? 'pending';
+  const sub = subtitle(node, view);
+  return (
+    <div className="sy-node" data-status={status}>
+      {node.type !== 'trigger' && <Handle type="target" position={Position.Top} />}
+      <NodeIcon type={node.type} color={status === 'running' ? 'var(--accent)' : 'var(--muted)'} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="name">{node.name}</div>
+        <div className="sub" style={sub.tone ? { color: sub.tone } : undefined}>
+          {sub.text}
+        </div>
+      </div>
+      <StatusIcon status={status} />
+      {node.type !== 'output' && <Handle type="source" position={Position.Bottom} />}
+    </div>
+  );
+}
+
+export function NoteFlowNode({ data }: NodeProps<NoteNode>) {
+  return <div className="sy-note">{data.node.type === 'note' ? data.node.config.text : ''}</div>;
+}
+
+export const nodeTypes = { sy: FlowNode, note: NoteFlowNode };
