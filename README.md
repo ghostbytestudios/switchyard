@@ -10,6 +10,7 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 - **Live runs** over server-sent events: node states, streamed tokens, tool calls, retries and a timeline for each node.
 - **Scheduled workflows.** A schedule node starts a run from a cron expression in a time zone.
 - **Human approval.** A run stops at an approval node and saves a snapshot. It continues when a person with the Approver role makes a decision.
+- **Sign in** with GitHub or Google through OAuth 2. A new user gets a personal workspace. A demo fallback keeps local development simple.
 - **Workspaces** with the owner, editor, approver and viewer roles. Postgres row-level security keeps the tenants apart. The code does not depend on `where` clauses for this.
 - **Flow state and variables.** Agents write to `$state`. Templates read `{{ $vars.company_name }}` and `{{ nodes.triage.output }}`.
 - **Templates gallery, JSON export and a webhook trigger.** The webhook uses a workspace API key.
@@ -86,9 +87,15 @@ Netlify (web and API), Render free web service (worker), Neon (Postgres). See [d
 - [What we took from Flowise](docs/flowise-inspiration.md)
 - [Decision records](docs/decisions/)
 
+## Sign in
+
+Switchyard signs in users with Auth.js and OAuth. See [ADR 0009](docs/decisions/0009-oauth-sign-in.md).
+
+- **Production.** Set `AUTH_SECRET`. Then set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`, or `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`, or both. The sign-in page shows a button for each provider you set. A new user gets a personal workspace with the owner role. Set `AUTH_ALLOWED_EMAILS` to a comma list to limit who can sign in.
+- **Local development.** The example environment sets `SWITCHYARD_DEMO_AUTH=1`. The app then acts as `DEMO_USER_EMAIL` and the sign-in page shows a demo button. You do not need provider keys for the demo. OAuth is for user sign-in only. It is separate from the bring-your-own-key for AI providers.
+
 ## Not built yet
 
-- Real sign-in. A demo cookie selects the workspace ([ADR 0004](docs/decisions/0004-demo-auth.md)).
 - Real provider adapters. The registry exists but it is empty. Runs use the simulated provider.
 - Node editing on the canvas. Graphs come from templates or from `PUT /api/workflows/:id`. The canvas does not save the positions of nodes that you move.
 - Loops (reject and revise). Graphs must not have cycles.

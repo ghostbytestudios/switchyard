@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { Session } from '@switchyard/api';
+import { logout } from '@/lib/actions';
 import { Logo, RailIcon } from './icons';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
@@ -32,6 +33,12 @@ export function AppShell({ session, title, actions, children }: Props) {
           {title}
         </nav>
         {actions}
+        <div className="userbox">
+          <span className="muted" style={{ fontSize: 13 }} title={session.user.email}>{session.user.name}</span>
+          <form action={logout}>
+            <button type="submit" className="btn btn-sm">Sign out</button>
+          </form>
+        </div>
       </header>
       <div className="body">
         <nav aria-label="Main" className="rail">

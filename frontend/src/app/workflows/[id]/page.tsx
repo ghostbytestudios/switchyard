@@ -1,15 +1,16 @@
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { ApiError, getWorkflow, listTools } from '@switchyard/api';
 import { AppShell } from '@/components/AppShell';
 import { Builder } from '@/components/builder/Builder';
-import { getCtx, getSession } from '@/lib/server';
+import { getCtx, tryGetSession } from '@/lib/server';
 
 export const dynamic = 'force-dynamic';
 
 export default async function WorkflowPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const session = await getSession();
-  const data = await getWorkflow(await getCtx(), id).catch((err) => {
+  const session = await tryGetSession();
+  if (!session) redirect('/login');
+  const data = await getWorkflow(await getCtx(session), id).catch((err) => {
     if (err instanceof ApiError && err.status === 404) notFound();
     throw err;
   });

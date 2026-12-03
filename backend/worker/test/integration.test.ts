@@ -8,10 +8,12 @@ import {
   decideApproval,
   getRun,
   getWorkflow,
+  isEmailAllowed,
   listProviderKeys,
   listRunEvents,
   listAudit,
   listWorkflows,
+  provisionUser,
   saveProviderKey,
   saveVersion,
   sessionFor,
@@ -244,6 +246,57 @@ suite('backend against Postgres', () => {
       await boss.complete(RUN_EXECUTE, job!.id);
       await handlers.dead([job!]);
       expect(await getRun(acme, run.id)).toMatchObject({ status: 'failed', error: 'The run failed after every retry.' });
+    });
+  });
+
+  describe('authentication (OAuth provisioning)', () => {
+    it('provisions a new user and a personal workspace with the owner role', async () => {
+      const email = `new-${Date.now()}@example.com`;
+      const user = await provisionUser(db, { email, name: 'New Person' });
+      expect(user.email).toBe(email);
+      const session = await sessionFor(db, email);
+      expect(session.workspaces).toHaveLength(1);
+      expect(session.active.role).toBe('owner');
+      expect(session.user.id).toBe(user.id);
+    });
+
+    it('adds no second workspace when the same user signs in again', async () => {
+      const email = `repeat-${Date.now()}@example.com`;
+      const first = await provisionUser(db, { email, name: 'Repeat Person' });
+      const again = await provisionUser(db, { email, name: 'Repeat Person' });
+      expect(again.id).toBe(first.id);
+      const session = await sessionFor(db, email);
+      expect(session.workspaces).toHaveLength(1);
+    });
+
+    it('normalizes the email so mixed case maps to one account', async () => {
+      const lower = `case-${Date.now()}@example.com`;
+      const user = await provisionUser(db, { email: lower.toUpperCase(), name: 'Case Person' });
+      const session = await sessionFor(db, lower);
+      expect(session.user.id).toBe(user.id);
+    });
+
+    it('respects the AUTH_ALLOWED_EMAILS allowlist', () => {
+      const prev = process.env.AUTH_ALLOWED_EMAILS;
+      process.env.AUTH_ALLOWED_EMAILS = 'ok@example.com, Second@Example.com';
+      try {
+        expect(isEmailAllowed('ok@example.com')).toBe(true);
+        expect(isEmailAllowed('SECOND@example.com')).toBe(true);
+        expect(isEmailAllowed('nope@example.com')).toBe(false);
+      } finally {
+        if (prev === undefined) delete process.env.AUTH_ALLOWED_EMAILS;
+        else process.env.AUTH_ALLOWED_EMAILS = prev;
+      }
+    });
+
+    it('allows every email when no allowlist is set', () => {
+      const prev = process.env.AUTH_ALLOWED_EMAILS;
+      delete process.env.AUTH_ALLOWED_EMAILS;
+      try {
+        expect(isEmailAllowed('anyone@example.com')).toBe(true);
+      } finally {
+        if (prev !== undefined) process.env.AUTH_ALLOWED_EMAILS = prev;
+      }
     });
   });
 });
