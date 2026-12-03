@@ -1,0 +1,853 @@
+use std::collections::HashMap;
+
+use indexmap::IndexMap;
+use serde_json::{json, Map, Number, Value};
+
+use crate::graph::{is_loop_edge, validate_graph, GraphError};
+use crate::provider::{generate, ChatMessage, GenerateRequest};
+use crate::rng::{between, derive_seed, mulberry32, SeedPart};
+use crate::schema::{ChaosSettings, WorkflowEdge, WorkflowGraph, WorkflowNode};
+use crate::template::{resolve_string, resolve_template};
+use crate::tools::{run_tool, tool_specs};
+
+const PRICE_INPUT: f64 = 3.0 / 1_000_000.0;
+const PRICE_OUTPUT: f64 = 15.0 / 1_000_000.0;
+
+#[derive(Clone, Debug, Default)]
+pub struct Tokens {
+    pub input: i64,
+    pub output: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct NodeRecord {
+    pub status: String,
+    pub output: Option<Value>,
+    pub attempts: i64,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RunSnapshot {
+    pub nodes: IndexMap<String, NodeRecord>,
+    pub edges: IndexMap<String, String>,
+    pub state: Map<String, Value>,
+    pub tokens: Tokens,
+    pub steps: i64,
+    pub revisions: IndexMap<String, i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ApprovalDecision {
+    pub decision: String,
+    pub comment: Option<String>,
+    pub by: Option<String>,
+    pub iteration: Option<i64>,
+}
+
+impl ApprovalDecision {
+    fn to_value(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("decision".into(), json!(self.decision));
+        if let Some(c) = &self.comment {
+            m.insert("comment".into(), json!(c));
+        }
+        if let Some(b) = &self.by {
+            m.insert("by".into(), json!(b));
+        }
+        if let Some(i) = self.iteration {
+            m.insert("iteration".into(), json!(i));
+        }
+        Value::Object(m)
+    }
+}
+
+pub struct Limits {
+    pub max_steps: i64,
+    pub max_tokens: i64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_steps: 50,
+            max_tokens: 200_000,
+        }
+    }
+}
+
+pub struct ExecuteOptions<'a> {
+    pub graph: &'a WorkflowGraph,
+    pub input: Value,
+    pub vars: Value,
+    pub snapshot: Option<RunSnapshot>,
+    pub approvals: IndexMap<String, ApprovalDecision>,
+    pub seed: i64,
+    pub chaos: ChaosSettings,
+    pub limits: Limits,
+}
+
+#[derive(Clone, Debug)]
+pub struct RunResult {
+    pub status: String,
+    pub snapshot: RunSnapshot,
+    pub output: Option<Value>,
+    pub error: Option<String>,
+    pub tokens: i64,
+    pub cost_usd: f64,
+    pub events: Vec<Value>,
+}
+
+struct RunErr {
+    message: String,
+    retryable: bool,
+}
+
+enum Taken {
+    All,
+    None,
+    Router(String),
+    Approval(String),
+}
+
+enum Outcome {
+    Done { output: Option<Value>, taken: Taken },
+    Waiting { message: String },
+}
+
+pub fn js_number(x: f64) -> Value {
+    if x.is_finite() && x.fract() == 0.0 && x.abs() < 9e15 {
+        Value::Number(Number::from(x as i64))
+    } else {
+        Number::from_f64(x)
+            .map(Value::Number)
+            .unwrap_or(Value::Null)
+    }
+}
+
+fn round6(x: f64) -> f64 {
+    format!("{x:.6}").parse().unwrap_or(x)
+}
+
+fn persona_str(node: &WorkflowNode) -> String {
+    if let WorkflowNode::Agent { config, .. } = node {
+        serde_json::to_value(config.persona)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| "generic".into())
+    } else {
+        "generic".into()
+    }
+}
+
+struct Engine<'a> {
+    graph: &'a WorkflowGraph,
+    order: Vec<String>,
+    forward: Vec<WorkflowEdge>,
+    node_index: HashMap<String, usize>,
+    loop_back: HashMap<String, (String, i64)>,
+    input: Value,
+    vars: Value,
+    approvals: IndexMap<String, ApprovalDecision>,
+    seed: i64,
+    chaos: ChaosSettings,
+    max_steps: i64,
+    max_tokens: i64,
+    snap: RunSnapshot,
+    events: Vec<Value>,
+    failure: Option<String>,
+    waiting: bool,
+}
+
+pub fn execute_run(opts: ExecuteOptions) -> Result<RunResult, GraphError> {
+    let order = validate_graph(opts.graph)?;
+
+    let live: Vec<&WorkflowNode> = opts
+        .graph
+        .nodes
+        .iter()
+        .filter(|n| n.kind() != "note")
+        .collect();
+    let mut node_index: HashMap<String, usize> = HashMap::new();
+    for (i, n) in opts.graph.nodes.iter().enumerate() {
+        if n.kind() != "note" {
+            node_index.insert(n.id().to_string(), i);
+        }
+    }
+
+    let forward: Vec<WorkflowEdge> = opts
+        .graph
+        .edges
+        .iter()
+        .filter(|e| !is_loop_edge(e))
+        .cloned()
+        .collect();
+
+    let mut loop_back: HashMap<String, (String, i64)> = HashMap::new();
+    for e in &opts.graph.edges {
+        if !is_loop_edge(e) {
+            continue;
+        }
+        let max_revisions = match opts.graph.nodes.iter().find(|n| n.id() == e.source) {
+            Some(WorkflowNode::Approval { config, .. }) => config.max_revisions,
+            _ => 0,
+        };
+        loop_back.insert(e.source.clone(), (e.target.clone(), max_revisions));
+    }
+
+    let resumed = opts.snapshot.is_some();
+    let mut snap = opts.snapshot.unwrap_or_else(|| RunSnapshot {
+        nodes: IndexMap::new(),
+        edges: IndexMap::new(),
+        state: state_from_graph(opts.graph),
+        tokens: Tokens::default(),
+        steps: 0,
+        revisions: IndexMap::new(),
+    });
+    for n in &live {
+        let id = n.id().to_string();
+        let reset = match snap.nodes.get(&id) {
+            None => true,
+            Some(r) => r.status == "running" || r.status == "waiting",
+        };
+        if reset {
+            let attempts = snap.nodes.get(&id).map(|r| r.attempts).unwrap_or(0);
+            snap.nodes.insert(
+                id,
+                NodeRecord {
+                    status: "pending".into(),
+                    output: None,
+                    attempts,
+                    error: None,
+                },
+            );
+        }
+    }
+
+    let mut engine = Engine {
+        graph: opts.graph,
+        order,
+        forward,
+        node_index,
+        loop_back,
+        input: opts.input,
+        vars: opts.vars,
+        approvals: opts.approvals,
+        seed: opts.seed,
+        chaos: opts.chaos,
+        max_steps: opts.limits.max_steps,
+        max_tokens: opts.limits.max_tokens,
+        snap,
+        events: Vec::new(),
+        failure: None,
+        waiting: false,
+    };
+    Ok(engine.run(resumed))
+}
+
+fn state_from_graph(graph: &WorkflowGraph) -> Map<String, Value> {
+    graph.state.clone()
+}
+
+impl Engine<'_> {
+    fn node(&self, id: &str) -> &WorkflowNode {
+        &self.graph.nodes[self.node_index[id]]
+    }
+
+    fn emit(&mut self, typ: &str, fields: Vec<(&str, Value)>) {
+        let mut m = Map::new();
+        m.insert("type".into(), json!(typ));
+        for (k, v) in fields {
+            m.insert(k.into(), v);
+        }
+        m.insert("t".into(), json!(0));
+        self.events.push(Value::Object(m));
+    }
+
+    fn total_tokens(&self) -> i64 {
+        self.snap.tokens.input + self.snap.tokens.output
+    }
+
+    fn cost(&self) -> f64 {
+        self.snap.tokens.input as f64 * PRICE_INPUT + self.snap.tokens.output as f64 * PRICE_OUTPUT
+    }
+
+    fn scope(&self) -> Value {
+        let mut nodes = Map::new();
+        for (id, rec) in &self.snap.nodes {
+            let mut o = Map::new();
+            o.insert("output".into(), rec.output.clone().unwrap_or(Value::Null));
+            nodes.insert(id.clone(), Value::Object(o));
+        }
+        let mut m = Map::new();
+        m.insert("$input".into(), self.input.clone());
+        m.insert("$state".into(), Value::Object(self.snap.state.clone()));
+        m.insert("$vars".into(), self.vars.clone());
+        m.insert("nodes".into(), Value::Object(nodes));
+        Value::Object(m)
+    }
+
+    fn incoming(&self, id: &str) -> Vec<&WorkflowEdge> {
+        self.forward.iter().filter(|e| e.target == id).collect()
+    }
+
+    fn run(&mut self, resumed: bool) -> RunResult {
+        self.emit("run.started", vec![("resumed", json!(resumed))]);
+
+        while self.failure.is_none() {
+            let mut batch: Vec<String> = Vec::new();
+            let mut progressed = true;
+            while progressed {
+                progressed = false;
+                for id in self.order.clone() {
+                    if self.snap.nodes.get(&id).map(|r| r.status.as_str()) != Some("pending") {
+                        continue;
+                    }
+                    if batch.contains(&id) {
+                        continue;
+                    }
+                    let inc: Vec<WorkflowEdge> = self.incoming(&id).into_iter().cloned().collect();
+                    if !inc.iter().all(|e| self.snap.edges.contains_key(&e.id)) {
+                        continue;
+                    }
+                    if !inc.is_empty()
+                        && inc.iter().all(|e| {
+                            self.snap.edges.get(&e.id).map(String::as_str) == Some("skipped")
+                        })
+                    {
+                        self.set_status(&id, "skipped");
+                        self.resolve_outgoing(&id, &Taken::None);
+                        self.emit(
+                            "node.skipped",
+                            vec![
+                                ("nodeId", json!(id)),
+                                ("reason", json!("No incoming path was taken.")),
+                            ],
+                        );
+                        progressed = true;
+                        continue;
+                    }
+                    self.set_status(&id, "running");
+                    batch.push(id);
+                }
+            }
+            if batch.is_empty() {
+                break;
+            }
+            for id in batch {
+                self.run_body(&id);
+            }
+        }
+
+        let tokens = self.total_tokens();
+        let cost_usd = round6(self.cost());
+
+        let (status, output, error) = if let Some(f) = self.failure.clone() {
+            self.emit(
+                "run.completed",
+                vec![
+                    ("status", json!("failed")),
+                    ("error", json!(f)),
+                    ("tokens", json!(tokens)),
+                    ("costUsd", js_number(cost_usd)),
+                ],
+            );
+            ("failed".to_string(), None, Some(f))
+        } else if self.waiting {
+            self.emit(
+                "run.completed",
+                vec![
+                    ("status", json!("waiting")),
+                    ("tokens", json!(tokens)),
+                    ("costUsd", js_number(cost_usd)),
+                ],
+            );
+            ("waiting".to_string(), None, None)
+        } else {
+            let last_output = self
+                .order
+                .iter()
+                .rfind(|id| {
+                    self.node(id).kind() == "output"
+                        && self.snap.nodes.get(*id).map(|r| r.status.as_str()) == Some("done")
+                })
+                .and_then(|id| self.snap.nodes.get(id).and_then(|r| r.output.clone()));
+            let mut fields = vec![("status", json!("succeeded"))];
+            if let Some(o) = &last_output {
+                fields.push(("output", o.clone()));
+            }
+            fields.push(("tokens", json!(tokens)));
+            fields.push(("costUsd", js_number(cost_usd)));
+            self.emit("run.completed", fields);
+            ("succeeded".to_string(), last_output, None)
+        };
+
+        RunResult {
+            status,
+            snapshot: self.snap.clone(),
+            output,
+            error,
+            tokens,
+            cost_usd,
+            events: self.events.clone(),
+        }
+    }
+
+    fn set_status(&mut self, id: &str, status: &str) {
+        if let Some(rec) = self.snap.nodes.get_mut(id) {
+            rec.status = status.into();
+        }
+    }
+
+    fn resolve_outgoing(&mut self, id: &str, taken: &Taken) {
+        let edges: Vec<WorkflowEdge> = self
+            .forward
+            .iter()
+            .filter(|e| e.source == id)
+            .cloned()
+            .collect();
+        for e in edges {
+            let val = if taken_matches(taken, &e) {
+                "taken"
+            } else {
+                "skipped"
+            };
+            self.snap.edges.insert(e.id.clone(), val.into());
+        }
+    }
+
+    fn policy(&self, node: &WorkflowNode) -> i64 {
+        match node {
+            WorkflowNode::Agent { config, .. } => config.retries,
+            WorkflowNode::Tool { config, .. } => config.retries,
+            _ => 0,
+        }
+    }
+
+    fn run_body(&mut self, id: &str) {
+        let retries = self.policy(self.node(id));
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            self.snap.steps += 1;
+            if self.snap.steps > self.max_steps {
+                self.fail_node(id, format!("Step budget of {} exceeded.", self.max_steps));
+                return;
+            }
+            if let Some(rec) = self.snap.nodes.get_mut(id) {
+                rec.attempts = attempt;
+            }
+            self.emit(
+                "node.started",
+                vec![("nodeId", json!(id)), ("attempt", json!(attempt))],
+            );
+            match self.run_node(id, attempt) {
+                Ok(outcome) => {
+                    self.handle_outcome(id, outcome);
+                    return;
+                }
+                Err(e) if e.retryable && attempt <= retries => {
+                    let jitter_seed = derive_seed(
+                        self.seed as u32,
+                        &seed_parts(id, &[attempt.into(), "jitter".into()]),
+                    );
+                    let mut rng = mulberry32(jitter_seed);
+                    let delay =
+                        250.0 * 2f64.powi((attempt - 1) as i32) + between(&mut rng, 0.0, 100.0);
+                    self.emit(
+                        "node.retrying",
+                        vec![
+                            ("nodeId", json!(id)),
+                            ("attempt", json!(attempt)),
+                            ("error", json!(e.message)),
+                            ("delayMs", json!(delay as i64)),
+                        ],
+                    );
+                }
+                Err(e) => {
+                    self.fail_node(id, e.message);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn fail_node(&mut self, id: &str, message: String) {
+        if let Some(rec) = self.snap.nodes.get_mut(id) {
+            rec.status = "failed".into();
+            rec.error = Some(message.clone());
+        }
+        if self.failure.is_none() {
+            self.failure = Some(format!("{}: {}", self.node(id).name(), message));
+        }
+        self.emit(
+            "node.failed",
+            vec![("nodeId", json!(id)), ("error", json!(message))],
+        );
+    }
+
+    fn run_node(&mut self, id: &str, attempt: i64) -> Result<Outcome, RunErr> {
+        let node = self.node(id).clone();
+        match &node {
+            WorkflowNode::Trigger { .. } | WorkflowNode::Schedule { .. } => Ok(Outcome::Done {
+                output: Some(self.input.clone()),
+                taken: Taken::All,
+            }),
+            WorkflowNode::Agent { .. } => self.run_agent(id, attempt),
+            WorkflowNode::Tool { config, .. } => {
+                let scope = self.scope();
+                let mut args = Map::new();
+                for (k, tpl) in &config.args {
+                    args.insert(
+                        k.clone(),
+                        resolve_template(tpl, &scope).unwrap_or(Value::Null),
+                    );
+                }
+                let seed = derive_seed(self.seed as u32, &seed_parts(id, &[attempt.into()]));
+                let output = self.call_tool(id, &config.tool, &Value::Object(args), seed)?;
+                self.write_state(&config.write_state.clone(), &Some(output.clone()));
+                Ok(Outcome::Done {
+                    output: Some(output),
+                    taken: Taken::All,
+                })
+            }
+            WorkflowNode::Router { config, .. } => {
+                let scope = self.scope();
+                let value = resolve_string(&config.value, &scope);
+                let route = config
+                    .routes
+                    .iter()
+                    .find(|r| r.equals == value)
+                    .map(|r| r.route.clone())
+                    .unwrap_or_else(|| config.default_route.clone());
+                let out = json!({ "value": value, "route": route });
+                Ok(Outcome::Done {
+                    output: Some(out),
+                    taken: Taken::Router(route),
+                })
+            }
+            WorkflowNode::Approval { config, .. } => {
+                let decision = self.approvals.get(id);
+                let current = self.snap.revisions.get(id).copied().unwrap_or(0);
+                match decision {
+                    Some(d) if d.iteration.unwrap_or(0) == current => Ok(Outcome::Done {
+                        output: Some(d.to_value()),
+                        taken: Taken::Approval(d.decision.clone()),
+                    }),
+                    _ => Ok(Outcome::Waiting {
+                        message: config.message.clone(),
+                    }),
+                }
+            }
+            WorkflowNode::Output { config, .. } => {
+                let scope = self.scope();
+                let output = resolve_template(&config.template, &scope);
+                Ok(Outcome::Done {
+                    output,
+                    taken: Taken::All,
+                })
+            }
+            WorkflowNode::Note { .. } => Ok(Outcome::Done {
+                output: None,
+                taken: Taken::None,
+            }),
+        }
+    }
+
+    fn run_agent(&mut self, id: &str, attempt: i64) -> Result<Outcome, RunErr> {
+        let node = self.node(id).clone();
+        let WorkflowNode::Agent { config, .. } = &node else {
+            unreachable!()
+        };
+        let scope = self.scope();
+        let persona = persona_str(&node);
+        let system = resolve_string(&config.instructions, &scope);
+        let specs = tool_specs(&config.tools);
+        let revision: i64 = self.snap.revisions.values().sum();
+        let mut messages = vec![ChatMessage::User {
+            content: resolve_string(&config.prompt, &scope),
+        }];
+        let mut text = String::new();
+        for turn in 0..4i64 {
+            let mut calls = Vec::new();
+            text.clear();
+            let mut parts = vec![SeedPart::from(id), attempt.into(), turn.into()];
+            if revision > 0 {
+                parts.push(revision.into());
+            }
+            let gen_seed = derive_seed(self.seed as u32, &parts);
+            let req = GenerateRequest {
+                persona: &persona,
+                system: system.clone(),
+                messages: &messages,
+                tools: &specs,
+                seed: gen_seed,
+            };
+            let events = generate(&req, &self.chaos).map_err(|e| RunErr {
+                message: e.message,
+                retryable: true,
+            })?;
+            for ev in events {
+                match ev {
+                    crate::provider::StreamEvent::Text(t) => {
+                        text.push_str(&t);
+                        self.emit(
+                            "node.token",
+                            vec![("nodeId", json!(id)), ("text", json!(t))],
+                        );
+                    }
+                    crate::provider::StreamEvent::ToolCall(c) => calls.push(c),
+                    crate::provider::StreamEvent::Usage {
+                        input_tokens,
+                        output_tokens,
+                    } => {
+                        self.snap.tokens.input += input_tokens;
+                        self.snap.tokens.output += output_tokens;
+                        if self.total_tokens() > self.max_tokens {
+                            return Err(RunErr {
+                                message: format!("Token budget of {} exceeded.", self.max_tokens),
+                                retryable: false,
+                            });
+                        }
+                    }
+                    crate::provider::StreamEvent::Done => {}
+                }
+            }
+            if calls.is_empty() {
+                break;
+            }
+            messages.push(ChatMessage::Assistant {
+                content: text.clone(),
+            });
+            for (i, call) in calls.iter().enumerate() {
+                let tseed = derive_seed(
+                    self.seed as u32,
+                    &seed_parts(id, &[attempt.into(), turn.into(), "tool".into(), i.into()]),
+                );
+                let result = self.call_tool(id, &call.name, &call.args, tseed)?;
+                messages.push(ChatMessage::Tool {
+                    content: serde_json::to_string(&result).unwrap(),
+                });
+            }
+        }
+
+        let mut output = json!({ "text": text });
+        if text.trim().starts_with('{') {
+            match serde_json::from_str::<Value>(&text) {
+                Ok(v) => output = v,
+                Err(_) => {
+                    return Err(RunErr {
+                        message: "Model returned malformed JSON".into(),
+                        retryable: true,
+                    })
+                }
+            }
+        }
+        self.write_state(&config.write_state.clone(), &Some(output.clone()));
+        Ok(Outcome::Done {
+            output: Some(output),
+            taken: Taken::All,
+        })
+    }
+
+    fn call_tool(
+        &mut self,
+        id: &str,
+        name: &str,
+        args: &Value,
+        seed: u32,
+    ) -> Result<Value, RunErr> {
+        self.emit(
+            "node.tool_call",
+            vec![
+                ("nodeId", json!(id)),
+                ("tool", json!(name)),
+                ("args", args.clone()),
+            ],
+        );
+        let mut rng = mulberry32(seed);
+        let lo = self.chaos.latency_ms.0 as f64 / 2.0;
+        let hi = self.chaos.latency_ms.1 as f64 / 2.0;
+        let _ = between(&mut rng, lo, hi);
+        if rng() < self.chaos.failure_rate {
+            self.emit(
+                "node.tool_result",
+                vec![
+                    ("nodeId", json!(id)),
+                    ("tool", json!(name)),
+                    ("ok", json!(false)),
+                    ("ms", json!(0)),
+                ],
+            );
+            return Err(RunErr {
+                message: format!("{name} returned 429 (simulated)"),
+                retryable: true,
+            });
+        }
+        let result = run_tool(name, args).map_err(|e| RunErr {
+            message: e.0,
+            retryable: false,
+        })?;
+        self.emit(
+            "node.tool_result",
+            vec![
+                ("nodeId", json!(id)),
+                ("tool", json!(name)),
+                ("ok", json!(true)),
+                ("ms", json!(0)),
+            ],
+        );
+        Ok(result)
+    }
+
+    fn write_state(&mut self, writes: &IndexMap<String, String>, output: &Option<Value>) {
+        for (key, tpl) in writes {
+            let mut scope = self.scope();
+            if let Value::Object(map) = &mut scope {
+                map.insert("output".into(), output.clone().unwrap_or(Value::Null));
+            }
+            let value = resolve_template(tpl, &scope);
+            match &value {
+                Some(v) => {
+                    self.snap.state.insert(key.clone(), v.clone());
+                    self.emit(
+                        "state.updated",
+                        vec![("key", json!(key)), ("value", v.clone())],
+                    );
+                }
+                None => {
+                    self.snap.state.insert(key.clone(), Value::Null);
+                    self.emit("state.updated", vec![("key", json!(key))]);
+                }
+            }
+        }
+    }
+
+    fn handle_outcome(&mut self, id: &str, outcome: Outcome) {
+        match outcome {
+            Outcome::Waiting { message } => {
+                self.set_status(id, "waiting");
+                self.waiting = true;
+                self.emit(
+                    "node.waiting",
+                    vec![("nodeId", json!(id)), ("message", json!(message))],
+                );
+            }
+            Outcome::Done { output, taken } => {
+                if self.node(id).kind() == "approval" {
+                    if let Some((target_id, max_revisions)) = self.loop_back.get(id).cloned() {
+                        let rejected = output
+                            .as_ref()
+                            .and_then(|o| o.get("decision"))
+                            .and_then(Value::as_str)
+                            == Some("rejected");
+                        let rev = self.snap.revisions.get(id).copied().unwrap_or(0);
+                        if rejected && rev < max_revisions {
+                            self.emit_completed(id, &output);
+                            self.snap.revisions.insert(id.to_string(), rev + 1);
+                            let body = self.loop_body(id, &target_id);
+                            for bid in &body {
+                                self.snap.nodes.insert(
+                                    bid.clone(),
+                                    NodeRecord {
+                                        status: "pending".into(),
+                                        output: None,
+                                        attempts: 0,
+                                        error: None,
+                                    },
+                                );
+                            }
+                            let to_clear: Vec<String> = self
+                                .forward
+                                .iter()
+                                .filter(|e| body.contains(&e.source) && body.contains(&e.target))
+                                .map(|e| e.id.clone())
+                                .collect();
+                            for eid in to_clear {
+                                self.snap.edges.shift_remove(&eid);
+                            }
+                            self.emit(
+                                "loop.revise",
+                                vec![
+                                    ("approvalId", json!(id)),
+                                    ("targetId", json!(target_id)),
+                                    ("revision", json!(rev + 1)),
+                                ],
+                            );
+                            return;
+                        }
+                    }
+                }
+                self.set_status(id, "done");
+                if let Some(rec) = self.snap.nodes.get_mut(id) {
+                    rec.output = output.clone();
+                }
+                self.resolve_outgoing(id, &taken);
+                self.emit_completed(id, &output);
+            }
+        }
+    }
+
+    fn emit_completed(&mut self, id: &str, output: &Option<Value>) {
+        let tokens = self.total_tokens();
+        let mut fields = vec![("nodeId", json!(id))];
+        if let Some(o) = output {
+            fields.push(("output", o.clone()));
+        }
+        fields.push(("tokens", json!(tokens)));
+        fields.push(("ms", json!(0)));
+        self.emit("node.completed", fields);
+    }
+
+    fn loop_body(&self, approval_id: &str, target_id: &str) -> Vec<String> {
+        let mut down: Vec<String> = Vec::new();
+        let mut stack = vec![target_id.to_string()];
+        while let Some(cur) = stack.pop() {
+            if down.contains(&cur) {
+                continue;
+            }
+            down.push(cur.clone());
+            for e in &self.forward {
+                if e.source == cur {
+                    stack.push(e.target.clone());
+                }
+            }
+        }
+        let mut body: Vec<String> = Vec::new();
+        let mut up = vec![approval_id.to_string()];
+        while let Some(cur) = up.pop() {
+            if body.contains(&cur) || !down.contains(&cur) {
+                continue;
+            }
+            body.push(cur.clone());
+            for e in &self.forward {
+                if e.target == cur {
+                    up.push(e.source.clone());
+                }
+            }
+        }
+        body
+    }
+}
+
+fn seed_parts(id: &str, rest: &[SeedPart]) -> Vec<SeedPart> {
+    let mut parts = vec![SeedPart::from(id)];
+    parts.extend_from_slice(rest);
+    parts
+}
+
+fn taken_matches(taken: &Taken, edge: &WorkflowEdge) -> bool {
+    match taken {
+        Taken::All => true,
+        Taken::None => false,
+        Taken::Router(route) => edge.route.is_none() || edge.route.as_deref() == Some(route),
+        Taken::Approval(decision) => {
+            let when = edge
+                .when
+                .as_ref()
+                .map(|w| w.to_string())
+                .unwrap_or_else(|| "approved".into());
+            &when == decision
+        }
+    }
+}

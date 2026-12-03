@@ -1,0 +1,731 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "WorkflowGraph",
+  "type": "object",
+  "properties": {
+    "nodes": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "trigger"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "default": "manual",
+                    "type": "string",
+                    "enum": [
+                      "manual",
+                      "webhook"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false,
+                "title": "TriggerConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "TriggerNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "schedule"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "cron": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "timezone": {
+                    "default": "UTC",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "input": {
+                    "default": {
+                      "text": ""
+                    },
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "maxLength": 20000
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "cron",
+                  "timezone",
+                  "input"
+                ],
+                "additionalProperties": false,
+                "title": "ScheduleConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "ScheduleNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "agent"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "retries": {
+                    "default": 2,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "timeoutMs": {
+                    "default": 20000,
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 120000
+                  },
+                  "persona": {
+                    "default": "generic",
+                    "type": "string",
+                    "enum": [
+                      "triage",
+                      "researcher",
+                      "writer",
+                      "reviewer",
+                      "generic"
+                    ]
+                  },
+                  "instructions": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "default": "{{ $input.text }}",
+                    "type": "string"
+                  },
+                  "tools": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "model": {
+                    "default": "simulated",
+                    "type": "string"
+                  },
+                  "writeState": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "retries",
+                  "timeoutMs",
+                  "persona",
+                  "instructions",
+                  "prompt",
+                  "tools",
+                  "model",
+                  "writeState"
+                ],
+                "additionalProperties": false,
+                "title": "AgentConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "AgentNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "tool"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "retries": {
+                    "default": 2,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "timeoutMs": {
+                    "default": 20000,
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 120000
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "writeState": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "retries",
+                  "timeoutMs",
+                  "tool",
+                  "args",
+                  "writeState"
+                ],
+                "additionalProperties": false,
+                "title": "ToolConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "ToolNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "router"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "routes": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "route": {
+                          "type": "string"
+                        },
+                        "equals": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "route",
+                        "equals"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "defaultRoute": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "value",
+                  "routes",
+                  "defaultRoute"
+                ],
+                "additionalProperties": false,
+                "title": "RouterConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "RouterNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "approval"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "default": "Review before continuing",
+                    "type": "string"
+                  },
+                  "role": {
+                    "default": "approver",
+                    "type": "string",
+                    "enum": [
+                      "owner",
+                      "editor",
+                      "approver"
+                    ]
+                  },
+                  "maxRevisions": {
+                    "default": 1,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10
+                  }
+                },
+                "required": [
+                  "message",
+                  "role",
+                  "maxRevisions"
+                ],
+                "additionalProperties": false,
+                "title": "ApprovalConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "ApprovalNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "output"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "template": {
+                    "default": "{{ $state }}",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "template"
+                ],
+                "additionalProperties": false,
+                "title": "OutputConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "OutputNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
+                "const": "note"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false,
+                "title": "NoteConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "NoteNode"
+          }
+        ],
+        "title": "WorkflowNode"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "route": {
+            "type": "string"
+          },
+          "when": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "rejected"
+            ]
+          },
+          "loop": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "target"
+        ],
+        "additionalProperties": false,
+        "title": "WorkflowEdge"
+      }
+    },
+    "state": {
+      "default": {},
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
+    }
+  },
+  "required": [
+    "nodes",
+    "edges",
+    "state"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "ChaosSettings": {
+      "title": "ChaosSettings",
+      "type": "object",
+      "properties": {
+        "failureRate": {
+          "default": 0,
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.9
+        },
+        "malformedRate": {
+          "default": 0,
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.9
+        },
+        "latencyMs": {
+          "default": [
+            0,
+            0
+          ],
+          "type": "array",
+          "items": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "additionalItems": false,
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "failureRate",
+        "malformedRate",
+        "latencyMs"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -60,3 +60,20 @@ jobs:
             echo "::endgroup::"
           done < <(find backend -name Cargo.toml -not -path '*/target/*' | sort)
           test "$found" = 1
+
+  engine-rs-schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Install cargo-typify
+        run: cargo install cargo-typify --locked --version 0.10.2 || true
+      - name: Schema and vector drift
+        run: bash backend/engine-rs/scripts/check.sh
