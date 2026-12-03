@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import type { NodeOf, WorkflowGraph } from '@switchyard/shared';
+import {
+  connectionProblem,
+  defaultNode,
+  edgeFromConnection,
+  graphProblems,
+  nextNodeId,
+  remapRouterEdges,
+  sourceHandles,
+  toFlowEdges,
+  toFlowNodes,
+  toGraph,
+  type EditorNode,
+} from '../src/lib/graph-edit';
+
+const tools = [{ name: 'kb.search', description: 'Search' }];
+const at = { x: 0, y: 0 };
+
+const graph: WorkflowGraph = {
+  state: { category: null },
+  nodes: [
+    defaultNode('trigger', 'start', at, tools),
+    { ...(defaultNode('router', 'pick', at, tools) as NodeOf<'router'>), config: { value: '{{ $input.text }}', routes: [{ route: 'a', equals: 'a' }], defaultRoute: 'b' } },
+    defaultNode('approval', 'gate', at, tools),
+    defaultNode('agent', 'writer', at, tools),
+    defaultNode('output', 'done', at, tools),
+    defaultNode('note', 'note_1', at, tools),
+  ],
+  edges: [
+    { id: 'e1', source: 'start', target: 'pick' },
+    { id: 'e2', source: 'pick', target: 'gate', route: 'a' },
+    { id: 'e3', source: 'pick', target: 'writer', route: 'b' },
+    { id: 'e4', source: 'gate', target: 'done', when: 'approved' },
+    { id: 'e5', source: 'gate', target: 'writer', when: 'rejected' },
+    { id: 'e6', source: 'writer', target: 'done' },
+  ],
+};
+
+const conn = (source: string, target: string, sourceHandle: string | null = null) => ({ source, target, sourceHandle, targetHandle: null });
+
+describe('graph editor model', () => {
+  it('round-trips a graph through React Flow nodes and edges', () => {
+    const nodes = toFlowNodes(graph);
+    const edges = toFlowEdges(graph);
+    expect(edges.find((e) => e.id === 'e2')?.sourceHandle).toBe('route:a');
+    expect(edges.find((e) => e.id === 'e5')?.sourceHandle).toBe('rejected');
+    expect(nodes.find((n) => n.id === 'note_1')?.type).toBe('note');
+    expect(toGraph(nodes, edges, graph.state)).toEqual(graph);
+  });
+
+  it('gives routers one output per route and approvals two outputs', () => {
+    expect(sourceHandles(graph.nodes[1]!).map((h) => h.id)).toEqual(['route:a', 'route:b']);
+    expect(sourceHandles(graph.nodes[2]!).map((h) => h.id)).toEqual(['approved', 'rejected']);
+    expect(sourceHandles(graph.nodes[4]!)).toEqual([]);
+  });
+
+  it('accepts the starter graph and every default node config', () => {
+    expect(graphProblems(graph)).toEqual([]);
+    for (const type of ['schedule', 'tool'] as const) {
+      const g = { ...graph, nodes: [...graph.nodes, defaultNode(type, `${type}_1`, at, tools)] };
+      expect(graphProblems(g).join()).not.toMatch(/\(config/);
+    }
+  });
+
+  it('reports the entry node rule and node field errors', () => {
+    const twoEntries = { ...graph, nodes: [...graph.nodes, defaultNode('schedule', 'schedule_1', at, tools)] };
+    expect(graphProblems(twoEntries)).toEqual(['The workflow needs exactly one trigger or schedule node.']);
+    const badCron = { ...graph, nodes: [defaultNode('schedule', 'start', at, tools), ...graph.nodes.slice(1)] };
+    (badCron.nodes[0] as NodeOf<'schedule'>).config.cron = '';
+    expect(graphProblems(badCron)[0]).toMatch(/^New schedule \(config\.cron\): A schedule needs a cron expression\./);
+  });
+
+  it('refuses self links, inputs into the entry node, duplicates and cycles', () => {
+    const nodes = toFlowNodes(graph);
+    const edges = toFlowEdges(graph);
+    expect(connectionProblem(conn('writer', 'writer'), nodes, edges)).toMatch(/itself/);
+    expect(connectionProblem(conn('writer', 'start'), nodes, edges)).toMatch(/cannot have an input/);
+    expect(connectionProblem(conn('writer', 'note_1'), nodes, edges)).toMatch(/cannot have an input/);
+    expect(connectionProblem(conn('done', 'writer'), nodes, edges)).toMatch(/cannot have an output/);
+    expect(connectionProblem(conn('writer', 'done'), nodes, edges)).toMatch(/already connected/);
+    expect(connectionProblem(conn('writer', 'gate'), nodes, edges)).toMatch(/cycle/);
+    expect(connectionProblem(conn('pick', 'done', 'route:a'), nodes, edges)).toBeNull();
+  });
+
+  it('makes edges that carry the route or decision of their output', () => {
+    const nodes = toFlowNodes(graph);
+    const edges = toFlowEdges(graph);
+    expect(edgeFromConnection(conn('pick', 'done', 'route:b'), nodes, edges)).toMatchObject({ id: 'e_pick_done', data: { route: 'b' } });
+    expect(edgeFromConnection(conn('gate', 'writer', 'approved'), nodes, edges)).toMatchObject({ data: { when: 'approved' } });
+    expect(edgeFromConnection(conn('writer', 'start'), nodes, edges)).toBeNull();
+  });
+
+  it('keeps router edges in step when routes are renamed or removed', () => {
+    const before = graph.nodes[1] as NodeOf<'router'>;
+    const edges = toFlowEdges(graph);
+    const renamed = { ...before, config: { ...before.config, routes: [{ route: 'alpha', equals: 'a' }] } };
+    const out = remapRouterEdges(edges, before, renamed);
+    expect(out.find((e) => e.id === 'e2')).toMatchObject({ sourceHandle: 'route:alpha', data: { route: 'alpha' } });
+    const newDefault = { ...before, config: { ...before.config, defaultRoute: 'other' } };
+    expect(remapRouterEdges(edges, before, newDefault).find((e) => e.id === 'e3')?.data?.route).toBe('other');
+    const withSecond = { ...before, config: { ...before.config, routes: [...before.config.routes, { route: 'c', equals: 'c' }] } };
+    const withC = [...edges, { id: 'ec', source: 'pick', target: 'done', sourceHandle: 'route:c', data: { route: 'c' } }];
+    expect(remapRouterEdges(withC, withSecond, before).some((e) => e.id === 'ec')).toBe(false);
+  });
+
+  it('gives new nodes the first free id', () => {
+    const nodes = [{ id: 'agent_1' }, { id: 'agent_3' }] as EditorNode[];
+    expect(nextNodeId('agent', nodes)).toBe('agent_2');
+    expect(nextNodeId('tool', nodes)).toBe('tool_1');
+  });
+});

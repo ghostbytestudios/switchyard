@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { ApiError, getWorkflow } from '@switchyard/api';
+import { ApiError, getWorkflow, listTools } from '@switchyard/api';
 import { AppShell } from '@/components/AppShell';
 import { Builder } from '@/components/builder/Builder';
 import { getCtx, getSession } from '@/lib/server';
@@ -30,9 +30,11 @@ export default async function WorkflowPage({ params }: { params: Promise<{ id: s
       <Builder
         workflowId={id}
         graph={data.version.graph}
+        version={data.workflow.currentVersion}
+        tools={listTools()}
         sampleInput={data.workflow.sampleInput}
         latestRunId={data.recentRuns[0]?.id ?? null}
-        canRun={role === 'owner' || role === 'editor'}
+        canEdit={role === 'owner' || role === 'editor'}
         canApprove={role !== 'viewer'}
       />
     </AppShell>

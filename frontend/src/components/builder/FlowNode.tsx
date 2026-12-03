@@ -1,25 +1,14 @@
 'use client';
 
-import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
+import { useEffect, useRef } from 'react';
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import type { WorkflowNode } from '@switchyard/shared';
 import type { NodeView } from '@/lib/run-state';
 import { describeCron } from '@/lib/cron';
+import { hasTarget, kindLabel, sourceHandles, type NoteNode, type SyNode } from '@/lib/graph-edit';
 import { NodeIcon, StatusIcon } from '../icons';
 
-export type FlowNodeData = { node: WorkflowNode; view?: NodeView };
-export type SyNode = Node<FlowNodeData, 'sy'>;
-export type NoteNode = Node<FlowNodeData, 'note'>;
-
-const kindLabel: Record<WorkflowNode['type'], string> = {
-  trigger: 'Trigger',
-  schedule: 'Schedule',
-  agent: 'Agent',
-  tool: 'Tool',
-  router: 'Router',
-  approval: 'Approval',
-  output: 'Output',
-  note: 'Note',
-};
+export type { FlowNodeData, NoteNode, SyNode } from '@/lib/graph-edit';
 
 function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: string } {
   const failedAttempts = view?.attempts.filter((a) => a.failed).length ?? 0;
@@ -38,20 +27,31 @@ function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: s
       if (node.type === 'router') return { text: `Router, chose ${(view.output as { route?: string })?.route ?? '?'}` };
       return { text: kind };
     default:
-      if (node.type === 'tool') return { text: `Tool, ${node.config.tool}` };
+      if (node.type === 'tool') return { text: node.config.tool ? `Tool, ${node.config.tool}` : 'Tool, none chosen' };
       if (node.type === 'trigger') return { text: `Trigger, ${node.config.kind}` };
       if (node.type === 'schedule') return { text: `${describeCron(node.config.cron)}, ${node.config.timezone}` };
       return { text: kind };
   }
 }
 
-export function FlowNode({ data }: NodeProps<SyNode>) {
+export function FlowNode({ id, data, selected }: NodeProps<SyNode>) {
   const { node, view } = data;
   const status = view?.status ?? 'pending';
   const sub = subtitle(node, view);
+  const outputs = sourceHandles(node);
+  const handleKey = outputs.map((h) => h.id).join('|');
+  const updateNodeInternals = useUpdateNodeInternals();
+  const shownHandles = useRef(handleKey);
+
+  useEffect(() => {
+    if (shownHandles.current === handleKey) return;
+    shownHandles.current = handleKey;
+    updateNodeInternals(id);
+  }, [id, handleKey, updateNodeInternals]);
+
   return (
-    <div className="sy-node" data-status={status}>
-      {node.type !== 'trigger' && node.type !== 'schedule' && <Handle type="target" position={Position.Top} />}
+    <div className="sy-node" data-status={status} data-selected={selected || undefined}>
+      {hasTarget(node.type) && <Handle type="target" position={Position.Top} />}
       <NodeIcon type={node.type} color={status === 'running' ? 'var(--accent)' : 'var(--muted)'} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="name">{node.name}</div>
@@ -60,13 +60,24 @@ export function FlowNode({ data }: NodeProps<SyNode>) {
         </div>
       </div>
       <StatusIcon status={status} />
-      {node.type !== 'output' && <Handle type="source" position={Position.Bottom} />}
+      {outputs.map((h, i) => {
+        const left = `${((i + 1) / (outputs.length + 1)) * 100}%`;
+        return (
+          <Handle key={h.id ?? 'out'} id={h.id ?? undefined} type="source" position={Position.Bottom} style={{ left }}>
+            {h.label && <span className="handle-label">{h.label}</span>}
+          </Handle>
+        );
+      })}
     </div>
   );
 }
 
-export function NoteFlowNode({ data }: NodeProps<NoteNode>) {
-  return <div className="sy-note">{data.node.type === 'note' ? data.node.config.text : ''}</div>;
+export function NoteFlowNode({ data, selected }: NodeProps<NoteNode>) {
+  return (
+    <div className="sy-note" data-selected={selected || undefined}>
+      {data.node.type === 'note' ? data.node.config.text : ''}
+    </div>
+  );
 }
 
 export const nodeTypes = { sy: FlowNode, note: NoteFlowNode };

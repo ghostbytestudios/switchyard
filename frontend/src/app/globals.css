@@ -113,7 +113,58 @@ textarea { padding: 8px 10px; resize: vertical; line-height: 1.5; }
 .sy-node[data-status='failed'] { border: 1.5px solid var(--danger); }
 .sy-node[data-status='skipped'] { background: transparent; border-style: dashed; border-color: var(--line-muted); color: var(--muted); }
 .sy-note { width: 200px; padding: 10px 12px; background: #2a2618; border: 1px solid #4a3a22; border-radius: 6px; color: #e9dcc0; font-size: 12px; }
-.react-flow__handle { width: 8px; height: 8px; background: var(--line-muted); border: 0; }
+.react-flow__handle { width: 8px; height: 8px; background: var(--line-muted); border: 0; border-radius: 50%; }
+.sy-node[data-selected], .sy-note[data-selected] { outline: 2px solid #dde2ff; outline-offset: 2px; }
+.react-flow__node:focus-visible { outline: none; }
+.react-flow__node:focus-visible .sy-node, .react-flow__node:focus-visible .sy-note { outline: 2px solid #dde2ff; outline-offset: 2px; }
+.react-flow__handle.connectionindicator { cursor: crosshair; }
+.react-flow__handle-bottom { width: 10px; height: 10px; bottom: -5px; background: var(--muted-2); border: 2px solid var(--bg-sunk); }
+.react-flow__handle-bottom:hover, .react-flow__handle.connectingfrom { background: var(--accent); }
+.react-flow__handle.connectingto.valid { background: var(--ok); }
+.handle-label {
+  position: absolute; top: 10px; left: 50%; translate: -50% 0; pointer-events: none;
+  font-family: var(--font-mono); font-size: 10px; line-height: 1; color: var(--muted); white-space: nowrap;
+  background: var(--bg-sunk); padding: 2px 4px; border-radius: 3px; opacity: 0; transition: opacity 120ms ease-out;
+}
+.react-flow__node:hover .handle-label, .sy-node[data-selected] .handle-label, .react-flow__node.selected .handle-label { opacity: 1; }
+.react-flow__edge.selected .react-flow__edge-path, .react-flow__edge:focus-visible .react-flow__edge-path { stroke: #dde2ff !important; }
+.react-flow__edge { cursor: pointer; }
+.canvas-notice {
+  position: absolute; left: 50%; bottom: 16px; translate: -50% 0; margin: 0; z-index: 5;
+  padding: 8px 12px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line-strong);
+  color: var(--text); font-size: 13px;
+}
+
+.add-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.add-btn { background: var(--surface); gap: 6px; }
+.toolbar-end { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.save-state { font-size: 12px; color: var(--muted); }
+.save-state[data-dirty] { color: var(--warn); }
+.problems {
+  margin: 0; padding: 8px 12px 8px 28px; border: 1px solid #5a3a3a; border-radius: 8px; background: #221a1c;
+  color: var(--danger-text); font-size: 13px; line-height: 1.6;
+}
+
+.node-settings { display: flex; flex-direction: column; gap: 14px; }
+.node-settings-head { display: flex; align-items: center; gap: 8px; }
+.node-settings-head .chip { margin-left: auto; }
+.node-settings-body { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.node-settings .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.node-settings .field label, .node-settings legend { font-size: 13px; font-weight: 600; color: var(--text-2); }
+.node-settings .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.node-settings input[type='text'], .node-settings input[type='number'], .node-settings select, .node-settings textarea { width: 100%; min-width: 0; }
+.node-settings .mono-input { font-family: var(--font-mono); font-size: 12px; }
+.node-settings .hint { margin: 0; font-size: 12px; color: var(--muted); }
+.node-settings .hint strong { color: var(--text-2); font-weight: 500; }
+.kv { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.kv legend { padding: 0; margin-bottom: 6px; }
+.kv-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 32px; gap: 6px; width: 100%; }
+.kv-head span { font-size: 12px; color: var(--muted); }
+.icon-btn { justify-content: center; padding: 0; font-size: 16px; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; }
+.check input { margin-top: 3px; }
+.check > span { display: flex; flex-direction: column; gap: 2px; }
+.node-settings fieldset:disabled .btn { display: none; }
 
 .lane {
   position: absolute; top: 0; right: 0; bottom: 0; width: 300px; pointer-events: none;
