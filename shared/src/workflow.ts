@@ -1,17 +1,5 @@
 import { z } from 'zod';
 
-/**
- * The workflow graph is the contract between the builder UI, the API and the
- * engine. It is stored as JSON in `workflow_versions.graph`.
- *
- * Any string field in a node config may contain template references, resolved
- * at run time (see backend/engine/src/template.ts):
- *   {{ $input.text }}            the run's input
- *   {{ $state.category }}        shared run state (Flowise-style "flow state")
- *   {{ $vars.company_name }}     workspace variables
- *   {{ nodes.triage.output }}    any earlier node's output
- */
-
 const position = z.object({ x: z.number(), y: z.number() });
 
 const retryPolicy = z.object({
@@ -19,25 +7,31 @@ const retryPolicy = z.object({
   timeoutMs: z.number().int().min(100).max(120_000).default(20_000),
 });
 
-/** Copy values from a node's output into run state, e.g. { category: "{{ output.category }}" }. */
 const stateWrites = z.record(z.string(), z.string()).default({});
 
 export const triggerNode = z.object({
   type: z.literal('trigger'),
   config: z.object({
-    kind: z.enum(['manual', 'webhook', 'schedule']).default('manual'),
+    kind: z.enum(['manual', 'webhook']).default('manual'),
+  }),
+});
+
+export const scheduleNode = z.object({
+  type: z.literal('schedule'),
+  config: z.object({
+    cron: z.string().trim().min(1, 'A schedule needs a cron expression.').max(200),
+    timezone: z.string().trim().min(1).max(64).default('UTC'),
+    input: z.object({ text: z.string().max(20_000) }).catchall(z.unknown()).default({ text: '' }),
   }),
 });
 
 export const agentNode = z.object({
   type: z.literal('agent'),
   config: retryPolicy.extend({
-    /** Simulated persona, or a hint for real models about the role. */
     persona: z.enum(['triage', 'researcher', 'writer', 'reviewer', 'generic']).default('generic'),
     instructions: z.string().default(''),
     prompt: z.string().default('{{ $input.text }}'),
     tools: z.array(z.string()).default([]),
-    /** "simulated", or the id of a stored provider key (bring your own key). */
     model: z.string().default('simulated'),
     writeState: stateWrites,
   }),
@@ -55,7 +49,6 @@ export const toolNode = z.object({
 export const routerNode = z.object({
   type: z.literal('router'),
   config: z.object({
-    /** Template that produces the value to route on, e.g. "{{ $state.category }}". */
     value: z.string(),
     routes: z.array(z.object({ route: z.string(), equals: z.string() })).min(1),
     defaultRoute: z.string(),
@@ -66,7 +59,6 @@ export const approvalNode = z.object({
   type: z.literal('approval'),
   config: z.object({
     message: z.string().default('Review before continuing'),
-    /** Role that may decide. Checked by the API, not the engine. */
     role: z.enum(['owner', 'editor', 'approver']).default('approver'),
   }),
 });
@@ -78,7 +70,6 @@ export const outputNode = z.object({
   }),
 });
 
-/** Sticky note on the canvas. Never executed. */
 export const noteNode = z.object({
   type: z.literal('note'),
   config: z.object({ text: z.string().default('') }),
@@ -86,6 +77,7 @@ export const noteNode = z.object({
 
 const nodeBody = z.discriminatedUnion('type', [
   triggerNode,
+  scheduleNode,
   agentNode,
   toolNode,
   routerNode,
@@ -107,16 +99,13 @@ export const workflowEdge = z.object({
   id: z.string(),
   source: z.string(),
   target: z.string(),
-  /** Only for edges leaving a router: which route this edge belongs to. */
   route: z.string().optional(),
-  /** Only for edges leaving an approval node. */
   when: z.enum(['approved', 'rejected']).optional(),
 });
 
 export const workflowGraph = z.object({
   nodes: z.array(workflowNode).min(1),
   edges: z.array(workflowEdge),
-  /** Initial run state, like Flowise's Start node flow state. */
   state: z.record(z.string(), z.unknown()).default({}),
 });
 

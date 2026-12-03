@@ -11,11 +11,6 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { ChaosSettings, RunStatus, WorkflowGraph } from '@switchyard/shared';
 
-/**
- * Typed mirror of infra/db/migrations. The SQL files are the source of truth
- * (they also hold the row-level security policies); keep this file in step.
- */
-
 const created = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
 export const tenants = pgTable('tenants', {
@@ -152,17 +147,4 @@ export const auditLog = pgTable('audit_log', {
   target: text('target'),
   data: jsonb('data').notNull().default({}),
   at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const jobs = pgTable('jobs', {
-  id: bigserial('id', { mode: 'number' }).primaryKey(),
-  tenantId: uuid('tenant_id').notNull(),
-  kind: text('kind').notNull(),
-  payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
-  status: text('status').$type<'queued' | 'running' | 'done' | 'dead'>().notNull().default('queued'),
-  runAt: timestamp('run_at', { withTimezone: true }).notNull().defaultNow(),
-  attempts: integer('attempts').notNull().default(0),
-  lockedAt: timestamp('locked_at', { withTimezone: true }),
-  lastError: text('last_error'),
-  createdAt: created(),
 });

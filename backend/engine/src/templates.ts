@@ -1,9 +1,5 @@
 import type { WorkflowGraph } from '@switchyard/shared';
 
-/**
- * Starter workflows for the template gallery (the idea comes from Flowise's
- * marketplace). New workspaces are seeded with these.
- */
 export type WorkflowTemplate = {
   slug: string;
   name: string;
@@ -185,4 +181,76 @@ export const incidentSummary: WorkflowTemplate = {
   },
 };
 
-export const templates: WorkflowTemplate[] = [supportTriage, incidentSummary];
+export const dailyIncidentDigest: WorkflowTemplate = {
+  slug: 'daily-incident-digest',
+  name: 'Daily incident digest',
+  description: 'Every weekday at 09:00, check recent deploys and known issues, then post a short digest for the on-call team.',
+  sampleInput: { text: 'Daily digest for the api service.' },
+  graph: {
+    state: {},
+    nodes: [
+      {
+        id: 'every_morning',
+        name: 'Weekdays at 09:00',
+        type: 'schedule',
+        position: { x: 160, y: 0 },
+        config: { cron: '0 9 * * 1-5', timezone: 'UTC', input: { text: 'Daily digest for the api service.' } },
+      },
+      {
+        id: 'deploys',
+        name: 'Recent deploys',
+        type: 'tool',
+        position: { x: 30, y: 110 },
+        config: { tool: 'deploys.recent', args: { service: 'api' }, retries: 2, timeoutMs: 10_000, writeState: {} },
+      },
+      {
+        id: 'research',
+        name: 'Known issues',
+        type: 'agent',
+        position: { x: 290, y: 110 },
+        config: {
+          persona: 'researcher',
+          instructions: 'Find help articles about open issues for the api service.',
+          prompt: '{{ $input.text }}',
+          tools: ['kb.search'],
+          model: 'simulated',
+          retries: 2,
+          timeoutMs: 20_000,
+          writeState: {},
+        },
+      },
+      {
+        id: 'digest',
+        name: 'Write digest',
+        type: 'agent',
+        position: { x: 160, y: 220 },
+        config: {
+          persona: 'generic',
+          instructions: 'Write a digest for on-call engineers in three lines.',
+          prompt: 'Deploys: {{ nodes.deploys.output }} Known issues: {{ nodes.research.output.text }}',
+          tools: [],
+          model: 'simulated',
+          retries: 2,
+          timeoutMs: 20_000,
+          writeState: {},
+        },
+      },
+      {
+        id: 'post',
+        name: 'Post digest',
+        type: 'output',
+        position: { x: 160, y: 330 },
+        config: { template: '{{ nodes.digest.output.text }}' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'every_morning', target: 'deploys' },
+      { id: 'e2', source: 'every_morning', target: 'research' },
+      { id: 'e3', source: 'deploys', target: 'digest' },
+      { id: 'e4', source: 'research', target: 'digest' },
+      { id: 'e5', source: 'digest', target: 'post' },
+    ],
+  },
+};
+
+export const templates: WorkflowTemplate[] = [supportTriage, incidentSummary, dailyIncidentDigest];

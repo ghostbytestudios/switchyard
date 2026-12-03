@@ -16,21 +16,6 @@ import { between, deriveSeed, mulberry32 } from './rng';
 import { resolveString, resolveTemplate, type TemplateScope } from './template';
 import type { ToolRegistry } from './tools';
 
-/**
- * Runs a workflow graph.
- *
- * - Independent branches run in parallel.
- * - A node runs once every incoming edge is resolved; if every incoming edge
- *   was skipped (a router chose another route), the node is skipped too.
- * - Retries with exponential backoff, per-node timeouts, step and token budgets.
- * - An approval node with no decision yet pauses its branch. The run ends as
- *   "waiting" with a snapshot; calling executeRun again with the snapshot and
- *   the decision resumes exactly where it stopped.
- *
- * The executor has no I/O of its own: events go to onEvent, persistence is the
- * caller's job (backend/worker). That keeps it fast to test.
- */
-
 export type NodeRecord = {
   status: NodeStatus;
   output?: unknown;
@@ -75,7 +60,6 @@ export type RunResult = {
   costUsd: number;
 };
 
-/** Simulated pricing per token, roughly a mid-size hosted model. */
 const PRICE = { input: 3 / 1_000_000, output: 15 / 1_000_000 };
 
 export class GraphError extends Error {
@@ -106,14 +90,16 @@ export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** Checks edges point at real nodes and that the graph has no cycles. Returns a topological order. */
 export function validateGraph(graph: WorkflowGraph): string[] {
   const nodes = graph.nodes.filter((n) => n.type !== 'note');
   const ids = new Set(nodes.map((n) => n.id));
   if (ids.size !== nodes.length) throw new GraphError('Two nodes share an id.');
+  const entries = nodes.filter((n) => n.type === 'trigger' || n.type === 'schedule');
+  if (entries.length !== 1) throw new GraphError('The workflow needs exactly one trigger or schedule node.');
   const indegree = new Map([...ids].map((id) => [id, 0]));
   for (const e of graph.edges) {
     if (!ids.has(e.source) || !ids.has(e.target)) throw new GraphError(`Edge ${e.id} points at a missing node.`);
+    if (e.target === entries[0]!.id) throw new GraphError(`Edge ${e.id} points into the ${entries[0]!.type} node.`);
     indegree.set(e.target, (indegree.get(e.target) ?? 0) + 1);
   }
   const queue = [...ids].filter((id) => indegree.get(id) === 0);
@@ -165,7 +151,6 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
   );
   for (const id of nodes.keys()) {
     const rec = snap.nodes[id];
-    // A node that was mid-flight when a worker died, or paused for approval, runs again.
     if (!rec || rec.status === 'running' || rec.status === 'waiting') {
       snap.nodes[id] = { status: 'pending', attempts: rec?.attempts ?? 0 };
     }
@@ -260,6 +245,7 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
   const runNode = async (node: WorkflowNode, attempt: number, signal: AbortSignal): Promise<NodeOutcome> => {
     switch (node.type) {
       case 'trigger':
+      case 'schedule':
         return { kind: 'done', output: opts.input, taken: () => true };
       case 'agent':
         return runAgent(node, attempt, signal);
@@ -423,4 +409,9 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
   const output = last ? snap.nodes[last]?.output : undefined;
   await emit({ type: 'run.completed', status: 'succeeded', output, tokens, costUsd });
   return { status: 'succeeded', snapshot: snap, output, tokens, costUsd };
+}
+
+export function scheduleOf(graph: WorkflowGraph) {
+  const node = graph.nodes.find((n) => n.type === 'schedule');
+  return node?.type === 'schedule' ? node.config : null;
 }

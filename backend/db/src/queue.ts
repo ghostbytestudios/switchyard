@@ -1,77 +1,100 @@
 import { sql } from 'drizzle-orm';
-import type { Db, TenantTx } from './client';
-import { jobs } from './schema';
+import { fromDrizzle, PgBoss, type ConstructorOptions, type Queue } from 'pg-boss';
+import type { TenantTx } from './client';
 
-/**
- * A durable job queue in Postgres, about sixty lines instead of a Redis
- * dependency. Enqueueing happens in the same transaction as the write that
- * caused it, so a run row never exists without its job (or the other way).
- *
- * Workers claim with FOR UPDATE SKIP LOCKED, so any number of them can poll
- * without double-processing. A job whose worker died is re-queued once its
- * lock is older than the stale timeout.
- */
+export const RUN_EXECUTE = 'run.execute';
+export const RUN_DEAD = 'run.execute.dead';
+export const WORKFLOW_SCHEDULE = 'workflow.schedule';
 
-export type JobKind = 'run.execute';
-export type Job = { id: number; tenantId: string; kind: JobKind; payload: Record<string, unknown>; attempts: number };
+export type RunJob = { tenantId: string; runId: string };
+export type ScheduleJob = { tenantId: string; workflowId: string };
+export type ScheduleSpec = { cron: string; timezone: string };
 
-export const MAX_ATTEMPTS = 3;
+export type BossRole = 'worker' | 'sender' | 'migrator';
 
-export async function enqueue(tx: TenantTx, tenantId: string, kind: JobKind, payload: Record<string, unknown>) {
-  // No RETURNING: the app role may insert jobs but not read them.
-  await tx.insert(jobs).values({ tenantId, kind, payload });
+const queues: Queue[] = [
+  { name: RUN_DEAD, retryLimit: 3, retryDelay: 10, retryBackoff: true, expireInSeconds: 300 },
+  {
+    name: RUN_EXECUTE,
+    retryLimit: 2,
+    retryDelay: 5,
+    retryBackoff: true,
+    retryDelayMax: 120,
+    expireInSeconds: 900,
+    deadLetter: RUN_DEAD,
+  },
+  { name: WORKFLOW_SCHEDULE, retryLimit: 1, retryDelay: 10, expireInSeconds: 120 },
+];
+
+const roleOptions: Record<BossRole, Partial<ConstructorOptions>> = {
+  worker: { migrate: false, supervise: true, schedule: true },
+  sender: { migrate: false, supervise: false, schedule: false, max: 2 },
+  migrator: { migrate: true, supervise: false, schedule: false, max: 2 },
+};
+
+export function createBoss(role: BossRole, url = process.env.DATABASE_URL): PgBoss {
+  if (!url) throw new Error('DATABASE_URL is not set.');
+  const boss = new PgBoss({
+    connectionString: url,
+    ssl: /sslmode=require/.test(url) ? { rejectUnauthorized: true } : undefined,
+    application_name: `switchyard-${role}`,
+    ...roleOptions[role],
+  });
+  boss.on('error', (err) => console.error(`pg-boss ${role}:`, err));
+  return boss;
 }
 
-export async function claim(db: Db): Promise<Job | null> {
-  const { rows } = await db.execute<{
-    id: string;
-    tenant_id: string;
-    kind: JobKind;
-    payload: Record<string, unknown>;
-    attempts: number;
-  }>(sql`
-    update jobs set status = 'running', locked_at = now(), attempts = attempts + 1
-    where id = (
-      select id from jobs
-      where status = 'queued' and run_at <= now()
-      order by run_at
-      for update skip locked
-      limit 1
-    )
-    returning id, tenant_id, kind, payload, attempts
-  `);
-  const row = rows[0];
-  if (!row) return null;
-  return { id: Number(row.id), tenantId: row.tenant_id, kind: row.kind, payload: row.payload, attempts: row.attempts };
+export async function ensureQueues(boss: PgBoss) {
+  for (const { name, ...options } of queues) {
+    if (await boss.getQueue(name)) await boss.updateQueue(name, options);
+    else await boss.createQueue(name, options);
+  }
 }
 
-export async function complete(db: Db, id: number) {
-  await db.execute(sql`update jobs set status = 'done', locked_at = null where id = ${id}`);
+const holder = globalThis as unknown as { __switchyardBoss?: Promise<PgBoss> };
+
+export function useBoss(boss: PgBoss) {
+  holder.__switchyardBoss = Promise.resolve(boss);
 }
 
-/** Retry with backoff, or give up after MAX_ATTEMPTS. Returns true if the job is dead. */
-export async function fail(db: Db, job: Job, error: string): Promise<boolean> {
-  const dead = job.attempts >= MAX_ATTEMPTS;
-  const delaySeconds = 2 ** job.attempts * 5;
-  await db.execute(sql`
-    update jobs set
-      status = ${dead ? 'dead' : 'queued'},
-      locked_at = null,
-      last_error = ${error.slice(0, 2000)},
-      run_at = now() + make_interval(secs => ${delaySeconds})
-    where id = ${job.id}
-  `);
-  return dead;
+export function getBoss(): Promise<PgBoss> {
+  holder.__switchyardBoss ??= createBoss('sender')
+    .start()
+    .catch((err: unknown) => {
+      holder.__switchyardBoss = undefined;
+      throw err;
+    });
+  return holder.__switchyardBoss;
 }
 
-export async function requeueStale(db: Db, staleAfterSeconds = 300) {
-  await db.execute(sql`
-    update jobs set status = 'queued', locked_at = null
-    where status = 'running' and locked_at < now() - make_interval(secs => ${staleAfterSeconds})
-  `);
+export async function stopBoss() {
+  const pending = holder.__switchyardBoss;
+  holder.__switchyardBoss = undefined;
+  if (pending) await (await pending).stop({ graceful: true, close: true });
 }
 
-export async function queueDepth(db: Db): Promise<number> {
-  const { rows } = await db.execute<{ n: string }>(sql`select count(*) as n from jobs where status = 'queued'`);
-  return Number(rows[0]?.n ?? 0);
+const via = (tx: TenantTx) => ({ db: fromDrizzle(tx, sql) });
+
+export async function enqueueRun(tx: TenantTx, job: RunJob) {
+  const boss = await getBoss();
+  await boss.send(RUN_EXECUTE, job, via(tx));
+}
+
+export async function syncSchedule(tx: TenantTx, job: ScheduleJob, spec: ScheduleSpec | null) {
+  const boss = await getBoss();
+  if (spec) {
+    await boss.schedule(WORKFLOW_SCHEDULE, spec.cron, job, { tz: spec.timezone, key: job.workflowId, missed: 'once', ...via(tx) });
+  } else {
+    await boss.unschedule(WORKFLOW_SCHEDULE, job.workflowId, via(tx));
+  }
+}
+
+export async function queueDepth(boss: PgBoss) {
+  const queue = await boss.getQueue(RUN_EXECUTE);
+  return { queued: queue?.queuedCount ?? 0, active: queue?.activeCount ?? 0, failed: queue?.failedCount ?? 0 };
+}
+
+export async function nextOccurrences(spec: ScheduleSpec, count = 3): Promise<Date[]> {
+  const boss = await getBoss();
+  return boss.previewSchedule(spec.cron, { tz: spec.timezone, count });
 }

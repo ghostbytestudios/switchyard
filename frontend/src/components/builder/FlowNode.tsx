@@ -3,6 +3,7 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { WorkflowNode } from '@switchyard/shared';
 import type { NodeView } from '@/lib/run-state';
+import { describeCron } from '@/lib/cron';
 import { NodeIcon, StatusIcon } from '../icons';
 
 export type FlowNodeData = { node: WorkflowNode; view?: NodeView };
@@ -11,6 +12,7 @@ export type NoteNode = Node<FlowNodeData, 'note'>;
 
 const kindLabel: Record<WorkflowNode['type'], string> = {
   trigger: 'Trigger',
+  schedule: 'Schedule',
   agent: 'Agent',
   tool: 'Tool',
   router: 'Router',
@@ -38,6 +40,7 @@ function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: s
     default:
       if (node.type === 'tool') return { text: `Tool, ${node.config.tool}` };
       if (node.type === 'trigger') return { text: `Trigger, ${node.config.kind}` };
+      if (node.type === 'schedule') return { text: `${describeCron(node.config.cron)}, ${node.config.timezone}` };
       return { text: kind };
   }
 }
@@ -48,7 +51,7 @@ export function FlowNode({ data }: NodeProps<SyNode>) {
   const sub = subtitle(node, view);
   return (
     <div className="sy-node" data-status={status}>
-      {node.type !== 'trigger' && <Handle type="target" position={Position.Top} />}
+      {node.type !== 'trigger' && node.type !== 'schedule' && <Handle type="target" position={Position.Top} />}
       <NodeIcon type={node.type} color={status === 'running' ? 'var(--accent)' : 'var(--muted)'} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="name">{node.name}</div>

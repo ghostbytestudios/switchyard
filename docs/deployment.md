@@ -16,14 +16,17 @@ The **public** key goes to Netlify and Render. The **private** key goes to Rende
 
 ## 2. Neon
 
-1. Create a project and copy the **pooled** connection string (it ends in `-pooler` and needs `?sslmode=require`).
-2. Run migrations and seed from your machine against it:
+1. Create a project.
+2. Copy the **direct** connection string and the **pooled** connection string. The pooled string has `-pooler` in the host name. Both strings need `?sslmode=require`.
+3. Run the migrations and the seed from your computer. Use the direct string:
 
 ```bash
-DATABASE_URL='<neon pooled url>' npm run db:migrate && DATABASE_URL='<neon pooled url>' npm run db:seed
+DATABASE_URL='<neon direct url>' npm run db:migrate && DATABASE_URL='<neon direct url>' npm run db:seed
 ```
 
-The migration creates the `switchyard_app` role and grants it to the Neon owner role, which is what lets `set local role` work. Neon's owner role has `CREATEROLE`, so this runs as-is. Don't give `switchyard_app` `BYPASSRLS`.
+The migration installs the pg-boss schema and creates the queues. It also creates the `switchyard_app` role and grants it to the Neon owner role. This lets `set local role` work. The Neon owner role has `CREATEROLE`, so no other step is necessary. Do not give `switchyard_app` the `BYPASSRLS` attribute.
+
+Use the pooled string for Netlify and Render.
 
 ## 3. Render (worker)
 
@@ -31,7 +34,9 @@ The migration creates the `switchyard_app` role and grants it to the Neon owner 
 2. Fill in `DATABASE_URL`, `KEYVAULT_PUBLIC_KEY` and `KEYVAULT_PRIVATE_KEY` when prompted.
 3. Note the service URL, such as `https://switchyard-worker.onrender.com`.
 
-A free web service sleeps when idle. Opening the builder calls `/api/worker/wake`, which pings `/health`; the pill shows "Engine warming up" until it answers (usually under a minute). Jobs queued while it slept are picked up when it wakes.
+A free web service stops when it has no requests. When you open the builder, it calls `/api/worker/wake`, which sends a request to `/health`. The pill shows "Engine warming up" until the worker answers. This usually takes less than one minute. The jobs stay in Postgres while the worker stops, and the worker does them when it starts again.
+
+Schedules send jobs only while the worker runs. When the worker starts again, it sends one job for the last missed time of each schedule.
 
 ## 4. Netlify (web)
 
