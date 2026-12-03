@@ -1,25 +1,19 @@
 import Link from 'next/link';
 import type { Session } from '@switchyard/api';
 import { logout } from '@/lib/actions';
-import { Logo, RailIcon } from './icons';
+import { Logo } from './icons';
+import { Rail } from './Rail';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
 type Props = {
   session: Session;
   title?: React.ReactNode;
+  section?: string;
   actions?: React.ReactNode;
   children: React.ReactNode;
 };
 
-const railItems = [
-  { href: '/workflows', label: 'Workflows', icon: 'workflows' as const },
-  { href: '#runs', label: 'Runs (coming soon)', icon: 'runs' as const },
-  { href: '#keys', label: 'Model keys (coming soon)', icon: 'keys' as const },
-  { href: '#members', label: 'Members (coming soon)', icon: 'members' as const },
-  { href: '#audit', label: 'Audit log (coming soon)', icon: 'audit' as const },
-];
-
-export function AppShell({ session, title, actions, children }: Props) {
+export function AppShell({ session, title, section, actions, children }: Props) {
   return (
     <div className="shell">
       <header className="topbar">
@@ -29,8 +23,14 @@ export function AppShell({ session, title, actions, children }: Props) {
         </Link>
         <WorkspaceSwitcher workspaces={session.workspaces} active={session.active.slug} />
         <nav aria-label="Breadcrumb" className="crumbs">
-          <Link href="/workflows">Workflows</Link>
-          {title}
+          {section ? (
+            <span aria-current="page">{section}</span>
+          ) : (
+            <>
+              <Link href="/workflows">Workflows</Link>
+              {title}
+            </>
+          )}
         </nav>
         {actions}
         <div className="userbox">
@@ -41,13 +41,7 @@ export function AppShell({ session, title, actions, children }: Props) {
         </div>
       </header>
       <div className="body">
-        <nav aria-label="Main" className="rail">
-          {railItems.map((item, i) => (
-            <Link key={item.href} href={item.href} aria-label={item.label} aria-current={i === 0 ? 'page' : undefined} title={item.label}>
-              <RailIcon name={item.icon} />
-            </Link>
-          ))}
-        </nav>
+        <Rail />
         <div className="content">{children}</div>
       </div>
     </div>

@@ -22,6 +22,18 @@ export async function setVariable(ctx: Ctx, key: string, value: string) {
   });
 }
 
+export async function deleteVariable(ctx: Ctx, key: string) {
+  requireRole(ctx, 'edit');
+  return tx(ctx, async (t) => {
+    const deleted = await t
+      .delete(schema.variables)
+      .where(and(eq(schema.variables.tenantId, ctx.tenantId), eq(schema.variables.key, key)))
+      .returning({ key: schema.variables.key });
+    if (deleted.length === 0) throw new ApiError(404, 'No variable has that name.');
+    await audit(t, ctx, 'variable.deleted', key);
+  });
+}
+
 export async function saveProviderKey(ctx: Ctx, provider: 'anthropic' | 'openai', label: string, apiKey: string) {
   requireRole(ctx, 'manage');
   const publicKey = process.env.KEYVAULT_PUBLIC_KEY;
@@ -53,6 +65,18 @@ export async function listProviderKeys(ctx: Ctx) {
   );
 }
 
+export async function deleteProviderKey(ctx: Ctx, id: string) {
+  requireRole(ctx, 'manage');
+  return tx(ctx, async (t) => {
+    const deleted = await t
+      .delete(schema.providerKeys)
+      .where(and(eq(schema.providerKeys.tenantId, ctx.tenantId), eq(schema.providerKeys.id, id)))
+      .returning({ id: schema.providerKeys.id });
+    if (deleted.length === 0) throw new ApiError(404, 'No key has that id.');
+    await audit(t, ctx, 'provider_key.removed', id);
+  });
+}
+
 const hashKey = (raw: string) => createHash('sha256').update(raw).digest('hex');
 
 export async function createApiKey(ctx: Ctx, name: string) {
@@ -76,5 +100,20 @@ export async function triggerWithApiKey(db: Db, rawKey: string, workflowId: stri
 
 export async function listAudit(ctx: Ctx, limit = 50) {
   requireRole(ctx, 'manage');
-  return tx(ctx, (t) => t.select().from(schema.auditLog).orderBy(desc(schema.auditLog.at)).limit(limit));
+  return tx(ctx, (t) =>
+    t
+      .select({
+        id: schema.auditLog.id,
+        actor: schema.auditLog.actor,
+        actorName: schema.users.name,
+        action: schema.auditLog.action,
+        target: schema.auditLog.target,
+        data: schema.auditLog.data,
+        at: schema.auditLog.at,
+      })
+      .from(schema.auditLog)
+      .leftJoin(schema.users, eq(schema.users.id, schema.auditLog.actor))
+      .orderBy(desc(schema.auditLog.at))
+      .limit(limit),
+  );
 }

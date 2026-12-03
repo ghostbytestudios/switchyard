@@ -64,6 +64,27 @@ export async function listRuns(ctx: Ctx, workflowId: string, limit = 20) {
   );
 }
 
+export async function listAllRuns(ctx: Ctx, limit = 50) {
+  requireRole(ctx, 'read');
+  return tx(ctx, (t) =>
+    t
+      .select({
+        id: schema.runs.id,
+        workflowId: schema.runs.workflowId,
+        workflowName: schema.workflows.name,
+        status: schema.runs.status,
+        tokens: schema.runs.tokens,
+        costUsd: schema.runs.costUsd,
+        createdAt: schema.runs.createdAt,
+        finishedAt: schema.runs.finishedAt,
+      })
+      .from(schema.runs)
+      .innerJoin(schema.workflows, eq(schema.workflows.id, schema.runs.workflowId))
+      .orderBy(desc(schema.runs.createdAt))
+      .limit(limit),
+  );
+}
+
 export async function listRunEvents(ctx: Ctx, runId: string, afterId = 0, limit = 500): Promise<StoredRunEvent[]> {
   requireRole(ctx, 'read');
   const rows = await tx(ctx, (t) =>
