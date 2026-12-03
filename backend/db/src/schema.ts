@@ -122,6 +122,8 @@ export const providerKeys = pgTable('provider_keys', {
   tenantId: uuid('tenant_id').notNull(),
   provider: text('provider').$type<'anthropic' | 'openai'>().notNull(),
   label: text('label').notNull(),
+  model: text('model'),
+  baseUrl: text('base_url'),
   sealed: jsonb('sealed').notNull(),
   masked: text('masked').notNull(),
   createdBy: uuid('created_by'),

@@ -1,6 +1,9 @@
 import { createServer } from 'node:http';
 import { createDb, createBoss, queueDepth, useBoss } from '@switchyard/db';
+import { registerByokProviders } from '@switchyard/providers';
 import { createHandlers, WORKER_QUEUES } from './handlers';
+
+registerByokProviders();
 
 const { db, pool } = createDb();
 const port = Number(process.env.PORT ?? 8787);

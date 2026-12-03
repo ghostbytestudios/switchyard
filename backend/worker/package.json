@@ -14,6 +14,7 @@
     "@switchyard/db": "*",
     "@switchyard/engine": "*",
     "@switchyard/keyvault": "*",
+    "@switchyard/providers": "*",
     "@switchyard/shared": "*",
     "drizzle-orm": "^0.45.4",
     "pg-boss": "^12.40.1",

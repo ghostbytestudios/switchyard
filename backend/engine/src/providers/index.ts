@@ -2,7 +2,9 @@ import type { ModelProvider } from '@switchyard/shared';
 
 export { createSimulatedProvider, type SimulatedOptions } from './simulated';
 
-export type ByokFactory = (apiKey: string, model: string) => ModelProvider;
+export type ByokOptions = { baseUrl?: string; fetch?: typeof globalThis.fetch };
+
+export type ByokFactory = (apiKey: string, model: string, opts?: ByokOptions) => ModelProvider;
 
 export const byokProviders: Record<string, ByokFactory> = {};
 

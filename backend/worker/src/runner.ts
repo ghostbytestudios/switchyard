@@ -139,7 +139,7 @@ async function preloadProviderKeys(
     const factory = byokProviders[row.provider];
     if (!factory) throw new ProviderNotConfiguredError(row.provider);
     const apiKey = open(row.sealed as SealedSecret, loadPrivateKey(privateKey), tenantId);
-    into.set(row.id, factory(apiKey, row.provider === 'anthropic' ? 'claude-sonnet-5-5' : 'default'));
+    into.set(row.id, factory(apiKey, row.model ?? '', { baseUrl: row.baseUrl ?? undefined }));
   }
 }
 

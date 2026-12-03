@@ -88,6 +88,10 @@ The `memberships` table holds the roles: owner, editor, approver and viewer. `re
 
 The API seals bring-your-own keys with the public X25519 key of the worker (HKDF-SHA256, AES-256-GCM, tenant id as associated data). Only the worker has the private key. The web tier can store a key, but it cannot read the key. The UI shows only the last characters. A sealed key in a row of a different tenant does not open.
 
+A `provider_keys` row has an optional `model` and an optional `base_url`. The agent node's `model` field holds the key id. The worker opens the key and builds an adapter from `@switchyard/providers`. The adapter uses the key's `model`, or a default model for the provider. [ADR 0010](decisions/0010-real-provider-adapters.md) gives the reasons.
+
+The adapters are Anthropic and OpenAI. They live in `@switchyard/providers`, not the engine, so the engine keeps no network code. The worker calls `registerByokProviders` at start, which writes the adapters into the engine registry. The OpenAI adapter uses `base_url` to reach a local OpenAI-compatible server. Each adapter raises a retryable error on HTTP 429, 529 and 5xx.
+
 ## Events
 
 `shared/src/events.ts` defines all event shapes with zod. A pure reducer in the browser (`frontend/src/lib/run-state.ts`) applies the events. The same reducer applies the live stream and the events after a page reload.
