@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { WorkflowNode } from '@switchyard/shared';
 import type { RunView } from '@/lib/run-state';
 import { StatusIcon } from '../icons';
@@ -12,10 +12,14 @@ type Props = {
   canApprove: boolean;
   onDecide: (nodeId: string, decision: 'approved' | 'rejected', comment: string) => Promise<void>;
   onCancel: () => Promise<void>;
+  tab: PanelTab;
+  onTab: (tab: PanelTab) => void;
+  settings: ReactNode;
 };
 
-const tabs = ['Output', 'Events', 'State'] as const;
-type Tab = (typeof tabs)[number];
+export const panelTabs = ['Output', 'Events', 'State', 'Node settings'] as const;
+export type PanelTab = (typeof panelTabs)[number];
+const tabs = panelTabs;
 
 const statusLabel: Record<string, string> = {
   queued: 'Queued',
@@ -26,8 +30,7 @@ const statusLabel: Record<string, string> = {
   cancelled: 'Cancelled',
 };
 
-export function RunPanel({ runId, view, nodes, canApprove, onDecide, onCancel }: Props) {
-  const [tab, setTab] = useState<Tab>('Output');
+export function RunPanel({ runId, view, nodes, canApprove, onDecide, onCancel, tab, onTab: setTab, settings }: Props) {
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const name = (id?: string) => nodes.find((n) => n.id === id)?.name ?? id ?? '';
@@ -37,19 +40,16 @@ export function RunPanel({ runId, view, nodes, canApprove, onDecide, onCancel }:
   const steps = Object.values(view.nodes).filter((n) => n.status === 'done').length;
   const active = view.status === 'queued' || view.status === 'running' || view.status === 'waiting';
 
-  if (!runId) {
-    return (
-      <aside className="panel" aria-label="Run">
-        <p className="empty">No runs yet. Press Run workflow to start one; its steps stream in here.</p>
-      </aside>
-    );
-  }
-
   return (
-    <aside className="panel" aria-labelledby="run-h">
+    <aside className="panel" aria-label="Run and node settings">
+      {!runId ? (
+        <p className="empty" style={{ borderBottom: '1px solid var(--line)', margin: 0 }}>
+          No runs yet. Press Run workflow to start one. Its steps stream in here.
+        </p>
+      ) : (
       <div className="panel-head">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <h2 id="run-h" style={{ fontSize: 15 }}>
+          <h2 style={{ fontSize: 15 }}>
             Run <span className="mono muted">{runId.slice(0, 8)}</span>
           </h2>
           <span className="pill">
@@ -72,8 +72,9 @@ export function RunPanel({ runId, view, nodes, canApprove, onDecide, onCancel }:
         {view.status === 'queued' && <p className="muted" style={{ margin: 0, fontSize: 13 }}>Waiting for the engine to pick this up…</p>}
         {view.error && <p className="error" role="alert" style={{ margin: 0 }}>{view.error}</p>}
       </div>
+      )}
 
-      {waitingId && (
+      {runId && waitingId && (
         <div style={{ padding: 16, borderBottom: '1px solid var(--line)' }}>
           <div className="approval">
             <strong>{name(waitingId)}</strong>
@@ -116,13 +117,13 @@ export function RunPanel({ runId, view, nodes, canApprove, onDecide, onCancel }:
         </div>
       )}
 
-      <div role="tablist" aria-label="Run details" className="tabs">
+      <div role="tablist" aria-label="Run details and node settings" className="tabs">
         {tabs.map((t) => (
           <button
             key={t}
             type="button"
             role="tab"
-            id={`tab-${t}`}
+            id={`tab-${t.replace(' ', '-')}`}
             className="tab"
             aria-selected={tab === t}
             tabIndex={tab === t ? 0 : -1}
@@ -138,9 +139,10 @@ export function RunPanel({ runId, view, nodes, canApprove, onDecide, onCancel }:
         ))}
       </div>
 
-      <div role="tabpanel" aria-labelledby={`tab-${tab}`} tabIndex={0} style={{ overflowY: 'auto', flex: 1 }}>
+      <div role="tabpanel" aria-labelledby={`tab-${tab.replace(' ', '-')}`} tabIndex={0} style={{ overflowY: 'auto', flex: 1 }}>
         <div className="tabpanel-body">
-          {tab === 'Output' &&
+          {tab === 'Output' && !runId && <p className="muted" style={{ margin: 0 }}>Agent output appears here as it streams.</p>}
+          {tab === 'Output' && runId &&
             (streaming ? (
               <>
                 <h3 style={{ fontSize: 13 }}>{name(textNode)}</h3>
@@ -160,6 +162,7 @@ export function RunPanel({ runId, view, nodes, canApprove, onDecide, onCancel }:
             ))}
           {tab === 'Events' && <EventList view={view} name={name} />}
           {tab === 'State' && <pre className="state">{JSON.stringify(view.state, null, 2)}</pre>}
+          {tab === 'Node settings' && settings}
         </div>
       </div>
     </aside>

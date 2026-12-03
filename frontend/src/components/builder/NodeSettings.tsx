@@ -1,0 +1,334 @@
+'use client';
+
+import { useId, useMemo, type ReactNode } from 'react';
+import type { NodeOf, WorkflowNode } from '@switchyard/shared';
+import { describeCron } from '@/lib/cron';
+import { kindLabel, type ToolOption } from '@/lib/graph-edit';
+import { NodeIcon } from '../icons';
+
+type Props = {
+  node: WorkflowNode;
+  tools: ToolOption[];
+  canEdit: boolean;
+  onChange: (next: WorkflowNode) => void;
+  onDelete: () => void;
+};
+
+const personas = ['generic', 'triage', 'researcher', 'writer', 'reviewer'] as const;
+const roles = ['approver', 'editor', 'owner'] as const;
+
+function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string) => ReactNode }) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      {children(id)}
+      {hint && <p className="hint">{hint}</p>}
+    </div>
+  );
+}
+
+function KeyValues({
+  label,
+  value,
+  keyLabel,
+  valueLabel,
+  onChange,
+}: {
+  label: string;
+  value: Record<string, string>;
+  keyLabel: string;
+  valueLabel: string;
+  onChange: (next: Record<string, string>) => void;
+}) {
+  const entries = Object.entries(value);
+  const set = (i: number, k: string, v: string) => onChange(Object.fromEntries(entries.map((e, j) => (j === i ? [k, v] : e))));
+  const add = () => {
+    let k = 'key';
+    for (let n = 2; k in value; n++) k = `key_${n}`;
+    onChange({ ...value, [k]: '' });
+  };
+  return (
+    <fieldset className="kv">
+      <legend>{label}</legend>
+      {entries.length === 0 && <p className="hint">None.</p>}
+      {entries.map(([k, v], i) => (
+        <div key={i} className="kv-row">
+          <input type="text" aria-label={`${keyLabel} ${i + 1}`} value={k} onChange={(e) => set(i, e.target.value, v)} className="mono-input" />
+          <input type="text" aria-label={`${valueLabel} ${i + 1}`} value={v} onChange={(e) => set(i, k, e.target.value)} />
+          <button
+            type="button"
+            className="btn btn-sm icon-btn"
+            aria-label={`Remove ${k || keyLabel}`}
+            onClick={() => onChange(Object.fromEntries(entries.filter((_, j) => j !== i)))}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <button type="button" className="btn btn-sm" onClick={add}>
+        Add {keyLabel.toLowerCase()}
+      </button>
+    </fieldset>
+  );
+}
+
+function RetryFields({ config, onChange }: { config: { retries: number; timeoutMs: number }; onChange: (c: { retries: number; timeoutMs: number }) => void }) {
+  return (
+    <div className="field-row">
+      <Field label="Retries">
+        {(id) => (
+          <input id={id} type="number" min={0} max={5} value={config.retries} onChange={(e) => onChange({ ...config, retries: Number(e.target.value) })} />
+        )}
+      </Field>
+      <Field label="Timeout (ms)">
+        {(id) => (
+          <input
+            id={id}
+            type="number"
+            min={100}
+            max={120000}
+            step={1000}
+            value={config.timeoutMs}
+            onChange={(e) => onChange({ ...config, timeoutMs: Number(e.target.value) })}
+          />
+        )}
+      </Field>
+    </div>
+  );
+}
+
+function timeZones(): string[] {
+  try {
+    return Intl.supportedValuesOf('timeZone');
+  } catch {
+    return ['UTC'];
+  }
+}
+
+function ScheduleFields({ node, set }: { node: NodeOf<'schedule'>; set: (c: NodeOf<'schedule'>['config']) => void }) {
+  const zones = useMemo(timeZones, []);
+  const listId = useId();
+  const c = node.config;
+  const summary = describeCron(c.cron);
+  return (
+    <>
+      <Field label="Cron expression" hint={<>Five fields: minute, hour, day of month, month, weekday. {summary !== c.cron && <strong>{summary}.</strong>}</>}>
+        {(id) => <input id={id} type="text" className="mono-input" value={c.cron} onChange={(e) => set({ ...c, cron: e.target.value })} />}
+      </Field>
+      <Field label="Time zone">
+        {(id) => (
+          <>
+            <input id={id} type="text" list={listId} value={c.timezone} onChange={(e) => set({ ...c, timezone: e.target.value })} />
+            <datalist id={listId}>
+              {zones.map((z) => (
+                <option key={z} value={z} />
+              ))}
+            </datalist>
+          </>
+        )}
+      </Field>
+      <Field label="Run input" hint="Each scheduled run starts with this text as $input.text.">
+        {(id) => <textarea id={id} rows={3} value={c.input.text} onChange={(e) => set({ ...c, input: { ...c.input, text: e.target.value } })} />}
+      </Field>
+    </>
+  );
+}
+
+function RouterFields({ node, set }: { node: NodeOf<'router'>; set: (c: NodeOf<'router'>['config']) => void }) {
+  const c = node.config;
+  const setRoute = (i: number, patch: Partial<{ route: string; equals: string }>) =>
+    set({ ...c, routes: c.routes.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  return (
+    <>
+      <Field label="Value to test" hint="A template, for example {{ $state.category }}.">
+        {(id) => <input id={id} type="text" className="mono-input" value={c.value} onChange={(e) => set({ ...c, value: e.target.value })} />}
+      </Field>
+      <fieldset className="kv">
+        <legend>Routes</legend>
+        <div className="kv-row kv-head" aria-hidden="true">
+          <span>Route</span>
+          <span>When the value is</span>
+          <span />
+        </div>
+        {c.routes.map((r, i) => (
+          <div key={i} className="kv-row">
+            <input type="text" aria-label={`Route ${i + 1} name`} value={r.route} onChange={(e) => setRoute(i, { route: e.target.value })} />
+            <input type="text" aria-label={`Route ${i + 1} value`} value={r.equals} onChange={(e) => setRoute(i, { equals: e.target.value })} />
+            <button
+              type="button"
+              className="btn btn-sm icon-btn"
+              aria-label={`Remove route ${r.route}`}
+              disabled={c.routes.length === 1}
+              onClick={() => set({ ...c, routes: c.routes.filter((_, j) => j !== i) })}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => {
+            const n = c.routes.length + 1;
+            set({ ...c, routes: [...c.routes, { route: `route_${n}`, equals: `route_${n}` }] });
+          }}
+        >
+          Add route
+        </button>
+      </fieldset>
+      <Field label="Default route" hint="The run takes this route when no value matches.">
+        {(id) => <input id={id} type="text" value={c.defaultRoute} onChange={(e) => set({ ...c, defaultRoute: e.target.value })} />}
+      </Field>
+      <p className="hint">Each route has its own output on the node. Drag from an output to connect that route.</p>
+    </>
+  );
+}
+
+function AgentFields({ node, tools, set }: { node: NodeOf<'agent'>; tools: ToolOption[]; set: (c: NodeOf<'agent'>['config']) => void }) {
+  const c = node.config;
+  return (
+    <>
+      <Field label="Persona" hint="The simulated model answers in the style of this persona.">
+        {(id) => (
+          <select id={id} value={c.persona} onChange={(e) => set({ ...c, persona: e.target.value as typeof c.persona })}>
+            {personas.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <Field label="Instructions">
+        {(id) => <textarea id={id} rows={3} value={c.instructions} onChange={(e) => set({ ...c, instructions: e.target.value })} />}
+      </Field>
+      <Field label="Prompt" hint="Use {{ $input.text }}, {{ $state.key }}, {{ $vars.name }} or {{ nodes.id.output }}.">
+        {(id) => <textarea id={id} rows={3} className="mono-input" value={c.prompt} onChange={(e) => set({ ...c, prompt: e.target.value })} />}
+      </Field>
+      <fieldset className="kv">
+        <legend>Tools the agent can call</legend>
+        {tools.map((t) => (
+          <label key={t.name} className="check">
+            <input
+              type="checkbox"
+              checked={c.tools.includes(t.name)}
+              onChange={(e) => set({ ...c, tools: e.target.checked ? [...c.tools, t.name] : c.tools.filter((x) => x !== t.name) })}
+            />
+            <span>
+              <span className="mono">{t.name}</span>
+              <span className="hint">{t.description}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <RetryFields config={c} onChange={(r) => set({ ...c, ...r })} />
+      <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />
+    </>
+  );
+}
+
+function ToolFields({ node, tools, set }: { node: NodeOf<'tool'>; tools: ToolOption[]; set: (c: NodeOf<'tool'>['config']) => void }) {
+  const c = node.config;
+  const known = tools.some((t) => t.name === c.tool);
+  return (
+    <>
+      <Field label="Tool" hint={tools.find((t) => t.name === c.tool)?.description}>
+        {(id) => (
+          <select id={id} value={c.tool} onChange={(e) => set({ ...c, tool: e.target.value })}>
+            {!known && <option value={c.tool}>{c.tool || 'Choose a tool'}</option>}
+            {tools.map((t) => (
+              <option key={t.name} value={t.name}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <KeyValues label="Arguments" keyLabel="Argument" valueLabel="Template" value={c.args} onChange={(args) => set({ ...c, args })} />
+      <RetryFields config={c} onChange={(r) => set({ ...c, ...r })} />
+      <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />
+    </>
+  );
+}
+
+function ConfigFields({ node, tools, onChange }: { node: WorkflowNode; tools: ToolOption[]; onChange: (n: WorkflowNode) => void }) {
+  switch (node.type) {
+    case 'trigger':
+      return (
+        <Field label="Starts from" hint="A webhook trigger also accepts runs from POST /api/hooks/:workflowId with an API key.">
+          {(id) => (
+            <select id={id} value={node.config.kind} onChange={(e) => onChange({ ...node, config: { kind: e.target.value as 'manual' | 'webhook' } })}>
+              <option value="manual">manual</option>
+              <option value="webhook">webhook</option>
+            </select>
+          )}
+        </Field>
+      );
+    case 'schedule':
+      return <ScheduleFields node={node} set={(config) => onChange({ ...node, config })} />;
+    case 'agent':
+      return <AgentFields node={node} tools={tools} set={(config) => onChange({ ...node, config })} />;
+    case 'tool':
+      return <ToolFields node={node} tools={tools} set={(config) => onChange({ ...node, config })} />;
+    case 'router':
+      return <RouterFields node={node} set={(config) => onChange({ ...node, config })} />;
+    case 'approval':
+      return (
+        <>
+          <Field label="Message to the approver">
+            {(id) => <textarea id={id} rows={2} value={node.config.message} onChange={(e) => onChange({ ...node, config: { ...node.config, message: e.target.value } })} />}
+          </Field>
+          <Field label="Who can decide">
+            {(id) => (
+              <select id={id} value={node.config.role} onChange={(e) => onChange({ ...node, config: { ...node.config, role: e.target.value as typeof node.config.role } })}>
+                {roles.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <p className="hint">Connect the approved output and the rejected output to the next steps.</p>
+        </>
+      );
+    case 'output':
+      return (
+        <Field label="Output template" hint="The final output of the run.">
+          {(id) => <textarea id={id} rows={4} className="mono-input" value={node.config.template} onChange={(e) => onChange({ ...node, config: { template: e.target.value } })} />}
+        </Field>
+      );
+    case 'note':
+      return (
+        <Field label="Note text">
+          {(id) => <textarea id={id} rows={4} value={node.config.text} onChange={(e) => onChange({ ...node, config: { text: e.target.value } })} />}
+        </Field>
+      );
+  }
+}
+
+export function NodeSettings({ node, tools, canEdit, onChange, onDelete }: Props) {
+  return (
+    <form className="node-settings" onSubmit={(e) => e.preventDefault()} aria-label={`${node.name} settings`}>
+      <div className="node-settings-head">
+        <NodeIcon type={node.type} />
+        <span className="muted" style={{ fontSize: 13 }}>{kindLabel[node.type]}</span>
+        <span className="chip" title="Node id. Templates use it in {{ nodes.id.output }}.">{node.id}</span>
+      </div>
+      <fieldset disabled={!canEdit} className="node-settings-body">
+        {node.type !== 'note' && (
+          <Field label="Name">
+            {(id) => <input id={id} type="text" value={node.name} maxLength={80} onChange={(e) => onChange({ ...node, name: e.target.value })} />}
+          </Field>
+        )}
+        <ConfigFields node={node} tools={tools} onChange={onChange} />
+        <div>
+          <button type="button" className="btn btn-sm btn-danger" onClick={onDelete}>
+            Delete node
+          </button>
+        </div>
+      </fieldset>
+    </form>
+  );
+}

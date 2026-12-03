@@ -1,32 +1,72 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Background,
   BackgroundVariant,
   Controls,
   ReactFlow,
   ReactFlowProvider,
-  type Edge,
+  useReactFlow,
+  type Connection,
+  type EdgeChangeset,
   type NodeChangeset,
+  type OnConnectEnd,
 } from '@xyflow/react';
-import type { WorkflowGraph } from '@switchyard/shared';
+import type { NodeType, WorkflowGraph, WorkflowNode } from '@switchyard/shared';
 import { useRun } from '@/lib/use-run';
+import {
+  connectionProblem,
+  defaultNode,
+  edgeFromConnection,
+  graphProblems,
+  isEntry,
+  kindLabel,
+  nextNodeId,
+  remapRouterEdges,
+  toFlowEdges,
+  toFlowNode,
+  toFlowNodes,
+  toGraph,
+  type EditorEdge,
+  type EditorNode,
+  type ToolOption,
+} from '@/lib/graph-edit';
 import { ChaosStrip, type ChaosForm } from './ChaosStrip';
-import { nodeTypes, type NoteNode, type SyNode } from './FlowNode';
-import { RunPanel } from './RunPanel';
+import { nodeTypes } from './FlowNode';
+import { NodeSettings } from './NodeSettings';
+import { RunPanel, type PanelTab } from './RunPanel';
 import { TimelineLane } from './TimelineLane';
+import { NodeIcon } from '../icons';
 
 type Props = {
   workflowId: string;
   graph: WorkflowGraph;
+  version: number;
   sampleInput: { text: string };
   latestRunId: string | null;
-  canRun: boolean;
+  canEdit: boolean;
   canApprove: boolean;
+  tools: ToolOption[];
 };
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
+
+const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'router', 'approval', 'output', 'note'];
+const deleteKeys = ['Backspace', 'Delete'];
+
+function freeSpot(nodes: EditorNode[], start: { x: number; y: number }) {
+  const clear = (x: number, y: number) => nodes.every((n) => Math.abs(n.position.x - x) >= 220 || Math.abs(n.position.y - y) >= 76);
+  for (let ring = 0; ring < 8; ring++) {
+    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]] as const) {
+      const x = start.x + dx * 240 * ring;
+      const y = start.y + dy * 90 * ring;
+      if (clear(x, y)) return { x, y };
+    }
+  }
+  return start;
+}
 
 export function Builder(props: Props) {
   return (
@@ -36,20 +76,34 @@ export function Builder(props: Props) {
   );
 }
 
-function BuilderInner({ workflowId, graph, sampleInput, latestRunId, canRun, canApprove }: Props) {
+function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools }: Props) {
+  const router = useRouter();
+  const flow = useReactFlow<EditorNode, EditorEdge>();
+  const canvasRef = useRef<HTMLDivElement>(null);
   const [runId, setRunId] = useState<string | null>(latestRunId);
   const view = useRun(runId);
   const [input, setInput] = useState(sampleInput.text);
   const [chaos, setChaos] = useState<ChaosForm>({ failureRate: 0.1, malformedRate: 0.05, maxLatency: 900, seed: 4812 });
   const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
   const [engine, setEngine] = useState<Engine>('checking');
-  // React Flow owns layout (position, measured size, selection); run status is merged in on render.
-  const [layout, setLayout] = useState<(SyNode | NoteNode)[]>(() =>
-    graph.nodes.map((node) => ({ id: node.id, type: node.type === 'note' ? 'note' : 'sy', position: node.position, data: { node } }) as SyNode | NoteNode),
-  );
-  const positions = useMemo(() => Object.fromEntries(layout.map((n) => [n.id, n.position])), [layout]);
+  const [tab, setTab] = useState<PanelTab>('Output');
+  const [layout, setLayout] = useState<EditorNode[]>(() => toFlowNodes(graph));
+  const [links, setLinks] = useState<EditorEdge[]>(() => toFlowEdges(graph));
+  const [saved, setSaved] = useState(() => JSON.stringify(toGraph(toFlowNodes(graph), toFlowEdges(graph), graph.state)));
+  const [version, setVersion] = useState(initialVersion);
+  const [saving, setSaving] = useState(false);
 
-  // Wake the worker (it sleeps on free hosting) as soon as the builder opens.
+  const current = useMemo(() => toGraph(layout, links, graph.state), [layout, links, graph.state]);
+  const currentJson = useMemo(() => JSON.stringify(current), [current]);
+  const dirty = currentJson !== saved;
+  const problems = useMemo(() => graphProblems(current), [current]);
+  const positions = useMemo(() => Object.fromEntries(layout.map((n) => [n.id, n.position])), [layout]);
+  const executable = useMemo(() => current.nodes.filter((n) => n.type !== 'note'), [current.nodes]);
+  const hasEntry = current.nodes.some((n) => isEntry(n.type));
+  const selected = layout.filter((n) => n.selected);
+  const selectedNode = selected.length === 1 ? selected[0]!.data.node : undefined;
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -66,16 +120,27 @@ function BuilderInner({ workflowId, graph, sampleInput, latestRunId, canRun, can
     };
   }, []);
 
-  const executable = graph.nodes.filter((n) => n.type !== 'note');
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
-  const nodes = useMemo<(SyNode | NoteNode)[]>(
-    () => layout.map((n) => ({ ...n, data: { ...n.data, view: view.nodes[n.id] } }) as SyNode | NoteNode),
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(undefined), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const nodes = useMemo<EditorNode[]>(
+    () => layout.map((n) => ({ ...n, data: { ...n.data, view: view.nodes[n.id] } }) as EditorNode),
     [layout, view.nodes],
   );
 
-  const edges = useMemo<Edge[]>(
+  const edges = useMemo<EditorEdge[]>(
     () =>
-      graph.edges.map((e) => {
+      links.map((e) => {
         const src = view.nodes[e.source]?.status;
         const tgt = view.nodes[e.target]?.status;
         const skipped = src === 'skipped' || tgt === 'skipped';
@@ -83,23 +148,91 @@ function BuilderInner({ workflowId, graph, sampleInput, latestRunId, canRun, can
         const done = src === 'done' && (tgt === 'done' || tgt === 'waiting' || tgt === 'failed');
         const stroke = skipped ? 'var(--line-muted)' : flowing ? 'var(--accent)' : done ? 'var(--ok)' : 'var(--line-muted)';
         return {
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          label: e.route ?? e.when,
+          ...e,
+          label: e.data?.route ?? e.data?.when,
           className: flowing ? 'flowing' : undefined,
           style: { stroke, strokeDasharray: skipped ? '2 5' : undefined },
           labelStyle: { fill: done ? 'var(--ok)' : 'var(--muted)', fontSize: 11 },
           labelBgStyle: { fill: 'var(--bg-sunk)' },
         };
       }),
-    [graph.edges, view.nodes],
+    [links, view.nodes],
   );
 
-  const onNodesChange = useCallback(
-    (changes: NodeChangeset<SyNode | NoteNode>) => setLayout((current) => changes.applyTo(current)),
-    [],
+  const onNodesChange = useCallback((changes: NodeChangeset<EditorNode>) => setLayout((cur) => changes.applyTo(cur)), []);
+  const onEdgesChange = useCallback((changes: EdgeChangeset<EditorEdge>) => setLinks((cur) => changes.applyTo(cur)), []);
+
+  const onConnect = useCallback(
+    (conn: Connection) =>
+      setLinks((cur) => {
+        const edge = edgeFromConnection(conn, layout, cur);
+        return edge ? [...cur, edge] : cur;
+      }),
+    [layout],
   );
+
+  const isValidConnection = useCallback(
+    (conn: Connection | EditorEdge) => connectionProblem({ source: conn.source, target: conn.target, sourceHandle: conn.sourceHandle ?? null }, layout, links) === null,
+    [layout, links],
+  );
+
+  const onConnectEnd = useCallback<OnConnectEnd>(
+    (_event, state) => {
+      if (!('fromNode' in state) || !state.fromNode || !state.toNode || state.isValid !== false) return;
+      setNotice(connectionProblem({ source: state.fromNode.id, target: state.toNode.id, sourceHandle: state.fromHandle?.id ?? null }, layout, links) ?? undefined);
+    },
+    [layout, links],
+  );
+
+  function addNode(type: NodeType) {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const center = rect ? flow.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }) : { x: 0, y: 0 };
+    const pos = freeSpot(layout, { x: Math.round(center.x - 100), y: Math.round(center.y - 28) });
+    const node = defaultNode(type, nextNodeId(type, layout), pos, tools);
+    setLayout((cur) => [...cur.map((n) => (n.selected ? { ...n, selected: false } : n)), { ...toFlowNode(node), selected: true }]);
+    setLinks((cur) => cur.map((e) => (e.selected ? { ...e, selected: false } : e)));
+    setTab('Node settings');
+  }
+
+  function updateNode(next: WorkflowNode) {
+    const before = layout.find((n) => n.id === next.id)?.data.node;
+    setLayout((cur) => cur.map((n) => (n.id === next.id ? ({ ...n, data: { ...n.data, node: { ...next, position: n.position } } } as EditorNode) : n)));
+    if (before?.type === 'router' && next.type === 'router') setLinks((cur) => remapRouterEdges(cur, before, next));
+  }
+
+  function discard() {
+    const g = JSON.parse(saved) as WorkflowGraph;
+    setLayout(toFlowNodes(g));
+    setLinks(toFlowEdges(g));
+    setError(undefined);
+  }
+
+  const save = useCallback(async () => {
+    if (!canEdit || !dirty || saving || problems.length > 0) return;
+    setSaving(true);
+    setError(undefined);
+    try {
+      const res = await fetch(`/api/workflows/${workflowId}`, { method: 'PUT', body: JSON.stringify({ graph: current }) });
+      const body = await res.json();
+      if (!res.ok) return setError(body.error);
+      setSaved(currentJson);
+      setVersion(body.version);
+      router.refresh();
+    } finally {
+      setSaving(false);
+    }
+  }, [canEdit, dirty, saving, problems.length, workflowId, current, currentJson, router]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void save();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [save]);
 
   async function run() {
     setError(undefined);
@@ -118,6 +251,7 @@ function BuilderInner({ workflowId, graph, sampleInput, latestRunId, canRun, can
     const body = await res.json();
     if (!res.ok) return setError(body.error);
     setRunId(body.id);
+    setTab('Output');
   }
 
   async function decide(nodeId: string, decision: 'approved' | 'rejected', comment: string) {
@@ -130,37 +264,124 @@ function BuilderInner({ workflowId, graph, sampleInput, latestRunId, canRun, can
     if (!res.ok) setError((await res.json()).error);
   }
 
+  const settings = selectedNode ? (
+    <NodeSettings
+      key={selectedNode.id}
+      node={selectedNode}
+      tools={tools}
+      canEdit={canEdit}
+      onChange={updateNode}
+      onDelete={() => void flow.deleteElements({ nodes: [{ id: selectedNode.id }] })}
+    />
+  ) : (
+    <p className="muted" style={{ margin: 0 }}>
+      {selected.length > 1
+        ? `${selected.length} nodes are selected. Select one node to change its settings.`
+        : canEdit
+          ? 'Select a node to change its settings. Drag from an output dot to an input dot to connect two nodes. Select a node or a connection and press Delete to remove it.'
+          : 'Select a node to see its settings.'}
+    </p>
+  );
+
   return (
     <div className="builder">
       <main className="builder-main">
         <div className="toolbar">
-          <span className="pill muted" aria-live="polite">
-            {engine === 'ready' ? 'Engine ready' : engine === 'offline' ? 'Engine offline: start the worker' : 'Engine warming up…'}
-          </span>
-          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-primary" onClick={run} disabled={!canRun || !input.trim()}>
+          {canEdit && (
+            <div role="toolbar" aria-label="Add a node" className="add-bar">
+              <span className="muted" style={{ fontSize: 13, marginRight: 4 }}>Add</span>
+              {addable.map((type) => {
+                const blocked = isEntry(type) && hasEntry;
+                return (
+                  <button
+                    key={type}
+                    type="button"
+                    className="btn btn-sm add-btn"
+                    disabled={blocked}
+                    title={blocked ? 'The workflow already has a start node. Delete it to add a different one.' : `Add a ${kindLabel[type].toLowerCase()} node`}
+                    onClick={() => addNode(type)}
+                  >
+                    <NodeIcon type={type} size={14} />
+                    {kindLabel[type]}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="toolbar-end">
+            <span className="pill muted" aria-live="polite">
+              {engine === 'ready' ? 'Engine ready' : engine === 'offline' ? 'Engine offline: start the worker' : 'Engine warming up…'}
+            </span>
+            {canEdit && (
+              <span className="save-state" aria-live="polite" data-dirty={dirty || undefined}>
+                {saving ? 'Saving…' : dirty ? 'Unsaved changes' : `Saved as v${version}`}
+              </span>
+            )}
+            {canEdit && dirty && (
+              <button type="button" className="btn btn-sm" onClick={discard} disabled={saving}>
+                Discard
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                className="btn"
+                onClick={save}
+                disabled={!dirty || saving || problems.length > 0}
+                title={problems.length > 0 ? 'Fix the problems below before you save.' : 'Save as a new version (Ctrl+S)'}
+              >
+                Save version
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={run}
+              disabled={!canEdit || !input.trim() || dirty}
+              title={dirty ? 'Save the changes first. A run uses the saved version.' : undefined}
+            >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8z" /></svg>
               Run workflow
             </button>
           </div>
         </div>
         {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
+        {canEdit && dirty && problems.length > 0 && (
+          <ul className="problems" aria-label="Problems to fix before you save">
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
 
         <div style={{ display: 'flex', flex: 1, minHeight: 560, border: '1px solid var(--line)', borderRadius: 10, overflow: 'hidden' }}>
-          <div className="canvas" style={{ border: 0, borderRadius: 0 }} aria-label="Workflow graph" role="region">
+          <div ref={canvasRef} className="canvas" style={{ border: 0, borderRadius: 0 }} aria-label="Workflow graph" role="region">
             <ReactFlow
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
               onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              onConnectEnd={onConnectEnd}
+              isValidConnection={isValidConnection}
+              onNodeClick={() => setTab('Node settings')}
               fitView
               fitViewOptions={{ padding: 0.15 }}
               proOptions={{ hideAttribution: true }}
-              nodesConnectable={false}
+              nodesConnectable={canEdit}
+              nodesDraggable={canEdit}
+              edgesFocusable={canEdit}
+              deleteKeyCode={canEdit ? deleteKeys : null}
             >
               <Background variant={BackgroundVariant.Dots} gap={16} size={1} color="#262c38" />
               <Controls showInteractive={false} position="bottom-left" />
             </ReactFlow>
+            {notice && (
+              <p className="canvas-notice" role="status">
+                {notice}
+              </p>
+            )}
           </div>
           <div style={{ position: 'relative', flex: '0 0 300px' }}>
             <TimelineLane nodes={executable} positions={positions} view={view} />
@@ -174,7 +395,17 @@ function BuilderInner({ workflowId, graph, sampleInput, latestRunId, canRun, can
         <ChaosStrip value={chaos} onChange={setChaos} />
       </main>
 
-      <RunPanel runId={runId} view={view} nodes={executable} canApprove={canApprove} onDecide={decide} onCancel={cancel} />
+      <RunPanel
+        runId={runId}
+        view={view}
+        nodes={executable}
+        canApprove={canApprove}
+        onDecide={decide}
+        onCancel={cancel}
+        tab={tab}
+        onTab={setTab}
+        settings={settings}
+      />
     </div>
   );
 }

@@ -106,6 +106,32 @@ suite('backend against Postgres', () => {
     });
   });
 
+  describe('saving from the node editor', () => {
+    it('saves an edited graph as the next version', async () => {
+      const wf = await createFromTemplate(acme, 'support-ticket-triage');
+      const { version } = await getWorkflow(acme, wf.id);
+      const edited: WorkflowGraph = {
+        ...version.graph,
+        nodes: [
+          ...version.graph.nodes.map((n) => (n.id === 'triage' ? { ...n, name: 'Classify', position: { x: 400, y: 110 } } : n)),
+          { id: 'note_1', name: 'Note', type: 'note', position: { x: 600, y: 0 }, config: { text: 'Edited on the canvas' } },
+        ],
+      };
+      const saved = await saveVersion(acme, wf.id, edited);
+      expect(saved.version).toBe(2);
+      const { version: latest } = await getWorkflow(acme, wf.id);
+      expect(latest.graph.nodes.find((n) => n.id === 'triage')).toMatchObject({ name: 'Classify', position: { x: 400, y: 110 } });
+      expect(latest.graph.nodes.some((n) => n.id === 'note_1')).toBe(true);
+    });
+
+    it('refuses a graph with a cycle and refuses saves from an approver', async () => {
+      const { version } = await getWorkflow(acme, triageId);
+      const cyclic: WorkflowGraph = { ...version.graph, edges: [...version.graph.edges, { id: 'back', source: 'writer', target: 'triage' }] };
+      await expect(saveVersion(acme, triageId, cyclic)).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/cycle/) });
+      await expect(saveVersion(approver, triageId, version.graph)).rejects.toMatchObject({ status: 403 });
+    });
+  });
+
   describe('a full run with approval', () => {
     it('pauses for approval, resumes when approved, and records every step', async () => {
       const run = await startRun(acme, triageId, {

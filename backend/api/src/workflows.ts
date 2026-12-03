@@ -1,6 +1,6 @@
 import { desc, eq } from 'drizzle-orm';
 import { nextOccurrences, schema, syncSchedule, type TenantTx } from '@switchyard/db';
-import { GraphError, scheduleOf, templates, validateGraph } from '@switchyard/engine';
+import { builtinTools, GraphError, scheduleOf, templates, validateGraph } from '@switchyard/engine';
 import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
 
@@ -115,4 +115,8 @@ export async function saveVersion(ctx: Ctx, workflowId: string, graphInput: unkn
 export async function exportWorkflow(ctx: Ctx, workflowId: string) {
   const { workflow, version } = await getWorkflow(ctx, workflowId);
   return { format: 'switchyard.workflow/v1', name: workflow.name, description: workflow.description, graph: version.graph };
+}
+
+export function listTools() {
+  return builtinTools.map(({ name, description }) => ({ name, description }));
 }
