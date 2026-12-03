@@ -3,6 +3,7 @@ node_modules/
 .netlify/
 dist/
 coverage/
+target/
 *.tsbuildinfo
 .env
 .env.*
