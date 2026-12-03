@@ -121,9 +121,11 @@ export async function decideApproval(
     const [run] = await t.select().from(schema.runs).where(eq(schema.runs.id, runId)).for('update');
     if (!run) throw new ApiError(404, 'Run not found.');
     if (run.status !== 'waiting') throw new ApiError(409, 'This run is not waiting for approval.');
-    const nodes = (run.snapshot as { nodes?: Record<string, { status: string }> } | null)?.nodes ?? {};
+    const snapshot = run.snapshot as { nodes?: Record<string, { status: string }>; revisions?: Record<string, number> } | null;
+    const nodes = snapshot?.nodes ?? {};
     if (nodes[nodeId]?.status !== 'waiting') throw new ApiError(409, 'That step is not waiting for approval.');
-    await t.insert(schema.approvals).values({ runId, tenantId: ctx.tenantId, nodeId, decision, comment, decidedBy: ctx.userId });
+    const iteration = snapshot?.revisions?.[nodeId] ?? 0;
+    await t.insert(schema.approvals).values({ runId, tenantId: ctx.tenantId, nodeId, iteration, decision, comment, decidedBy: ctx.userId });
     await t.update(schema.runs).set({ status: 'queued' }).where(eq(schema.runs.id, runId));
     await enqueueRun(t, { tenantId: ctx.tenantId, runId });
     await audit(t, ctx, `approval.${decision}`, runId, { nodeId, comment });

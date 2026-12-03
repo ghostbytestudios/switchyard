@@ -161,6 +161,30 @@ suite('backend against Postgres', () => {
       expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i + 1));
       expect(await listRunEvents(globex, run.id)).toHaveLength(0);
     });
+
+    it('sends a rejected draft back to revise, then approves the revision', async () => {
+      const run = await startRun(acme, triageId, {
+        input: { text: 'I was charged twice for invoice INV-2291, please refund it. dana@example.com' },
+        seed: 4812,
+      });
+      await drain();
+      expect((await getRun(acme, run.id)).status).toBe('waiting');
+
+      await decideApproval(approver, run.id, 'approve', 'rejected', 'Too terse');
+      await drain();
+      const revised = await getRun(acme, run.id);
+      expect(revised.status).toBe('waiting');
+      expect((revised.snapshot as { revisions?: Record<string, number> }).revisions?.approve).toBe(1);
+
+      await decideApproval(approver, run.id, 'approve', 'approved', 'Better');
+      await drain();
+      const done = await getRun(acme, run.id);
+      expect(done.status).toBe('succeeded');
+
+      const events = await listRunEvents(acme, run.id);
+      expect(events.some((e) => e.type === 'loop.revise')).toBe(true);
+      expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i + 1));
+    });
   });
 
   describe('workspace keys', () => {

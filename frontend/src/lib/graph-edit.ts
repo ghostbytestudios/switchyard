@@ -184,7 +184,7 @@ export function defaultNode(type: NodeType, id: string, position: XYPosition, to
     case 'router':
       return { ...base, type, config: { value: '{{ $state.category }}', routes: [{ route: 'billing', equals: 'billing' }], defaultRoute: 'other' } };
     case 'approval':
-      return { ...base, type, config: { message: 'Review before continuing', role: 'approver' } };
+      return { ...base, type, config: { message: 'Review before continuing', role: 'approver', maxRevisions: 1 } };
     case 'output':
       return { ...base, type, config: { template: '{{ $state }}' } };
     case 'note':

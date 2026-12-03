@@ -11,7 +11,7 @@ export type WorkflowTemplate = {
 export const supportTriage: WorkflowTemplate = {
   slug: 'support-ticket-triage',
   name: 'Support ticket triage',
-  description: 'Classify a ticket, look up the customer or help articles, draft a reply, and wait for a lead to approve it.',
+  description: 'Classify a ticket, look up the customer or help articles, draft a reply, and wait for a lead to approve it. A rejection sends the draft back to the writer for up to two revisions.',
   sampleInput: {
     text: 'Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com',
   },
@@ -85,7 +85,7 @@ export const supportTriage: WorkflowTemplate = {
         name: 'Lead approves reply',
         type: 'approval',
         position: { x: 160, y: 550 },
-        config: { message: 'Check the draft before it goes to the customer.', role: 'approver' },
+        config: { message: 'Check the draft before it goes to the customer.', role: 'approver', maxRevisions: 2 },
       },
       {
         id: 'send',
@@ -111,6 +111,7 @@ export const supportTriage: WorkflowTemplate = {
       { id: 'e6', source: 'kb_search', target: 'writer' },
       { id: 'e7', source: 'writer', target: 'approve' },
       { id: 'e8', source: 'approve', target: 'send', when: 'approved' },
+      { id: 'e9', source: 'approve', target: 'writer', when: 'rejected', loop: true },
     ],
   },
 };
