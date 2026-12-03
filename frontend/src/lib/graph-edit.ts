@@ -15,7 +15,7 @@ export type FlowNodeData = { node: WorkflowNode; view?: NodeView };
 export type SyNode = Node<FlowNodeData, 'sy'>;
 export type NoteNode = Node<FlowNodeData, 'note'>;
 export type EditorNode = SyNode | NoteNode;
-export type EdgeData = { route?: string; when?: 'approved' | 'rejected' };
+export type EdgeData = { route?: string; when?: 'approved' | 'rejected'; loop?: boolean };
 export type EditorEdge = Edge<EdgeData>;
 export type ToolOption = { name: string; description: string };
 export type SourceHandle = { id: string | null; label?: string };
@@ -56,7 +56,7 @@ export function toFlowEdges(graph: WorkflowGraph): EditorEdge[] {
     source: e.source,
     target: e.target,
     sourceHandle: handleOf(byId.get(e.source), e),
-    data: { route: e.route, when: e.when },
+    data: { route: e.route, when: e.when, loop: e.loop },
   }));
 }
 
@@ -69,6 +69,7 @@ export function toGraph(nodes: EditorNode[], edges: EditorEdge[], state: Workflo
       target: e.target,
       ...(e.data?.route !== undefined ? { route: e.data.route } : {}),
       ...(e.data?.when !== undefined ? { when: e.data.when } : {}),
+      ...(e.data?.loop ? { loop: true } : {}),
     })),
     state,
   };
@@ -99,9 +100,12 @@ export function hasTarget(type: NodeType): boolean {
   return !isEntry(type) && type !== 'note';
 }
 
-function edgeData(source: WorkflowNode, handle: string | null | undefined): EdgeData {
+function edgeData(source: WorkflowNode, handle: string | null | undefined, loop = false): EdgeData {
   if (source.type === 'router' && handle?.startsWith(ROUTE_PREFIX)) return { route: handle.slice(ROUTE_PREFIX.length) };
-  if (source.type === 'approval') return { when: handle === 'rejected' ? 'rejected' : 'approved' };
+  if (source.type === 'approval') {
+    const when = handle === 'rejected' ? 'rejected' : 'approved';
+    return loop ? { when, loop: true } : { when };
+  }
   return {};
 }
 
@@ -118,6 +122,14 @@ function reaches(edges: Pick<EditorEdge, 'source' | 'target'>[], from: string, t
   return false;
 }
 
+function backEdge(target: string, source: string, edges: EditorEdge[]): boolean {
+  return reaches(edges.filter((e) => !e.data?.loop), target, source);
+}
+
+function isLoopConnection(source: WorkflowNode, handle: string | null | undefined, back: boolean): boolean {
+  return back && source.type === 'approval' && handle === 'rejected';
+}
+
 export function connectionProblem(
   conn: Pick<Connection, 'source' | 'target' | 'sourceHandle'>,
   nodes: EditorNode[],
@@ -129,19 +141,28 @@ export function connectionProblem(
   if (source.id === target.id) return 'A node cannot connect to itself.';
   if (!hasTarget(target.type)) return `A ${kindLabel[target.type].toLowerCase()} node cannot have an input.`;
   if (sourceHandles(source).length === 0) return `A ${kindLabel[source.type].toLowerCase()} node cannot have an output.`;
-  const data = edgeData(source, conn.sourceHandle);
+  const back = backEdge(target.id, source.id, edges);
+  const loop = isLoopConnection(source, conn.sourceHandle, back);
+  const data = edgeData(source, conn.sourceHandle, loop);
   const duplicate = edges.some(
-    (e) => e.source === source.id && e.target === target.id && e.data?.route === data.route && e.data?.when === data.when,
+    (e) =>
+      e.source === source.id &&
+      e.target === target.id &&
+      e.data?.route === data.route &&
+      e.data?.when === data.when &&
+      Boolean(e.data?.loop) === Boolean(data.loop),
   );
   if (duplicate) return 'These nodes are already connected.';
-  if (reaches(edges, target.id, source.id)) return 'This connection makes a cycle.';
+  if (back && !loop) return 'This connection makes a cycle. Loop back only from an approval node, on the rejected branch.';
   return null;
 }
 
 export function edgeFromConnection(conn: Connection, nodes: EditorNode[], edges: EditorEdge[]): EditorEdge | null {
   if (connectionProblem(conn, nodes, edges)) return null;
   const source = nodes.find((n) => n.id === conn.source)!.data.node;
-  const data = edgeData(source, conn.sourceHandle);
+  const back = backEdge(conn.target!, conn.source!, edges);
+  const loop = isLoopConnection(source, conn.sourceHandle, back);
+  const data = edgeData(source, conn.sourceHandle, loop);
   const taken = new Set(edges.map((e) => e.id));
   const base = `e_${conn.source}_${conn.target}`;
   let id = base;

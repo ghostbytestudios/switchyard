@@ -104,6 +104,29 @@ describe('graph editor model', () => {
     expect(remapRouterEdges(withC, withSecond, before).some((e) => e.id === 'ec')).toBe(false);
   });
 
+  it('allows a loop edge from an approval rejected output back to an earlier node', () => {
+    const nodes = toFlowNodes(graph);
+    const edges = toFlowEdges(graph);
+    expect(connectionProblem(conn('gate', 'pick', 'rejected'), nodes, edges)).toBeNull();
+    const edge = edgeFromConnection(conn('gate', 'pick', 'rejected'), nodes, edges);
+    expect(edge).toMatchObject({ data: { when: 'rejected', loop: true } });
+  });
+
+  it('keeps a back edge a cycle unless it is an approval rejected loop', () => {
+    const nodes = toFlowNodes(graph);
+    const edges = toFlowEdges(graph);
+    expect(connectionProblem(conn('gate', 'pick', 'approved'), nodes, edges)).toMatch(/cycle/);
+    expect(connectionProblem(conn('writer', 'gate'), nodes, edges)).toMatch(/cycle/);
+  });
+
+  it('round-trips a loop edge and accepts the graph', () => {
+    const looped: WorkflowGraph = { ...graph, edges: [...graph.edges, { id: 'loop1', source: 'gate', target: 'pick', when: 'rejected', loop: true }] };
+    const edges = toFlowEdges(looped);
+    expect(edges.find((e) => e.id === 'loop1')?.data?.loop).toBe(true);
+    expect(toGraph(toFlowNodes(looped), edges, looped.state)).toEqual(looped);
+    expect(graphProblems(looped)).toEqual([]);
+  });
+
   it('gives new nodes the first free id', () => {
     const nodes = [{ id: 'agent_1' }, { id: 'agent_3' }] as EditorNode[];
     expect(nextNodeId('agent', nodes)).toBe('agent_2');

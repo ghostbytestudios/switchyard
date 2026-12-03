@@ -146,13 +146,15 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
         const skipped = src === 'skipped' || tgt === 'skipped';
         const flowing = src === 'done' && tgt === 'running';
         const done = src === 'done' && (tgt === 'done' || tgt === 'waiting' || tgt === 'failed');
-        const stroke = skipped ? 'var(--line-muted)' : flowing ? 'var(--accent)' : done ? 'var(--ok)' : 'var(--line-muted)';
+        const loop = e.data?.loop === true;
+        const base = skipped ? 'var(--line-muted)' : flowing ? 'var(--accent)' : done ? 'var(--ok)' : 'var(--line-muted)';
+        const stroke = loop && !skipped && !flowing && !done ? 'var(--warn)' : base;
         return {
           ...e,
-          label: e.data?.route ?? e.data?.when,
+          label: loop ? 'revise' : (e.data?.route ?? e.data?.when),
           className: flowing ? 'flowing' : undefined,
-          style: { stroke, strokeDasharray: skipped ? '2 5' : undefined },
-          labelStyle: { fill: done ? 'var(--ok)' : 'var(--muted)', fontSize: 11 },
+          style: { stroke, strokeDasharray: skipped ? '2 5' : loop ? '4 4' : undefined },
+          labelStyle: { fill: loop ? 'var(--warn)' : done ? 'var(--ok)' : 'var(--muted)', fontSize: 11 },
           labelBgStyle: { fill: 'var(--bg-sunk)' },
         };
       }),

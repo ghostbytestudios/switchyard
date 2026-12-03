@@ -290,7 +290,19 @@ function ConfigFields({ node, tools, onChange }: { node: WorkflowNode; tools: To
               </select>
             )}
           </Field>
-          <p className="hint">Connect the approved output and the rejected output to the next steps.</p>
+          <Field label="Revisions on reject" hint="Send the work back from the rejected branch, up to this many times.">
+            {(id) => (
+              <input
+                id={id}
+                type="number"
+                min={0}
+                max={10}
+                value={node.config.maxRevisions}
+                onChange={(e) => onChange({ ...node, config: { ...node.config, maxRevisions: Number(e.target.value) } })}
+              />
+            )}
+          </Field>
+          <p className="hint">Connect the approved output forward. Connect the rejected output forward, or back to an earlier node to revise.</p>
         </>
       );
     case 'output':
