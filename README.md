@@ -2,7 +2,7 @@
 
 Switchyard is a multi-tenant builder for multi-agent workflows. You draw a graph of agents, tools, routers and approval steps. Then you run it, and each step shows on a canvas and a timeline as it occurs.
 
-Switchyard does not need an AI API. A deterministic **simulated model provider** does the work of each agent. Thus a demo costs nothing, and the same seed always gives the same run. Fault injection (failure rate, incorrect output, latency) shows how retries, timeouts and budgets work. A team can also use real models with its own key. The browser-facing API seals each key, and only the worker can open it.
+Switchyard does not need an AI API. A deterministic **simulated model provider** does the work of each agent. Thus a demo costs nothing, and the same seed always gives the same run. Fault injection (failure rate, incorrect output, latency) shows how retries, timeouts and budgets work. A team can also use real models with its own key. The browser-facing API seals each key, and only the worker can open it. The real adapters are Anthropic and OpenAI. The OpenAI adapter has a base URL, so a team can reach a local OpenAI-compatible server.
 
 ## Functions
 
@@ -16,6 +16,7 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 - **Templates gallery, JSON export and a webhook trigger.** The webhook uses a workspace API key.
 - **A durable queue** with retries, a dead-letter queue and schedules, from pg-boss in Postgres.
 - **Fault injection and seeds** that you can repeat.
+- **Real models with your own key.** Anthropic and OpenAI adapters. Set a model on the key. For OpenAI, set a base URL to reach a local OpenAI-compatible server, for example Ollama.
 
 ## Repository layout
 
@@ -26,6 +27,7 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 | `backend/api/` | Use cases for the route handlers: workflows, runs, approvals, keys, audit |
 | `backend/db/` | Drizzle schema, tenant transactions, pg-boss queue, migrate and seed |
 | `backend/keyvault/` | Sealed-box encryption for model keys that teams supply |
+| `backend/providers/` | Real model adapters (Anthropic, OpenAI) that the worker registers |
 | `backend/worker/` | Long-running process: pg-boss handlers that execute runs and start scheduled runs |
 | `shared/` | Zod schemas and event types for the frontend and the backend |
 | `infra/` | SQL migrations, Docker Compose for local Postgres, Render blueprint |
@@ -96,7 +98,4 @@ Switchyard signs in users with Auth.js and OAuth. See [ADR 0009](docs/decisions/
 
 ## Not built yet
 
-- Real provider adapters. The registry exists but it is empty. Runs use the simulated provider.
-- Node editing on the canvas. Graphs come from templates or from `PUT /api/workflows/:id`. The canvas does not save the positions of nodes that you move.
 - Loops (reject and revise). Graphs must not have cycles.
-- The Runs, Model keys, Members and Audit log screens. The API for these screens exists.

@@ -34,15 +34,26 @@ export async function deleteVariable(ctx: Ctx, key: string) {
   });
 }
 
-export async function saveProviderKey(ctx: Ctx, provider: 'anthropic' | 'openai', label: string, apiKey: string) {
+export type ProviderKeyOptions = { model?: string; baseUrl?: string };
+
+export async function saveProviderKey(
+  ctx: Ctx,
+  provider: 'anthropic' | 'openai',
+  label: string,
+  apiKey: string,
+  options: ProviderKeyOptions = {},
+) {
   requireRole(ctx, 'manage');
   const publicKey = process.env.KEYVAULT_PUBLIC_KEY;
   if (!publicKey) throw new ApiError(500, 'KEYVAULT_PUBLIC_KEY is not configured.');
+  const model = options.model?.trim() || null;
+  const baseUrl = options.baseUrl?.trim() || null;
+  if (baseUrl && !/^https?:\/\//i.test(baseUrl)) throw new ApiError(400, 'The base URL must start with http:// or https://.');
   const sealed = seal(apiKey.trim(), loadPublicKey(publicKey), ctx.tenantId);
   return tx(ctx, async (t) => {
     const [row] = await t
       .insert(schema.providerKeys)
-      .values({ tenantId: ctx.tenantId, provider, label, sealed, masked: maskKey(apiKey.trim()), createdBy: ctx.userId })
+      .values({ tenantId: ctx.tenantId, provider, label, model, baseUrl, sealed, masked: maskKey(apiKey.trim()), createdBy: ctx.userId })
       .returning({ id: schema.providerKeys.id, masked: schema.providerKeys.masked });
     await audit(t, ctx, 'provider_key.added', row!.id, { provider, label });
     return row!;
@@ -57,6 +68,8 @@ export async function listProviderKeys(ctx: Ctx) {
         id: schema.providerKeys.id,
         provider: schema.providerKeys.provider,
         label: schema.providerKeys.label,
+        model: schema.providerKeys.model,
+        baseUrl: schema.providerKeys.baseUrl,
         masked: schema.providerKeys.masked,
         createdAt: schema.providerKeys.createdAt,
       })
