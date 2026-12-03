@@ -20,4 +20,4 @@ Names of AI models and providers in the product, for example the `anthropic` pro
 ## Consequences
 
 - New commits and pull requests do not have AI attribution.
-- Commits that are already on `main` keep their messages until the owner decides to rewrite the history of `main`.
+- On 2026-12-03, the owner rewrote the history of `main` to remove the earlier attribution.
