@@ -1,6 +1,7 @@
 import {
   GraphError,
   RetryableError,
+  isLoopEdge,
   validateGraph,
   type ChaosSettings,
   type ChatMessage,
@@ -33,9 +34,10 @@ export type RunSnapshot = {
   state: Record<string, unknown>;
   tokens: { input: number; output: number };
   steps: number;
+  revisions: Record<string, number>;
 };
 
-export type ApprovalDecision = { decision: 'approved' | 'rejected'; comment?: string; by?: string };
+export type ApprovalDecision = { decision: 'approved' | 'rejected'; comment?: string; by?: string; iteration?: number };
 
 export type ExecuteOptions = {
   graph: WorkflowGraph;
@@ -103,10 +105,39 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
     incoming.set(id, []);
     outgoing.set(id, []);
   }
-  for (const e of opts.graph.edges) {
+  const forwardEdges = opts.graph.edges.filter((e) => !isLoopEdge(e));
+  for (const e of forwardEdges) {
     incoming.get(e.target)!.push(e);
     outgoing.get(e.source)!.push(e);
   }
+
+  const loopBack = new Map<string, { targetId: string; maxRevisions: number }>();
+  for (const e of opts.graph.edges) {
+    if (!isLoopEdge(e)) continue;
+    const approval = nodes.get(e.source);
+    const maxRevisions = approval?.type === 'approval' ? approval.config.maxRevisions : 0;
+    loopBack.set(e.source, { targetId: e.target, maxRevisions });
+  }
+
+  const loopBody = (approvalId: string, targetId: string): Set<string> => {
+    const down = new Set<string>();
+    const stack = [targetId];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (down.has(id)) continue;
+      down.add(id);
+      for (const e of outgoing.get(id) ?? []) stack.push(e.target);
+    }
+    const body = new Set<string>();
+    const up = [approvalId];
+    while (up.length) {
+      const id = up.pop()!;
+      if (body.has(id) || !down.has(id)) continue;
+      body.add(id);
+      for (const e of incoming.get(id) ?? []) up.push(e.source);
+    }
+    return body;
+  };
 
   const snap: RunSnapshot = structuredClone(
     opts.snapshot ?? {
@@ -115,8 +146,10 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
       state: structuredClone(opts.graph.state ?? {}),
       tokens: { input: 0, output: 0 },
       steps: 0,
+      revisions: {},
     },
   );
+  snap.revisions ??= {};
   for (const id of nodes.keys()) {
     const rec = snap.nodes[id];
     if (!rec || rec.status === 'running' || rec.status === 'waiting') {
@@ -167,6 +200,7 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
     const provider = opts.providerFor(config.model);
     const messages: ChatMessage[] = [{ role: 'user', content: resolveString(config.prompt, scope()) }];
     const tools = opts.tools.specs(config.tools);
+    const revision = Object.values(snap.revisions).reduce((sum, n) => sum + n, 0);
     let text = '';
     for (let turn = 0; turn < 4; turn++) {
       const calls: { id: string; name: string; args: Record<string, unknown> }[] = [];
@@ -176,7 +210,7 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
         system: resolveString(config.instructions, scope()),
         messages,
         tools,
-        seed: deriveSeed(opts.seed, node.id, attempt, turn),
+        seed: deriveSeed(opts.seed, node.id, attempt, turn, ...(revision > 0 ? [revision] : [])),
         signal,
       })) {
         if (ev.type === 'text') {
@@ -232,7 +266,8 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
       }
       case 'approval': {
         const decision = opts.approvals?.[node.id];
-        if (!decision) return { kind: 'waiting', message: node.config.message };
+        const current = snap.revisions[node.id] ?? 0;
+        if (!decision || (decision.iteration ?? 0) !== current) return { kind: 'waiting', message: node.config.message };
         return {
           kind: 'done',
           output: decision,
@@ -328,6 +363,23 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
                 rec.status = 'waiting';
                 waiting = true;
                 await emit({ type: 'node.waiting', nodeId: id, message: outcome.message });
+                return;
+              }
+              const back = loopBack.get(id);
+              const decision = outcome.output as ApprovalDecision | undefined;
+              if (node.type === 'approval' && back && decision?.decision === 'rejected' && (snap.revisions[id] ?? 0) < back.maxRevisions) {
+                await emit({
+                  type: 'node.completed',
+                  nodeId: id,
+                  output: outcome.output,
+                  tokens: totalTokens(),
+                  ms: now() - (started_.get(id) ?? 0),
+                });
+                snap.revisions[id] = (snap.revisions[id] ?? 0) + 1;
+                const body = loopBody(id, back.targetId);
+                for (const bid of body) snap.nodes[bid] = { status: 'pending', attempts: 0 };
+                for (const e of forwardEdges) if (body.has(e.source) && body.has(e.target)) delete snap.edges[e.id];
+                await emit({ type: 'loop.revise', approvalId: id, targetId: back.targetId, revision: snap.revisions[id] });
                 return;
               }
               rec.status = 'done';

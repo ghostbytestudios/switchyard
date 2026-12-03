@@ -99,12 +99,13 @@ export const approvals = pgTable(
     runId: uuid('run_id').notNull(),
     tenantId: uuid('tenant_id').notNull(),
     nodeId: text('node_id').notNull(),
+    iteration: integer('iteration').notNull().default(0),
     decision: text('decision').$type<'approved' | 'rejected'>().notNull(),
     comment: text('comment'),
     decidedBy: uuid('decided_by'),
     decidedAt: timestamp('decided_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.runId, t.nodeId] })],
+  (t) => [primaryKey({ columns: [t.runId, t.nodeId, t.iteration] })],
 );
 
 export const variables = pgTable(

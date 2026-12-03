@@ -84,9 +84,7 @@ export async function processRun(db: Db, tenantId: string, runId: string) {
       input: run.input,
       vars: Object.fromEntries(vars.map((v) => [v.key, v.value])),
       snapshot: (run.snapshot as RunSnapshot | null) ?? undefined,
-      approvals: Object.fromEntries(
-        approvalRows.map((a) => [a.nodeId, { decision: a.decision, comment: a.comment ?? undefined } satisfies ApprovalDecision]),
-      ),
+      approvals: latestApprovals(approvalRows),
       seed: run.seed,
       chaos: run.chaos,
       providerFor,
@@ -141,6 +139,18 @@ async function preloadProviderKeys(
     const apiKey = open(row.sealed as SealedSecret, loadPrivateKey(privateKey), tenantId);
     into.set(row.id, factory(apiKey, row.model ?? '', { baseUrl: row.baseUrl ?? undefined }));
   }
+}
+
+function latestApprovals(
+  rows: { nodeId: string; iteration: number; decision: 'approved' | 'rejected'; comment: string | null }[],
+): Record<string, ApprovalDecision> {
+  const out: Record<string, ApprovalDecision> = {};
+  for (const row of rows) {
+    const current = out[row.nodeId];
+    if (current && (current.iteration ?? 0) >= row.iteration) continue;
+    out[row.nodeId] = { decision: row.decision, comment: row.comment ?? undefined, iteration: row.iteration };
+  }
+  return out;
 }
 
 export function mergeTokens(events: RunEvent[]): RunEvent[] {

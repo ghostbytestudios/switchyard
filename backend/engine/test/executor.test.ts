@@ -63,11 +63,44 @@ describe('support ticket triage', () => {
     expect(types(events, 'send')).toContain('node.completed');
   });
 
-  it('skips the send step when the reply is rejected', async () => {
+  it('sends the draft back for a revision when the reply is rejected', async () => {
     const first = await executeRun(setup().opts);
-    const { opts } = setup({ snapshot: first.snapshot, approvals: { approve: { decision: 'rejected', comment: 'Too vague' } } });
+    const { opts, events } = setup({
+      snapshot: first.snapshot,
+      approvals: { approve: { decision: 'rejected', comment: 'Too vague', iteration: 0 } },
+    });
     const result = await executeRun(opts);
 
+    expect(result.status).toBe('waiting');
+    expect(result.snapshot.revisions.approve).toBe(1);
+    expect(types(events, 'writer')).toContain('node.completed');
+    expect(events.some((e) => e.type === 'loop.revise')).toBe(true);
+    expect(result.snapshot.nodes.approve?.status).toBe('waiting');
+    expect(result.snapshot.nodes.send?.status).toBe('pending');
+  });
+
+  it('approves a revised draft and sends it', async () => {
+    const first = await executeRun(setup().opts);
+    const second = await executeRun(
+      setup({ snapshot: first.snapshot, approvals: { approve: { decision: 'rejected', iteration: 0 } } }).opts,
+    );
+    const revisedDraft = String(second.snapshot.state.draft);
+    const { opts } = setup({ snapshot: second.snapshot, approvals: { approve: { decision: 'approved', iteration: 1 } } });
+    const result = await executeRun(opts);
+
+    expect(result.status).toBe('succeeded');
+    expect(result.output).toBe(revisedDraft);
+    expect(revisedDraft).not.toBe(String(first.snapshot.state.draft));
+  });
+
+  it('skips the send step after the revision cap runs out', async () => {
+    let result = await executeRun(setup().opts);
+    for (const iteration of [0, 1, 2]) {
+      result = await executeRun(
+        setup({ snapshot: result.snapshot, approvals: { approve: { decision: 'rejected', iteration } } }).opts,
+      );
+    }
+    expect(result.snapshot.revisions.approve).toBe(2);
     expect(result.status).toBe('succeeded');
     expect(result.snapshot.nodes.send?.status).toBe('skipped');
   });
@@ -206,5 +239,64 @@ describe('entry nodes', () => {
   it('reads the schedule from a graph', () => {
     expect(scheduleOf({ state: {}, nodes: [schedule, output], edges: [] })).toMatchObject({ cron: '* * * * *' });
     expect(scheduleOf({ state: {}, nodes: [trigger, output], edges: [] })).toBeNull();
+  });
+});
+
+describe('loop edges', () => {
+  const trigger = { id: 'go', name: 'Go', type: 'trigger', position: { x: 0, y: 0 }, config: { kind: 'manual' } } as const;
+  const writer = {
+    id: 'writer',
+    name: 'Writer',
+    type: 'agent',
+    position: { x: 0, y: 0 },
+    config: { persona: 'writer', instructions: '', prompt: '', tools: [], model: 'simulated', retries: 0, timeoutMs: 1000, writeState: {} },
+  } as const;
+  const approve = {
+    id: 'approve',
+    name: 'Approve',
+    type: 'approval',
+    position: { x: 0, y: 0 },
+    config: { message: 'ok?', role: 'approver', maxRevisions: 1 },
+  } as const;
+  const out = { id: 'out', name: 'Out', type: 'output', position: { x: 0, y: 0 }, config: { template: '{{ $state }}' } } as const;
+  const base = (edges: WorkflowGraph['edges']): WorkflowGraph => ({
+    state: {},
+    nodes: [trigger, writer, approve, out] as unknown as WorkflowGraph['nodes'],
+    edges,
+  });
+
+  const forward = [
+    { id: 'e1', source: 'go', target: 'writer' },
+    { id: 'e2', source: 'writer', target: 'approve' },
+    { id: 'e3', source: 'approve', target: 'out', when: 'approved' as const },
+  ];
+
+  it('accepts a loop edge from an approval back to an earlier node', () => {
+    const order = validateGraph(base([...forward, { id: 'loop', source: 'approve', target: 'writer', when: 'rejected', loop: true }]));
+    expect(order).toContain('writer');
+  });
+
+  it('rejects a loop edge that does not start at an approval node', () => {
+    expect(() =>
+      validateGraph(base([...forward, { id: 'loop', source: 'out', target: 'writer', when: 'rejected', loop: true }])),
+    ).toThrow(/must start at an approval node/);
+  });
+
+  it('rejects a loop edge that is not on the rejected branch', () => {
+    expect(() =>
+      validateGraph(base([...forward, { id: 'loop', source: 'approve', target: 'writer', when: 'approved', loop: true }])),
+    ).toThrow(/rejected branch/);
+  });
+
+  it('rejects a loop edge that does not point back to an earlier node', () => {
+    expect(() =>
+      validateGraph(base([...forward, { id: 'loop', source: 'approve', target: 'out', when: 'rejected', loop: true }])),
+    ).toThrow(/point back to a node before the approval/);
+  });
+
+  it('still rejects a forward cycle', () => {
+    expect(() =>
+      validateGraph(base([...forward, { id: 'bad', source: 'out', target: 'writer' }])),
+    ).toThrow(/cycle/);
   });
 });

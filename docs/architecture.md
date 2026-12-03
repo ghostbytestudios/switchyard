@@ -45,7 +45,8 @@ A `schedule` node is an entry node, as a `trigger` node is. It has a cron expres
 
 `backend/engine` has no database code and no network code. Thus its tests are fast and give the same result each time.
 
-- **Graph.** `validateGraph` checks the node ids and the edge ends. It checks that there is exactly one entry node, a `trigger` or a `schedule`, and that no edge goes into it. It also checks that the graph has no cycles. A node runs when all its inputs are done, so independent branches run in parallel.
+- **Graph.** `validateGraph` checks the node ids and the edge ends. It checks that there is exactly one entry node, a `trigger` or a `schedule`, and that no edge goes into it. The forward edges must have no cycle. A node runs when all its inputs are done, so independent branches run in parallel.
+- **Loops (reject and revise).** A loop edge starts at an approval node, on the rejected branch, and points back to an earlier node. The forward graph stays acyclic, because the loop edge is not a forward edge. When the approval is rejected and the revision count is below the approval's `maxRevisions`, the engine resets the nodes between the loop target and the approval, re-runs them, and the approval waits for a fresh decision. Each revision keeps its own approval decision, through an `iteration` on the approvals table. Past the cap, the run follows the normal rejected edge. The step budget still bounds the run.
 - **Routers.** A router gets a value from a template. It follows the edge with the `route` that matches the value. The engine marks the nodes on the other routes as `skipped`.
 - **Reliability.** Each node has retries with exponential backoff and jitter, and a timeout through `AbortSignal`. Each run has a step budget and a token budget.
 - **Templates.** `{{ $input.text }}`, `{{ nodes.<id>.output }}`, `{{ $state.<key> }}`, `{{ $vars.<key> }}`.

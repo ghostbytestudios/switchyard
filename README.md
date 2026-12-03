@@ -10,6 +10,7 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 - **Live runs** over server-sent events: node states, streamed tokens, tool calls, retries and a timeline for each node.
 - **Scheduled workflows.** A schedule node starts a run from a cron expression in a time zone.
 - **Human approval.** A run stops at an approval node and saves a snapshot. It continues when a person with the Approver role makes a decision.
+- **Reject and revise.** A loop edge from an approval node, on the rejected branch, sends the work back to an earlier node. The node runs again and the approval waits for a fresh decision, up to a revision cap.
 - **Sign in** with GitHub or Google through OAuth 2. A new user gets a personal workspace. A demo fallback keeps local development simple.
 - **Workspaces** with the owner, editor, approver and viewer roles. Postgres row-level security keeps the tenants apart. The code does not depend on `where` clauses for this.
 - **Flow state and variables.** Agents write to `$state`. Templates read `{{ $vars.company_name }}` and `{{ nodes.triage.output }}`.
@@ -66,7 +67,8 @@ npm run dev
 1. Open http://localhost:3000.
 2. Select **Support ticket triage**.
 3. Click **Run workflow**. The run stops at **Lead approves reply**.
-4. Click **Approve**. The run finishes.
+4. Click **Reject**. The writer revises the draft, and the run stops for approval again.
+5. Click **Approve**. The run finishes.
 
 To see a scheduled workflow, click **Use template** on **Daily incident digest**. The schedule node shows "Weekdays at 09:00, UTC". The worker starts each run.
 
@@ -98,4 +100,4 @@ Switchyard signs in users with Auth.js and OAuth. See [ADR 0009](docs/decisions/
 
 ## Not built yet
 
-- Loops (reject and revise). Graphs must not have cycles.
+- A visual loop-edge control on the canvas. A loop edge works in the engine and in templates. The canvas does not draw a new loop edge yet.

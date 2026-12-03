@@ -60,6 +60,7 @@ export const approvalNode = z.object({
   config: z.object({
     message: z.string().default('Review before continuing'),
     role: z.enum(['owner', 'editor', 'approver']).default('approver'),
+    maxRevisions: z.number().int().min(0).max(10).default(1),
   }),
 });
 
@@ -101,6 +102,7 @@ export const workflowEdge = z.object({
   target: z.string(),
   route: z.string().optional(),
   when: z.enum(['approved', 'rejected']).optional(),
+  loop: z.boolean().optional(),
 });
 
 export const workflowGraph = z.object({

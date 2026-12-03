@@ -55,10 +55,14 @@ export function applyEvent(prev: RunView, e: StoredRunEvent): RunView {
     case 'run.started':
       v.status = 'running';
       break;
-    case 'node.started':
-      node(v, e.nodeId).status = 'running';
-      node(v, e.nodeId).attempts.push({ start: t });
-      if (e.attempt > 1) node(v, e.nodeId).text = '';
+    case 'node.started': {
+      const n = node(v, e.nodeId);
+      if (e.attempt > 1 || n.attempts.length > 0) n.text = '';
+      n.status = 'running';
+      n.attempts.push({ start: t });
+      break;
+    }
+    case 'loop.revise':
       break;
     case 'node.token': {
       node(v, e.nodeId).text += e.text;
