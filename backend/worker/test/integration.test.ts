@@ -3,27 +3,38 @@ import { sql } from 'drizzle-orm';
 import {
   ApiError,
   createApiKey,
+  createFromTemplate,
   ctxFor,
   decideApproval,
   getRun,
   getWorkflow,
   listProviderKeys,
   listRunEvents,
+  listAudit,
   listWorkflows,
   saveProviderKey,
+  saveVersion,
   sessionFor,
   startRun,
   triggerWithApiKey,
   type Ctx,
 } from '@switchyard/api';
-import { claim, complete, createDb, schema, withTenant } from '@switchyard/db';
-import { processRun } from '../src/runner';
+import type { Job } from 'pg-boss';
+import type { WorkflowGraph } from '@switchyard/shared';
+import {
+  createDb,
+  enqueueRun,
+  getBoss,
+  RUN_EXECUTE,
+  schema,
+  stopBoss,
+  withTenant,
+  WORKFLOW_SCHEDULE,
+  type RunJob,
+  type ScheduleJob,
+} from '@switchyard/db';
+import { createHandlers } from '../src/handlers';
 
-/**
- * Runs against a real Postgres with migrations and seed applied:
- *   npm run db:up && npm run db:migrate && npm run db:seed
- * Skipped when DATABASE_URL is not set.
- */
 const url = process.env.DATABASE_URL;
 const suite = url ? describe : describe.skip;
 
@@ -43,16 +54,21 @@ suite('backend against Postgres', () => {
   });
 
   afterAll(async () => {
+    await stopBoss();
     await pool.end();
   });
 
-  /** Drain the queue the way the worker does. */
-  async function drain() {
-    for (let job = await claim(db); job; job = await claim(db)) {
-      await processRun(db, job.tenantId, String(job.payload.runId));
-      await complete(db, job.id);
+  const handlers = createHandlers(db);
+
+  async function drainQueue<T extends object>(name: string, handle: (jobs: Job<T>[]) => Promise<void>) {
+    const boss = await getBoss();
+    for (let jobs = await boss.fetch<T>(name); jobs.length > 0; jobs = await boss.fetch<T>(name)) {
+      await handle(jobs);
+      await boss.complete(name, jobs.map((j) => j.id));
     }
   }
+
+  const drain = () => drainQueue<RunJob>(RUN_EXECUTE, handlers.run);
 
   describe('tenant isolation (row-level security)', () => {
     it('each workspace sees only its own workflows', async () => {
@@ -114,9 +130,7 @@ suite('backend against Postgres', () => {
       expect(types.filter((t) => t === 'run.started')).toHaveLength(2);
       expect(types).toContain('node.waiting');
       expect(events.at(-1)).toMatchObject({ type: 'run.completed', status: 'succeeded' });
-      // Sequence numbers are gapless across the pause.
       expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i + 1));
-      // The other workspace cannot read these events.
       expect(await listRunEvents(globex, run.id)).toHaveLength(0);
     });
   });
@@ -138,6 +152,72 @@ suite('backend against Postgres', () => {
       expect(run.id).toBeTruthy();
       await expect(triggerWithApiKey(db, 'sy_wrong', triageId, { input: { text: 'x' } })).rejects.toMatchObject({ status: 401 });
       await drain();
+    });
+  });
+
+  describe('scheduled workflows', () => {
+    const withCron = (graph: WorkflowGraph, cron: string): WorkflowGraph => ({
+      ...graph,
+      nodes: graph.nodes.map((n) => (n.type === 'schedule' ? { ...n, config: { ...n.config, cron } } : n)),
+    });
+    const findSchedule = async (workflowId: string) => (await getBoss()).getSchedule(WORKFLOW_SCHEDULE, workflowId);
+
+    it('syncs the pg-boss schedule when a version is saved', async () => {
+      const wf = await createFromTemplate(acme, 'daily-incident-digest');
+      const created = await findSchedule(wf.id);
+      expect(created).toMatchObject({ cron: '0 9 * * 1-5', timezone: 'UTC', data: { tenantId: acme.tenantId, workflowId: wf.id } });
+
+      const { version } = await getWorkflow(acme, wf.id);
+      await saveVersion(acme, wf.id, withCron(version.graph, '*/5 * * * *'));
+      expect((await findSchedule(wf.id))?.cron).toBe('*/5 * * * *');
+
+      await expect(saveVersion(acme, wf.id, withCron(version.graph, 'not a cron'))).rejects.toMatchObject({ status: 400 });
+      expect((await getWorkflow(acme, wf.id)).workflow.currentVersion).toBe(2);
+
+      const triggered: WorkflowGraph = {
+        ...version.graph,
+        nodes: version.graph.nodes.map((n) =>
+          n.type === 'schedule' ? { id: n.id, name: 'Manual start', position: n.position, type: 'trigger', config: { kind: 'manual' } } : n,
+        ),
+      };
+      await saveVersion(acme, wf.id, triggered);
+      expect(await findSchedule(wf.id)).toBeNull();
+    });
+
+    it("keeps each workspace's schedules and jobs to itself", async () => {
+      const wf = await createFromTemplate(acme, 'daily-incident-digest');
+      const seen = await withTenant(db, globex.tenantId, (t) => t.execute(sql`select key from pgboss.schedule`));
+      expect(seen.rows.map((r) => r.key)).not.toContain(wf.id);
+      await expect(
+        withTenant(db, acme.tenantId, (t) => enqueueRun(t, { tenantId: globex.tenantId, runId: wf.id })),
+      ).rejects.toSatisfy((err: Error) => /row-level security/.test(`${err.message} ${(err.cause as Error | undefined)?.message}`));
+      await (await getBoss()).unschedule(WORKFLOW_SCHEDULE, wf.id);
+    });
+
+    it('starts a run as the schedule when its job arrives, and audits it', async () => {
+      const wf = await createFromTemplate(acme, 'daily-incident-digest');
+      await (await getBoss()).unschedule(WORKFLOW_SCHEDULE, wf.id);
+      await (await getBoss()).send(WORKFLOW_SCHEDULE, { tenantId: acme.tenantId, workflowId: wf.id } satisfies ScheduleJob);
+      await drainQueue<ScheduleJob>(WORKFLOW_SCHEDULE, handlers.schedule);
+      await drain();
+
+      const [run] = (await getWorkflow(acme, wf.id)).recentRuns;
+      expect(run?.status).toBe('succeeded');
+      const full = await getRun(acme, run!.id);
+      expect(full.createdBy).toBeNull();
+      expect(full.input).toEqual({ text: 'Daily digest for the api service.' });
+      const entry = (await listAudit(acme)).find((a) => a.action === 'run.started' && a.target === run!.id);
+      expect(entry).toMatchObject({ actor: null, data: { via: 'schedule', workflowId: wf.id } });
+    });
+
+    it('marks a run failed when its job reaches the dead-letter queue', async () => {
+      const run = await startRun(acme, triageId, { input: { text: 'dead letter' } });
+      const boss = await getBoss();
+      const [job] = await boss.fetch<RunJob>(RUN_EXECUTE);
+      expect(job?.data.runId).toBe(run.id);
+      await boss.complete(RUN_EXECUTE, job!.id);
+      await handlers.dead([job!]);
+      expect(await getRun(acme, run.id)).toMatchObject({ status: 'failed', error: 'The run failed after every retry.' });
     });
   });
 });

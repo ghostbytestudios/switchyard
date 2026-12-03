@@ -1,31 +1,32 @@
 # What we took from Flowise
 
-[Flowise](https://docs.flowiseai.com) is an open-source visual builder for LLM apps and agent flows. Switchyard covers similar ground, so we adopted what works well there and left out what doesn't fit a simulated, multi-tenant demo.
+[Flowise](https://docs.flowiseai.com) is an open-source visual builder for LLM apps and agent flows. Switchyard has similar functions. We used the Flowise ideas that work well. We did not use the ideas that do not agree with a simulated, multi-tenant demo.
 
-## Adopted
+## Ideas we used
 
 | Flowise idea | In Switchyard |
 | --- | --- |
-| Shared **flow state** that nodes read and write | `$state`, written by an agent's `writeState` and shown in the run panel's State tab |
-| Workspace **variables** referenced in prompts | `$vars.<name>` from the `variables` table, per workspace |
-| Referencing **earlier node outputs** in prompts | `{{ nodes.<id>.output }}` templates |
-| **Condition / router** nodes that branch the flow | Router node with named routes, a default route and skipped branches |
-| **Human-in-the-loop** checkpoints | Approval node that pauses the run and resumes from a snapshot |
-| **Marketplace templates** to start from | Templates gallery on the Workflows page |
-| **Sticky notes** on the canvas | `note` nodes, ignored by the executor |
-| **Export and import** flows as JSON | `GET /api/workflows/:id/export`; import is the same shape through `PUT` |
-| **API endpoint per flow** with API keys | `POST /api/hooks/:workflowId` with a hashed workspace API key |
-| **Execution trace** per node | Event stream, Events tab and the timeline lane |
+| Shared **flow state** that nodes read and write | `$state`. An agent writes it with `writeState`. The State tab of the run panel shows it. |
+| Workspace **variables** in prompts | `$vars.<name>` from the `variables` table, for each workspace |
+| References to **earlier node outputs** in prompts | `{{ nodes.<id>.output }}` templates |
+| **Condition and router** nodes that branch the flow | Router node with named routes, a default route and skipped branches |
+| **Human-in-the-loop** checkpoints | Approval node. It stops the run, and the run continues from a snapshot. |
+| **Marketplace templates** | Templates gallery on the Workflows page |
+| **Sticky notes** on the canvas | `note` nodes. The executor does not run them. |
+| **Export and import** of flows as JSON | `GET /api/workflows/:id/export`. Import uses the same shape through `PUT`. |
+| **API endpoint for each flow** with API keys | `POST /api/hooks/:workflowId` with a hashed workspace API key |
+| **Execution trace** for each node | Event stream, Events tab and the timeline lane |
+| **Scheduled triggers** | `schedule` node with a cron expression and a time zone. pg-boss sends the jobs. |
 
-## Done differently
+## Ideas we changed
 
-- **Multi-tenant from the start** with Postgres row-level security, where Flowise is mostly single-tenant self-hosting.
-- **A separate worker and a durable queue**, so runs survive serverless time limits and a sleeping free-tier worker.
-- **Deterministic simulated models with fault injection** instead of requiring provider credentials.
-- **Keys sealed for the worker only**, rather than credentials the web tier can decrypt.
+- **Multi-tenant from the start**, with Postgres row-level security. Flowise is mostly for one tenant on a self-hosted server.
+- **A separate worker and a durable queue (pg-boss).** Runs continue after the serverless time limit, and after a free-tier worker stops for some time.
+- **Deterministic simulated models with fault injection.** You do not need provider credentials.
+- **Keys sealed for the worker only.** The web tier cannot decrypt the credentials.
 
-## Not adopted (yet)
+## Ideas we did not use yet
 
 - The large node library of LangChain integrations, document loaders and vector stores.
-- Loops and iteration nodes (graphs are DAGs for now).
+- Loops and iteration nodes. Graphs are DAGs at this time.
 - An embeddable chat widget.

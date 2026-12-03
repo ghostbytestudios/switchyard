@@ -4,9 +4,9 @@ import { schema, withTenant, type Db, type Role, type TenantTx } from '@switchya
 export type Ctx = {
   db: Db;
   tenantId: string;
-  /** Null when a request comes in through a workspace API key. */
   userId: string | null;
   role: Role;
+  via?: 'schedule' | 'webhook';
 };
 
 export class ApiError extends Error {
@@ -33,13 +33,13 @@ export function requireRole(ctx: Ctx, action: Action) {
   }
 }
 
-/** Every tenant query goes through here, so row-level security always applies. */
 export function tx<T>(ctx: Ctx, fn: (tx: TenantTx) => Promise<T>) {
   return withTenant(ctx.db, ctx.tenantId, fn);
 }
 
 export async function audit(t: TenantTx, ctx: Ctx, action: string, target?: string, data: Record<string, unknown> = {}) {
-  await t.insert(schema.auditLog).values({ tenantId: ctx.tenantId, actor: ctx.userId, action, target, data });
+  const record = ctx.via ? { ...data, via: ctx.via } : data;
+  await t.insert(schema.auditLog).values({ tenantId: ctx.tenantId, actor: ctx.userId, action, target, data: record });
 }
 
 export type Session = {
@@ -48,14 +48,6 @@ export type Session = {
   active: { id: string; slug: string; name: string; role: Role };
 };
 
-/**
- * Looks up a user's workspaces. This is the one place the app reads across
- * tenants, so it runs on the owner connection and returns only the user's own
- * memberships.
- *
- * Demo auth: the frontend passes a fixed demo email. Swap in a real auth
- * library (Better Auth or Auth.js) and pass the signed-in user's email.
- */
 export async function sessionFor(db: Db, email: string, workspaceSlug?: string): Promise<Session> {
   const [user] = await db.select().from(schema.users).where(eq(schema.users.email, email));
   if (!user) throw new ApiError(401, 'No account for this email. Run npm run db:seed for the demo user.');

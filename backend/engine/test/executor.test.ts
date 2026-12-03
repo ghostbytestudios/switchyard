@@ -8,7 +8,9 @@ import {
   GraphError,
   incidentSummary,
   resolveTemplate,
+  scheduleOf,
   supportTriage,
+  validateGraph,
   type ExecuteOptions,
 } from '../src';
 
@@ -57,7 +59,6 @@ describe('support ticket triage', () => {
 
     expect(result.status).toBe('succeeded');
     expect(result.output).toBe(first.snapshot.state.draft);
-    // Nothing before the approval runs again.
     expect(types(events, 'triage')).toEqual([]);
     expect(types(events, 'send')).toContain('node.completed');
   });
@@ -160,5 +161,50 @@ describe('templates', () => {
     expect(resolveTemplate('{{ $vars.co }} says {{ $input.text }} {{ $state.n }} {{ nodes.missing.output }}!', scope)).toBe(
       'Acme says hi 2 !',
     );
+  });
+});
+
+describe('entry nodes', () => {
+  const output = { id: 'out', name: 'Out', type: 'output', position: { x: 0, y: 0 }, config: { template: '{{ $input.text }}' } } as const;
+  const schedule = {
+    id: 'tick',
+    name: 'Every minute',
+    type: 'schedule',
+    position: { x: 0, y: 0 },
+    config: { cron: '* * * * *', timezone: 'UTC', input: { text: 'tick' } },
+  } as const;
+  const trigger = { id: 'go', name: 'Go', type: 'trigger', position: { x: 0, y: 0 }, config: { kind: 'manual' } } as const;
+
+  it('starts a run from a schedule node', async () => {
+    const graph: WorkflowGraph = { state: {}, nodes: [schedule, output], edges: [{ id: '1', source: 'tick', target: 'out' }] };
+    const { opts, events } = setup({ graph, input: { text: 'tick' } });
+    const result = await executeRun(opts);
+    expect(result.status).toBe('succeeded');
+    expect(result.output).toBe('tick');
+    expect(types(events, 'tick')).toContain('node.completed');
+  });
+
+  it('needs exactly one trigger or schedule node', () => {
+    const none: WorkflowGraph = { state: {}, nodes: [output], edges: [] };
+    const two: WorkflowGraph = {
+      state: {},
+      nodes: [schedule, trigger, output],
+      edges: [
+        { id: '1', source: 'tick', target: 'out' },
+        { id: '2', source: 'go', target: 'out' },
+      ],
+    };
+    expect(() => validateGraph(none)).toThrow(GraphError);
+    expect(() => validateGraph(two)).toThrow(/exactly one trigger or schedule/);
+  });
+
+  it('rejects an edge into the entry node', () => {
+    const graph: WorkflowGraph = { state: {}, nodes: [schedule, output], edges: [{ id: '1', source: 'out', target: 'tick' }] };
+    expect(() => validateGraph(graph)).toThrow(/points into the schedule node/);
+  });
+
+  it('reads the schedule from a graph', () => {
+    expect(scheduleOf({ state: {}, nodes: [schedule, output], edges: [] })).toMatchObject({ cron: '* * * * *' });
+    expect(scheduleOf({ state: {}, nodes: [trigger, output], edges: [] })).toBeNull();
   });
 });

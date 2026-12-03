@@ -1,6 +1,6 @@
 import { desc, eq } from 'drizzle-orm';
-import { schema } from '@switchyard/db';
-import { GraphError, templates, validateGraph } from '@switchyard/engine';
+import { nextOccurrences, schema, syncSchedule, type TenantTx } from '@switchyard/db';
+import { GraphError, scheduleOf, templates, validateGraph } from '@switchyard/engine';
 import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
 
@@ -57,12 +57,12 @@ export async function createFromTemplate(ctx: Ctx, slug: string) {
     await t
       .insert(schema.workflowVersions)
       .values({ tenantId: ctx.tenantId, workflowId: wf!.id, version: 1, graph: template.graph, createdBy: ctx.userId });
+    await applySchedule(t, ctx, wf!.id, template.graph);
     await audit(t, ctx, 'workflow.created', wf!.id, { template: slug });
     return wf!;
   });
 }
 
-/** Parse and validate a graph from untrusted input. */
 export function parseGraph(input: unknown): WorkflowGraph {
   const parsed = workflowGraph.safeParse(input);
   if (!parsed.success) throw new ApiError(400, `Invalid workflow: ${parsed.error.issues[0]?.message ?? 'unknown error'}`);
@@ -75,9 +75,25 @@ export function parseGraph(input: unknown): WorkflowGraph {
   return parsed.data;
 }
 
+async function checkSchedule(graph: WorkflowGraph) {
+  const spec = scheduleOf(graph);
+  if (!spec) return;
+  try {
+    await nextOccurrences(spec, 1);
+  } catch (err) {
+    throw new ApiError(400, `Invalid schedule "${spec.cron}" in ${spec.timezone}: ${(err as Error).message}`);
+  }
+}
+
+async function applySchedule(t: TenantTx, ctx: Ctx, workflowId: string, graph: WorkflowGraph) {
+  const spec = scheduleOf(graph);
+  await syncSchedule(t, { tenantId: ctx.tenantId, workflowId }, spec && { cron: spec.cron, timezone: spec.timezone });
+}
+
 export async function saveVersion(ctx: Ctx, workflowId: string, graphInput: unknown) {
   requireRole(ctx, 'edit');
   const graph = parseGraph(graphInput);
+  await checkSchedule(graph);
   return tx(ctx, async (t) => {
     const [wf] = await t.select().from(schema.workflows).where(eq(schema.workflows.id, workflowId)).for('update');
     if (!wf) throw new ApiError(404, 'Workflow not found.');
@@ -90,12 +106,12 @@ export async function saveVersion(ctx: Ctx, workflowId: string, graphInput: unkn
       .update(schema.workflows)
       .set({ currentVersion: version, updatedAt: new Date() })
       .where(eq(schema.workflows.id, workflowId));
+    await applySchedule(t, ctx, workflowId, graph);
     await audit(t, ctx, 'workflow.version_saved', workflowId, { version });
     return row!;
   });
 }
 
-/** Export a workflow as portable JSON (import with saveVersion or createFromJson). */
 export async function exportWorkflow(ctx: Ctx, workflowId: string) {
   const { workflow, version } = await getWorkflow(ctx, workflowId);
   return { format: 'switchyard.workflow/v1', name: workflow.name, description: workflow.description, graph: version.graph };

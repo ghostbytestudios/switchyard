@@ -1,36 +1,38 @@
 # Switchyard
 
-A multi-tenant builder for multi-agent workflows. Draw a graph of agents, tools, routers and approval steps, run it, and watch every step stream in on a canvas and a timeline.
+Switchyard is a multi-tenant builder for multi-agent workflows. You draw a graph of agents, tools, routers and approval steps. Then you run it, and each step shows on a canvas and a timeline as it occurs.
 
-It runs without any AI API. A deterministic **simulated model provider** plays each agent's part, so a demo costs nothing and the same seed always replays the same run. Fault injection (failure rate, bad output, latency) shows retries, timeouts and budgets doing their job. Teams that want real models can bring their own key; keys are sealed in the browser-facing API and opened only by the worker.
+Switchyard does not need an AI API. A deterministic **simulated model provider** does the work of each agent. Thus a demo costs nothing, and the same seed always gives the same run. Fault injection (failure rate, incorrect output, latency) shows how retries, timeouts and budgets work. A team can also use real models with its own key. The browser-facing API seals each key, and only the worker can open it.
 
-## What it does
+## Functions
 
-- **Workflow canvas** with trigger, agent, tool, router, approval, output and sticky-note nodes. The graph is validated as a DAG before every run.
-- **Live runs** over server-sent events: node states, streamed tokens, tool calls, retries and a per-node timeline aligned to the graph.
-- **Human approval**: a run pauses at an approval node, saves a snapshot, and resumes when someone with the Approver role decides.
-- **Workspaces** with owner, editor, approver and viewer roles. Tenant isolation is enforced by Postgres row-level security, not by `where` clauses.
-- **Flow state and variables**: agents write to `$state`, templates read `{{ $vars.company_name }}` and `{{ nodes.triage.output }}`.
-- **Templates gallery, JSON export, and a webhook trigger** authenticated with a workspace API key.
-- **Fault injection and seeds** for reproducible chaos.
+- **Workflow canvas** with trigger, schedule, agent, tool, router, approval, output and sticky-note nodes. The API validates the graph as a DAG before each run.
+- **Live runs** over server-sent events: node states, streamed tokens, tool calls, retries and a timeline for each node.
+- **Scheduled workflows.** A schedule node starts a run from a cron expression in a time zone.
+- **Human approval.** A run stops at an approval node and saves a snapshot. It continues when a person with the Approver role makes a decision.
+- **Workspaces** with the owner, editor, approver and viewer roles. Postgres row-level security keeps the tenants apart. The code does not depend on `where` clauses for this.
+- **Flow state and variables.** Agents write to `$state`. Templates read `{{ $vars.company_name }}` and `{{ nodes.triage.output }}`.
+- **Templates gallery, JSON export and a webhook trigger.** The webhook uses a workspace API key.
+- **A durable queue** with retries, a dead-letter queue and schedules, from pg-boss in Postgres.
+- **Fault injection and seeds** that you can repeat.
 
 ## Repository layout
 
-| Folder | What lives there |
+| Folder | Contents |
 | --- | --- |
 | `frontend/` | Next.js app: pages, route handlers (the thin API), React Flow canvas |
 | `backend/engine/` | Graph executor, simulated provider, templates, tool fixtures. No I/O. |
-| `backend/api/` | Use cases called by route handlers: workflows, runs, approvals, keys, audit |
-| `backend/db/` | Drizzle schema, tenant transactions, Postgres job queue, migrate and seed |
-| `backend/keyvault/` | Sealed-box encryption for bring-your-own model keys |
-| `backend/worker/` | Long-running process that claims jobs and executes runs |
-| `shared/` | Zod schemas and event types used by both sides |
+| `backend/api/` | Use cases for the route handlers: workflows, runs, approvals, keys, audit |
+| `backend/db/` | Drizzle schema, tenant transactions, pg-boss queue, migrate and seed |
+| `backend/keyvault/` | Sealed-box encryption for model keys that teams supply |
+| `backend/worker/` | Long-running process: pg-boss handlers that execute runs and start scheduled runs |
+| `shared/` | Zod schemas and event types for the frontend and the backend |
 | `infra/` | SQL migrations, Docker Compose for local Postgres, Render blueprint |
 | `docs/` | Architecture, deployment, design and decision records |
 
-## Run it locally
+## Run it on your computer
 
-Needs Node 22 or later and Docker.
+You must have Node 22.12 or later, and Docker.
 
 ```bash
 npm install
@@ -40,11 +42,13 @@ npm install
 cp .env.example .env && npm run keys:generate
 ```
 
-Paste the two printed keys into `.env`, then:
+Put the two keys from the output into `.env`. Then run:
 
 ```bash
 npm run db:up && npm run db:migrate && npm run db:seed
 ```
+
+`db:migrate` installs the pg-boss schema and its queues first. Then it applies the SQL migrations.
 
 Start the worker and the web app in two terminals:
 
@@ -56,7 +60,12 @@ npm run dev:worker
 npm run dev
 ```
 
-Open http://localhost:3000, pick **Support ticket triage** and press **Run workflow**. The run pauses at **Lead approves reply**; approve it to finish.
+1. Open http://localhost:3000.
+2. Select **Support ticket triage**.
+3. Click **Run workflow**. The run stops at **Lead approves reply**.
+4. Click **Approve**. The run finishes.
+
+To see a scheduled workflow, click **Use template** on **Daily incident digest**. The schedule node shows "Weekdays at 09:00, UTC". The worker starts each run.
 
 ## Tests
 
@@ -64,13 +73,13 @@ Open http://localhost:3000, pick **Support ticket triage** and press **Run workf
 npm run typecheck && npm test
 ```
 
-Engine and keyvault tests are pure. The worker's integration tests run against the local Postgres (row-level security, roles, a full run with approval and resume, sealed keys, the webhook) and skip when `DATABASE_URL` is unset.
+The engine tests and the keyvault tests do not use a database. The integration tests in the worker use the local Postgres. They test row-level security, roles, a full run with approval and resume, sealed keys, the webhook, schedule sync, scheduled runs and the dead-letter queue. They do not run when `DATABASE_URL` is not set.
 
 ## Free hosting
 
 Netlify (web and API), Render free web service (worker), Neon (Postgres). See [docs/deployment.md](docs/deployment.md).
 
-## More
+## More information
 
 - [Architecture](docs/architecture.md)
 - [Design direction](docs/design.md)
@@ -79,8 +88,8 @@ Netlify (web and API), Render free web service (worker), Neon (Postgres). See [d
 
 ## Not built yet
 
-- Real sign-in. A demo cookie picks the workspace ([ADR 0004](docs/decisions/0004-demo-auth.md)).
-- Real provider adapters. The registry is in place and empty; runs use the simulated provider.
-- Editing nodes on the canvas. Graphs come from templates or `PUT /api/workflows/:id`; dragged positions are not saved yet.
-- Loops (reject and revise). Graphs must be acyclic.
-- Runs, Model keys, Members and Audit log screens. The API behind them exists.
+- Real sign-in. A demo cookie selects the workspace ([ADR 0004](docs/decisions/0004-demo-auth.md)).
+- Real provider adapters. The registry exists but it is empty. Runs use the simulated provider.
+- Node editing on the canvas. Graphs come from templates or from `PUT /api/workflows/:id`. The canvas does not save the positions of nodes that you move.
+- Loops (reject and revise). Graphs must not have cycles.
+- The Runs, Model keys, Members and Audit log screens. The API for these screens exists.

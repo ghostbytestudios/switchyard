@@ -2,47 +2,74 @@
 
 ```
  browser ──HTTP/SSE──▶ Next.js on Netlify ──SQL──▶ Neon Postgres ◀──SQL── worker on Render
-   (canvas)             route handlers               tables + RLS            claims jobs,
-                        call backend/api             jobs queue              runs the engine
-                              │                                                   ▲
+   (canvas)             route handlers               tables + RLS            pg-boss workers,
+                        call backend/api             pgboss schema           cron pass, engine
+                        send-only pg-boss                                         ▲
+                              │                                                   │
                               └──────── GET /health (wake) ───────────────────────┘
 ```
 
 ## Request path
 
-1. **Start a run.** `POST /api/workflows/:id/runs` calls `startRun` in `backend/api`. Inside one tenant transaction it inserts the `runs` row and a `jobs` row. Nothing executes in the serverless function.
-2. **Claim.** The worker loops on `claim()`, which takes the oldest ready job with `FOR UPDATE SKIP LOCKED`. Several workers can run side by side without double-processing.
-3. **Execute.** `processRun` loads the workflow version, preloads any sealed provider keys, and calls `executeRun` from `backend/engine`. Events are buffered and written to `run_events` in batches; consecutive token chunks are merged.
-4. **Stream.** `GET /api/runs/:id/events` is a server-sent events endpoint. It polls `run_events` by id for about 20 seconds, then ends; `EventSource` reconnects with `Last-Event-ID`, so nothing is lost and no function runs long.
-5. **Pause and resume.** An approval node stops the run with status `waiting` and a snapshot (node outputs, `$state`, the time offset). `POST /api/runs/:id/approvals` records the decision and enqueues a resume job; the engine skips completed nodes and carries on.
+1. **Start a run.** `POST /api/workflows/:id/runs` calls `startRun` in `backend/api`. One tenant transaction adds the `runs` row and sends a `run.execute` job. The serverless function does not execute the run.
+2. **Get the job.** The worker calls `work('run.execute')` at concurrency 4. pg-boss gives each job to one worker only.
+3. **Execute.** `processRun` loads the workflow version and opens the sealed provider keys. Then it calls `executeRun` from `backend/engine`. It writes the events to `run_events` in batches and merges token chunks.
+4. **Stream.** `GET /api/runs/:id/events` is a server-sent events endpoint. It reads `run_events` for approximately 20 seconds, then it stops. `EventSource` connects again with `Last-Event-ID`, so no event is lost.
+5. **Pause and resume.** An approval node stops the run with the status `waiting` and a snapshot. `POST /api/runs/:id/approvals` records the decision and sends a new `run.execute` job. The engine does not run the completed nodes again.
+
+## Queue
+
+The queue is pg-boss in the `pgboss` schema. [ADR 0003](decisions/0003-use-pg-boss.md) gives the reasons.
+
+| Queue | Sent by | Handler |
+| --- | --- | --- |
+| `run.execute` | `startRun`, `decideApproval` | Executes or resumes the run |
+| `run.execute.dead` | pg-boss, after the last retry | Sets the run to `failed` |
+| `workflow.schedule` | The pg-boss cron pass | Starts a run of the workflow |
+
+- **Retries.** A `run.execute` job has 2 retries with exponential backoff. A job expires after 15 minutes. After the last retry, pg-boss moves the job to `run.execute.dead`.
+- **Errors.** When a job fails, the worker writes the error to the run row. The dead-letter handler keeps this error.
+- **Health.** `GET /health` on the worker shows the queued, active and failed counts of `run.execute`.
+- **Shutdown.** On `SIGTERM`, the worker stops its HTTP server. Then `boss.stop` waits for the active jobs to finish.
+
+## Scheduled workflows
+
+A `schedule` node is an entry node, as a `trigger` node is. It has a cron expression, a time zone and the input for the run.
+
+1. `saveVersion` and `createFromTemplate` read the graph. If the graph has a `schedule` node, they call `schedule('workflow.schedule', cron, data, { tz, key: workflowId })`. If not, they call `unschedule`. This occurs in the tenant transaction.
+2. `saveVersion` checks the cron expression first. An incorrect expression gives a 400 error, and no version is saved.
+3. The cron pass in the worker sends a `workflow.schedule` job at each time in the schedule.
+4. The handler calls `startScheduledRun`. It starts a run with the input from the `schedule` node. The run has no user. The audit row has `via: "schedule"` in its data.
 
 ## Engine
 
-`backend/engine` has no database or network code, which is why its tests are fast and deterministic.
+`backend/engine` has no database code and no network code. Thus its tests are fast and give the same result each time.
 
-- **Graph.** `validateGraph` checks ids, edge ends, a single trigger and acyclicity. Nodes run as soon as their inputs are done, so independent branches run in parallel.
-- **Routers.** A router resolves a template to a value and picks the edge whose `route` matches. Nodes reachable only through other routes are marked `skipped`.
-- **Reliability.** Per-node retries with exponential backoff and jitter, per-node timeouts via `AbortSignal`, and run-wide step and token budgets.
-- **Templates.** `{{ input.text }}`, `{{ nodes.<id>.output }}`, `{{ $state.<key> }}`, `{{ $vars.<key> }}`.
-- **Simulated provider.** A seeded PRNG (mulberry32) per node, derived from the run seed and node id. Personas (triage, researcher, writer, reviewer) shape the text and the tool calls. Chaos settings inject retryable failures, malformed output and latency.
+- **Graph.** `validateGraph` checks the node ids and the edge ends. It checks that there is exactly one entry node, a `trigger` or a `schedule`, and that no edge goes into it. It also checks that the graph has no cycles. A node runs when all its inputs are done, so independent branches run in parallel.
+- **Routers.** A router gets a value from a template. It follows the edge with the `route` that matches the value. The engine marks the nodes on the other routes as `skipped`.
+- **Reliability.** Each node has retries with exponential backoff and jitter, and a timeout through `AbortSignal`. Each run has a step budget and a token budget.
+- **Templates.** `{{ $input.text }}`, `{{ nodes.<id>.output }}`, `{{ $state.<key> }}`, `{{ $vars.<key> }}`.
+- **Simulated provider.** Each node has a seeded PRNG (mulberry32). The seed comes from the run seed and the node id. Personas (triage, researcher, writer, reviewer) give the text and the tool calls. The chaos settings add failures, incorrect output and latency.
 
 ## Multi-tenancy
 
-Every tenant-scoped query goes through `withTenant(db, tenantId, fn)`, which runs
+Each tenant query goes through `withTenant(db, tenantId, fn)`. This function runs:
 
 ```sql
 set local role switchyard_app;
 select set_config('app.tenant_id', $1, true);
 ```
 
-`switchyard_app` does not own the tables and has no `BYPASSRLS`, so the `tenant_isolation` policies apply. If code forgets to set the tenant, `app_tenant()` is null and every policy matches no rows. See [ADR 0005](decisions/0005-rls-via-set-role.md).
+`switchyard_app` does not own the tables and does not have `BYPASSRLS`. Thus the `tenant_isolation` policies apply. If the code does not set the tenant, `app_tenant()` is null and no row matches. See [ADR 0005](decisions/0005-rls-via-set-role.md).
 
-Roles live in `memberships`: owner, editor, approver, viewer. `requireRole` in `backend/api/src/context.ts` checks them before writes, and every write adds an `audit_log` row.
+The same policy method protects `pgboss.job_common` and `pgboss.schedule`. A tenant transaction can only add jobs and schedules for its own tenant.
+
+The `memberships` table holds the roles: owner, editor, approver and viewer. `requireRole` in `backend/api/src/context.ts` checks the role before each write. Each write adds an `audit_log` row.
 
 ## Model keys
 
-Bring-your-own keys are sealed in the API with the worker's X25519 public key (HKDF-SHA256, AES-256-GCM, tenant id as associated data). Only the worker has the private key. The web tier can store a key but never read one back; the UI shows a masked suffix. A sealed key copied into another tenant's row fails to open.
+The API seals bring-your-own keys with the public X25519 key of the worker (HKDF-SHA256, AES-256-GCM, tenant id as associated data). Only the worker has the private key. The web tier can store a key, but it cannot read the key. The UI shows only the last characters. A sealed key in a row of a different tenant does not open.
 
 ## Events
 
-All event shapes are zod-typed in `shared/src/events.ts` and replayed in the browser by a pure reducer (`frontend/src/lib/run-state.ts`). The same reducer serves the live stream and a page reload mid-run.
+`shared/src/events.ts` defines all event shapes with zod. A pure reducer in the browser (`frontend/src/lib/run-state.ts`) applies the events. The same reducer applies the live stream and the events after a page reload.

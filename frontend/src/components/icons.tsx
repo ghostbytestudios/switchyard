@@ -12,7 +12,6 @@ const base = (size: number, color: string) => ({
 });
 
 export function Logo({ size = 22, color = 'var(--accent)' }: P) {
-  // Two tracks merging at a switch point.
   return (
     <svg {...base(size, color)} strokeWidth={2}>
       <path d="M3 6h7c3 0 4 2 5.5 6S18 18 21 18" />
@@ -24,6 +23,7 @@ export function Logo({ size = 22, color = 'var(--accent)' }: P) {
 
 const nodePaths: Record<NodeType, string> = {
   trigger: 'M13 2L4 14h7l-1 8 9-12h-7z',
+  schedule: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   agent: 'M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z',
   tool: 'M8 4H5v16h3M16 4h3v16h-3',
   router: 'M3 12h6l5-7h7M9 12l5 7h7',

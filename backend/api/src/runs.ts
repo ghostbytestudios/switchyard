@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { and, asc, desc, eq, gt } from 'drizzle-orm';
-import { enqueue, schema } from '@switchyard/db';
+import { enqueueRun, schema, type Db, type ScheduleJob } from '@switchyard/db';
 import { chaosSettings, runRequest, type StoredRunEvent } from '@switchyard/shared';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
 
@@ -30,8 +30,7 @@ export async function startRun(ctx: Ctx, workflowId: string, body: unknown) {
         createdBy: ctx.userId,
       })
       .returning({ id: schema.runs.id, seed: schema.runs.seed });
-    // Same transaction: the job exists if and only if the run does.
-    await enqueue(t, ctx.tenantId, 'run.execute', { runId: run!.id });
+    await enqueueRun(t, { tenantId: ctx.tenantId, runId: run!.id });
     await audit(t, ctx, 'run.started', run!.id, { workflowId, seed });
     return run!;
   });
@@ -65,7 +64,6 @@ export async function listRuns(ctx: Ctx, workflowId: string, limit = 20) {
   );
 }
 
-/** Events after a given id, for SSE streaming and replay. */
 export async function listRunEvents(ctx: Ctx, runId: string, afterId = 0, limit = 500): Promise<StoredRunEvent[]> {
   requireRole(ctx, 'read');
   const rows = await tx(ctx, (t) =>
@@ -106,7 +104,26 @@ export async function decideApproval(
     if (nodes[nodeId]?.status !== 'waiting') throw new ApiError(409, 'That step is not waiting for approval.');
     await t.insert(schema.approvals).values({ runId, tenantId: ctx.tenantId, nodeId, decision, comment, decidedBy: ctx.userId });
     await t.update(schema.runs).set({ status: 'queued' }).where(eq(schema.runs.id, runId));
-    await enqueue(t, ctx.tenantId, 'run.execute', { runId });
+    await enqueueRun(t, { tenantId: ctx.tenantId, runId });
     await audit(t, ctx, `approval.${decision}`, runId, { nodeId, comment });
   });
+}
+
+export async function startScheduledRun(db: Db, job: ScheduleJob) {
+  const ctx: Ctx = { db, tenantId: job.tenantId, userId: null, role: 'editor', via: 'schedule' };
+  const graph = await tx(ctx, async (t) => {
+    const [wf] = await t
+      .select({ version: schema.workflows.currentVersion })
+      .from(schema.workflows)
+      .where(eq(schema.workflows.id, job.workflowId));
+    if (!wf) return null;
+    const [row] = await t
+      .select({ graph: schema.workflowVersions.graph })
+      .from(schema.workflowVersions)
+      .where(and(eq(schema.workflowVersions.workflowId, job.workflowId), eq(schema.workflowVersions.version, wf.version)));
+    return row?.graph ?? null;
+  });
+  const schedule = graph?.nodes.find((n) => n.type === 'schedule');
+  if (!schedule || schedule.type !== 'schedule') return null;
+  return startRun(ctx, job.workflowId, { input: schedule.config.input });
 }

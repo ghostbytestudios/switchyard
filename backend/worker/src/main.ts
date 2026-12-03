@@ -1,89 +1,39 @@
 import { createServer } from 'node:http';
-import { eq } from 'drizzle-orm';
-import { claim, complete, createDb, fail, queueDepth, requeueStale, schema, withTenant } from '@switchyard/db';
-import { redact } from '@switchyard/keyvault';
-import { processRun } from './runner';
-
-/**
- * The worker: claims jobs from Postgres and runs workflows.
- *
- * It also serves GET /health so it can run as a free Render web service. A
- * free service sleeps when idle; the frontend pings /health to wake it, and
- * jobs queued meanwhile are waiting in Postgres, so nothing is lost.
- */
+import { createDb, createBoss, queueDepth, useBoss } from '@switchyard/db';
+import { createHandlers, WORKER_QUEUES } from './handlers';
 
 const { db, pool } = createDb();
 const port = Number(process.env.PORT ?? 8787);
 const concurrency = Number(process.env.WORKER_CONCURRENCY ?? 4);
-let active = 0;
-let stopping = false;
+
+const boss = createBoss('worker');
+await boss.start();
+useBoss(boss);
+
+const handlers = createHandlers(db);
+await boss.work(WORKER_QUEUES.run, { localConcurrency: concurrency, pollingIntervalSeconds: 1 }, handlers.run);
+await boss.work(WORKER_QUEUES.dead, { pollingIntervalSeconds: 5 }, handlers.dead);
+await boss.work(WORKER_QUEUES.schedule, { pollingIntervalSeconds: 2 }, handlers.schedule);
 
 const server = createServer(async (req, res) => {
   if (req.url === '/health') {
-    const depth = await queueDepth(db).catch(() => -1);
-    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-    res.end(JSON.stringify({ ok: true, active, queued: depth }));
+    const depth = await queueDepth(boss).catch(() => null);
+    res.writeHead(depth ? 200 : 503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
+    res.end(JSON.stringify({ ok: depth !== null, concurrency, ...(depth ?? {}) }));
     return;
   }
   res.writeHead(404).end();
 });
 server.listen(port, () => console.log(`worker listening on :${port}, concurrency ${concurrency}`));
 
-async function handle(job: NonNullable<Awaited<ReturnType<typeof claim>>>) {
-  const runId = String(job.payload.runId);
-  try {
-    const status = await processRun(db, job.tenantId, runId);
-    await complete(db, job.id);
-    console.log(`run ${runId} -> ${status ?? 'skipped'}`);
-  } catch (err) {
-    const message = redact(err instanceof Error ? err.message : String(err));
-    const dead = await fail(db, job, message);
-    console.error(`run ${runId} failed (attempt ${job.attempts}${dead ? ', giving up' : ''}): ${message}`);
-    if (dead) {
-      await withTenant(db, job.tenantId, (t) =>
-        t.update(schema.runs).set({ status: 'failed', error: message, finishedAt: new Date() }).where(eq(schema.runs.id, runId)),
-      );
-    }
-  } finally {
-    active--;
-  }
-}
-
-async function loop() {
-  let idle = 250;
-  let lastStaleCheck = 0;
-  while (!stopping) {
-    if (Date.now() - lastStaleCheck > 60_000) {
-      lastStaleCheck = Date.now();
-      await requeueStale(db).catch((e) => console.error('requeue failed', e));
-    }
-    if (active >= concurrency) {
-      await new Promise((r) => setTimeout(r, 100));
-      continue;
-    }
-    const job = await claim(db).catch((e) => {
-      console.error('claim failed', e);
-      return null;
-    });
-    if (job) {
-      active++;
-      idle = 250;
-      void handle(job);
-      continue;
-    }
-    await new Promise((r) => setTimeout(r, idle));
-    idle = Math.min(idle * 2, 5_000);
-  }
-}
-
+let stopping = false;
 async function shutdown() {
+  if (stopping) return;
   stopping = true;
   server.close();
-  while (active > 0) await new Promise((r) => setTimeout(r, 100));
+  await boss.stop({ graceful: true, close: true, timeout: 60_000 });
   await pool.end();
   process.exit(0);
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
-
-void loop();
