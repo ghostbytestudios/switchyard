@@ -5,7 +5,7 @@ export type ChatMessage =
 
 export type ToolCall = { id: string; name: string; args: Record<string, unknown> };
 
-export type ToolSpec = { name: string; description: string };
+export type ToolSpec = { name: string; description: string; parameters?: Record<string, unknown> };
 
 export type GenerateRequest = {
   persona: string;

@@ -99,6 +99,30 @@ The worker has three adapters: Anthropic, Google Gemini and OpenAI. They live in
 
 The worker removes the opened keys of a run from each run event before it writes the event.
 
+## Connectors
+
+The **Connectors** page has three parts: connections, custom tools and MCP servers.
+
+A `connections` row holds a sealed secret for one API host. The types are bearer token, header, basic sign-in and query parameter. The API seals the secret with the same key vault as a model key, thus only the worker can open it. The worker adds the secret to a request only when the host of the request is the host of the connection, and only on HTTPS. It does not follow a redirect for a request that has a secret.
+
+An `http` node sends one HTTP request. The engine resolves the templates in the URL, the headers and the body, and then calls the host tool `http.request`. The engine has no network code. The worker gives the engine a tool host through the `ToolHost` trait, and the tool host sends the request. When the body template is JSON, the engine puts each template in as a JSON value, thus quotes in the text cannot break the body. The output of the node has `status`, `headers` and `body`. A status of 400 or more fails the node. The node tries again after 408, 425, 429 and 5xx. The worker reads a maximum of 1 MB of a response.
+
+A `custom_tools` row is one HTTP request with a name, a description and a JSON Schema for its parameters. An agent or a tool node gives the arguments. The request can use `{{ args.name }}` and `{{ $vars.name }}`. The worker percent-encodes each argument that goes into the URL.
+
+An `mcp_servers` row holds the URL of an MCP server and an optional connection. The web tier cannot open a secret, thus the worker lists the tools. The API sets the row to `pending`, a loop in the worker calls `tools/list` and writes the tools into the row. A tool shows in the builder as `server.tool`. The client in `backend/worker-rs/src/tools/mcp.rs` uses Streamable HTTP. It sends the request metadata of protocol version 2026-07-28 first. If the server does not answer that, the client does the `initialize` handshake of the older versions and keeps the session for the run. A tool result with `isError` goes back to the agent as a result, thus the model can correct its call.
+
+An agent can call only the tools in its `tools` list. An agent cannot have `http.request` as a tool.
+
+### Outbound address checks
+
+The worker resolves each host name before it connects and refuses loopback, private, link-local, shared and metadata addresses. This applies to the model adapters, the HTTP request node, the custom tools and the MCP client. The check is in `backend/worker-rs/src/net.rs`. It uses the address that the connection then uses, thus a second DNS answer cannot change the result. `SWITCHYARD_ALLOW_PRIVATE_HOSTS=1` turns the check off for a worker that must call a local server.
+
+### The demo workspace
+
+Each visitor can change the demo workspace. Connections, HTTP request nodes, custom tools and MCP servers are off there. The `tenants.external_access` column holds the setting, and the API and the worker both check it. `SWITCHYARD_DEMO_EXTERNAL=1` turns the features on for local development.
+
+The worker removes the opened secrets of a run from each event, and from the output, the snapshot and the error of the run.
+
 ## Agent control
 
 An agent node has these optional settings. A graph without them runs as before.

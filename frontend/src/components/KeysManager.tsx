@@ -109,7 +109,7 @@ export function KeysManager({ keys, canManage }: { keys: ProviderKey[]; canManag
             The key is sealed for the worker. The web tier stores it but cannot read it back. Only the last characters show.{' '}
             {modelRequired ? `${info.name} needs a model name.` : 'The model is optional.'}{' '}
             {info.kind === 'openai' && info.baseUrl ? 'Keep the base URL empty to use the address in the field. ' : ''}
-            {info.local ? 'The worker must be able to reach this address. For a local server, type any value as the key.' : ''}
+            {info.local ? 'The worker must be able to reach this address. For a local server, type any value as the key, and set SWITCHYARD_ALLOW_PRIVATE_HOSTS=1 on the worker.' : ''}
           </p>
           {error && <p className="error" role="alert">{error}</p>}
         </form>

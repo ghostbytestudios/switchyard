@@ -10,6 +10,11 @@ import { NodeIcon, StatusIcon } from '../icons';
 
 export type { FlowNodeData, NoteNode, SyNode } from '@/lib/graph-edit';
 
+function hostOf(url: string): string {
+  const match = /^[a-z]+:\/\/([^/?#]+)/i.exec(url.trim());
+  return match?.[1] && !match[1].includes('{{') ? match[1] : 'request';
+}
+
 function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: string } {
   const failedAttempts = view?.attempts.filter((a) => a.failed).length ?? 0;
   const kind = kindLabel[node.type];
@@ -28,6 +33,7 @@ function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: s
       return { text: kind };
     default:
       if (node.type === 'tool') return { text: node.config.tool ? `Tool, ${node.config.tool}` : 'Tool, none chosen' };
+      if (node.type === 'http') return { text: `${node.config.method} ${hostOf(node.config.url)}` };
       if (node.type === 'trigger') return { text: `Trigger, ${node.config.kind}` };
       if (node.type === 'schedule') return { text: `${describeCron(node.config.cron)}, ${node.config.timezone}` };
       return { text: kind };

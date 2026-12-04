@@ -58,3 +58,12 @@ test('the sign-in page offers the demo', async ({ page }) => {
   await page.goto('/login');
   await expect(page.getByRole('link', { name: 'Try the demo' })).toBeVisible();
 });
+
+test('the demo keeps the connectors off', async ({ page }) => {
+  await enterDemo(page);
+  await page.getByRole('link', { name: 'Connectors' }).click();
+  await expect(page.getByRole('heading', { name: 'Connections in Acme Support' })).toBeVisible();
+  await expect(page.getByText('Connectors are off in the demo workspace.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add connection' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add server' })).toHaveCount(0);
+});

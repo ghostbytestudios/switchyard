@@ -14,7 +14,9 @@ use tokio::sync::mpsc;
 
 use crate::db::{begin_tenant, Db};
 use crate::events::{merge_tokens, redact_event};
+use crate::net::NetPolicy;
 use crate::providers::{build, ByokOptions};
+use crate::redact::redact;
 use crate::snapshot;
 
 struct Loaded {
@@ -34,6 +36,7 @@ pub async fn process_run(
     flush_ms: u64,
     tenant_id: &str,
     run_id: &str,
+    net: NetPolicy,
     cancel: Arc<AtomicBool>,
 ) -> Result<Option<String>> {
     let Some(loaded) = load(db, tenant_id, run_id).await? else {
@@ -48,8 +51,19 @@ pub async fn process_run(
         })
         .map_err(|e| anyhow!("run chaos settings do not parse: {e}"))?;
     let snapshot = loaded.snapshot.as_ref().and_then(snapshot::from_json);
-    let (providers, secrets) =
-        build_providers(db, private_key, tenant_id, &graph, cancel.clone()).await?;
+    let (providers, mut secrets) =
+        build_providers(db, private_key, tenant_id, &graph, net, cancel.clone()).await?;
+    let (tools, tool_secrets) = crate::tools::load(
+        db,
+        private_key,
+        tenant_id,
+        &graph,
+        &loaded.vars,
+        net,
+        cancel.clone(),
+    )
+    .await?;
+    secrets.extend(tool_secrets);
     let secrets = Arc::new(secrets);
 
     let (event_tx, event_rx) = mpsc::unbounded_channel::<Value>();
@@ -95,6 +109,7 @@ pub async fn process_run(
             },
             Hooks {
                 providers,
+                tools: Some(Box::new(tools)),
                 on_event: Some(&mut sink),
                 cancel: Some(cancel),
             },
@@ -111,7 +126,7 @@ pub async fn process_run(
         return Ok(Some("cancelled".to_string()));
     }
 
-    finalize(db, tenant_id, run_id, &result).await?;
+    finalize(db, tenant_id, run_id, &secrets, &result).await?;
     Ok(Some(result.status))
 }
 
@@ -209,6 +224,7 @@ async fn build_providers(
     private_key: Option<&str>,
     tenant_id: &str,
     graph: &WorkflowGraph,
+    net: NetPolicy,
     cancel: Arc<AtomicBool>,
 ) -> Result<(ProviderMap, Vec<String>)> {
     let graph_value = serde_json::to_value(graph)?;
@@ -269,7 +285,7 @@ async fn build_providers(
             &provider,
             api_key,
             model.as_deref().unwrap_or(""),
-            ByokOptions { base_url },
+            ByokOptions { base_url, net },
             cancel.clone(),
         )?;
         providers.insert(id, adapter);
@@ -357,9 +373,16 @@ async fn write_events(
     Ok(seq)
 }
 
-async fn finalize(db: &Db, tenant_id: &str, run_id: &str, result: &RunResult) -> Result<()> {
-    let snapshot_json = snapshot::to_json(&result.snapshot);
-    let output = result.output.clone();
+async fn finalize(
+    db: &Db,
+    tenant_id: &str,
+    run_id: &str,
+    secrets: &[String],
+    result: &RunResult,
+) -> Result<()> {
+    let snapshot_json = redact_event(&snapshot::to_json(&result.snapshot), secrets);
+    let output = result.output.as_ref().map(|o| redact_event(o, secrets));
+    let error = result.error.as_ref().map(|e| redact(e, secrets));
     let cost = format!("{:.6}", result.cost_usd);
     let tokens = result.tokens as i32;
     let finished = result.status != "waiting";
@@ -373,7 +396,7 @@ async fn finalize(db: &Db, tenant_id: &str, run_id: &str, result: &RunResult) ->
             &result.status,
             &snapshot_json,
             &output,
-            &result.error,
+            &error,
             &tokens,
             &cost,
             &finished,

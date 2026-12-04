@@ -97,6 +97,48 @@ pub fn resolve_template(template: &str, scope: &Value) -> Option<Value> {
     Some(Value::String(out))
 }
 
+fn resolve_deep(value: &Value, scope: &Value) -> Value {
+    match value {
+        Value::String(s) => resolve_template(s, scope).unwrap_or(Value::Null),
+        Value::Array(items) => Value::Array(items.iter().map(|v| resolve_deep(v, scope)).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), resolve_deep(v, scope)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+pub fn resolve_body(template: &str, scope: &Value) -> Option<Value> {
+    if template.trim().is_empty() {
+        return None;
+    }
+    match serde_json::from_str::<Value>(template) {
+        Ok(parsed) => Some(resolve_deep(&parsed, scope)),
+        Err(_) => resolve_template(template, scope).filter(|v| !v.is_null()),
+    }
+}
+
+pub fn render(template: &str, value_of: &dyn Fn(&str) -> String) -> String {
+    let b = template.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    let mut lit_start = 0;
+    while i < b.len() {
+        if let Some((end, path)) = parse_ref_at(b, i) {
+            out.push_str(&template[lit_start..i]);
+            out.push_str(&value_of(&path));
+            i = end;
+            lit_start = end;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&template[lit_start..]);
+    out
+}
+
 pub fn resolve_string(template: &str, scope: &Value) -> String {
     stringify(&resolve_template(template, scope))
 }

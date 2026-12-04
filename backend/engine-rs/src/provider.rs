@@ -7,6 +7,7 @@ use crate::schema::ChaosSettings;
 pub struct ToolSpec {
     pub name: String,
     pub description: String,
+    pub parameters: Option<Value>,
 }
 
 #[derive(Clone, Debug)]
