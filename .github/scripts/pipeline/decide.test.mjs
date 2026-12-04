@@ -24,6 +24,19 @@ test("ciState maps run status and conclusion", () => {
   assert.equal(ciState({ status: "completed", conclusion: "cancelled" }), "other");
 });
 
+test("ciState uses the gate job before the run completes", () => {
+  const run = { status: "in_progress", conclusion: null };
+  assert.equal(ciState(run, null), "running");
+  assert.equal(ciState(run, { status: "in_progress", conclusion: null }), "running");
+  assert.equal(ciState(run, { status: "completed", conclusion: "success" }), "passed");
+  assert.equal(ciState(run, { status: "completed", conclusion: "failure" }), "failed");
+  assert.equal(ciState(run, { status: "completed", conclusion: "cancelled" }), "running");
+  assert.equal(
+    ciState({ status: "completed", conclusion: "cancelled" }, { status: "completed", conclusion: "skipped" }),
+    "other",
+  );
+});
+
 test("isProtected matches directories by prefix and files exactly", () => {
   assert.equal(isProtected(["infra/db/migrations/0006_x.sql"], paths), true);
   assert.equal(isProtected([".github/workflows/ci.yml"], paths), true);

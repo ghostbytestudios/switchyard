@@ -123,6 +123,7 @@ These rules also apply:
 6. **e2e.** Builds the worker and the web app, starts them with a Postgres service container and runs the browser tests in `e2e/` with Playwright. If a test fails, the job keeps the Playwright report and the traces as the `e2e-report` artifact for 7 days.
 7. **pipeline.** Runs the tests of the pipeline scripts in `.github/scripts/pipeline/`.
 8. **gate.** Passes only when the **changes** job passes and each other job passes or does not run. The branch protection for `main` uses this job as the one required check.
+9. **notify.** Runs only when the merge workflow or a person started the CI run. Starts the merge workflow after the **gate** job.
 
 A new push to a branch stops the CI run that is in progress for that branch.
 
@@ -166,7 +167,7 @@ Set these rules for `main` in the repository settings:
 1. Require status checks to pass before merging, with `gate` as the required check.
 2. Require branches to be up to date before merging.
 
-The merge workflow uses the token that GitHub Actions supplies. GitHub does not start workflows for events that this token causes. Thus the workflow starts CI and the deploy pipeline itself after it merges a pull request, and starts CI after it updates a branch.
+The merge workflow uses the token that GitHub Actions supplies. GitHub does not start workflows for events that this token causes. Thus the workflow starts CI and the deploy pipeline itself after it merges a pull request, and starts CI after it updates a branch. For the same reason, a CI run that the merge workflow starts has a last job, **notify**, that starts the merge workflow again. The merge workflow reads the result of the **gate** job, so it does not wait for the **notify** job.
 
 To run the pipeline by hand, open **Actions**, select **Merge**, then select **Run workflow**.
 

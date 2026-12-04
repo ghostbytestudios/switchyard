@@ -22,7 +22,7 @@ function pull(number, overrides = {}) {
   };
 }
 
-function fakeApi({ pulls, runs = {}, files = {}, behind = {}, comments = {}, update = {}, mergeOk = true }) {
+function fakeApi({ pulls, runs = {}, gates = {}, files = {}, behind = {}, comments = {}, update = {}, mergeOk = true }) {
   const calls = [];
   const record = (name, ...args) => calls.push([name, ...args]);
   const moved = new Set();
@@ -34,6 +34,7 @@ function fakeApi({ pulls, runs = {}, files = {}, behind = {}, comments = {}, upd
       return moved.has(number) ? { ...found, head: { ...found.head, sha: `${found.head.sha}-new` } } : found;
     },
     latestCiRun: async (sha) => runs[sha] ?? null,
+    gateJob: async (runId) => gates[runId] ?? null,
     failedJobs: async () => [
       { name: "rust", html_url: "https://example.test/job/rust" },
       { name: "gate", html_url: "https://example.test/job/gate" },
@@ -223,6 +224,26 @@ test("does not report the same merge conflict again", async () => {
   const summary = await run(api);
   assert.deepEqual(summary.rework, [1]);
   assert.deepEqual(api.calls, []);
+});
+
+test("merges when the gate job passed and the CI run still has a job in progress", async () => {
+  const api = fakeApi({
+    pulls: [pull(1)],
+    runs: { "sha-1": running },
+    gates: { [running.id]: { name: "gate", status: "completed", conclusion: "success" } },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.merged, [1]);
+});
+
+test("sends back a pull request when the gate job failed and the CI run still has a job in progress", async () => {
+  const api = fakeApi({
+    pulls: [pull(1)],
+    runs: { "sha-1": running },
+    gates: { [running.id]: { name: "gate", status: "completed", conclusion: "failure" } },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.rework, [1]);
 });
 
 test("does not start CI on main when the merge is refused", async () => {
