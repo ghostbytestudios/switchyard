@@ -51,15 +51,7 @@ export function createApi({ token, repo, config, fetchImpl = fetch }) {
       return runs[0] ?? null;
     },
 
-    async gateJob(runId) {
-      const jobs = await paged(`/actions/runs/${runId}/jobs?filter=latest`, (data) => data.jobs);
-      return jobs.find((job) => job.name === config.gateJob) ?? null;
-    },
-
-    async failedJobs(runId) {
-      const jobs = await paged(`/actions/runs/${runId}/jobs?filter=latest`, (data) => data.jobs);
-      return jobs.filter((job) => ["failure", "timed_out"].includes(job.conclusion));
-    },
+    runJobs: (runId) => paged(`/actions/runs/${runId}/jobs?filter=latest`, (data) => data.jobs),
 
     async changedFiles(number) {
       const files = await paged(`/pulls/${number}/files`);
@@ -107,6 +99,7 @@ export function createApi({ token, repo, config, fetchImpl = fetch }) {
       if (result.status === 422) {
         return /conflict/i.test(result.data?.message ?? "") ? "conflict" : "skipped";
       }
+      if (result.status === 403) return "skipped";
       throw new Error(`Update of #${number} gave ${result.status}: ${JSON.stringify(result.data)}`);
     },
 

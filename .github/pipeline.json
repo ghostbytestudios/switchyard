@@ -4,6 +4,7 @@
   "deployWorkflow": "deploy.yml",
   "mergeWorkflow": "merge.yml",
   "gateJob": "gate",
+  "staleJob": "stale",
   "mergeMethod": "squash",
   "labels": {
     "rework": "needs-rework",

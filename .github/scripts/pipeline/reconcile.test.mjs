@@ -22,6 +22,18 @@ function pull(number, overrides = {}) {
   };
 }
 
+const staleRun = { id: 4, status: "completed", conclusion: "failure", html_url: "https://example.test/run/4" };
+const staleJobs = [
+  { name: "changes", status: "completed", conclusion: "success" },
+  { name: "stale", status: "completed", conclusion: "failure", html_url: "https://example.test/job/stale" },
+  { name: "gate", status: "completed", conclusion: "failure", html_url: "https://example.test/job/gate" },
+];
+const failedJobs = [
+  { name: "check", status: "completed", conclusion: "success" },
+  { name: "rust", status: "completed", conclusion: "failure", html_url: "https://example.test/job/rust" },
+  { name: "gate", status: "completed", conclusion: "failure", html_url: "https://example.test/job/gate" },
+];
+
 function fakeApi({ pulls, runs = {}, gates = {}, files = {}, behind = {}, comments = {}, update = {}, mergeOk = true }) {
   const calls = [];
   const record = (name, ...args) => calls.push([name, ...args]);
@@ -34,11 +46,12 @@ function fakeApi({ pulls, runs = {}, gates = {}, files = {}, behind = {}, commen
       return moved.has(number) ? { ...found, head: { ...found.head, sha: `${found.head.sha}-new` } } : found;
     },
     latestCiRun: async (sha) => runs[sha] ?? null,
-    gateJob: async (runId) => gates[runId] ?? null,
-    failedJobs: async () => [
-      { name: "rust", html_url: "https://example.test/job/rust" },
-      { name: "gate", html_url: "https://example.test/job/gate" },
-    ],
+    runJobs: async (runId) => {
+      if (gates[runId]) return [gates[runId]];
+      if (runId === staleRun.id) return staleJobs;
+      if (runId === failed.id) return failedJobs;
+      return [];
+    },
     changedFiles: async (number) => files[number] ?? ["README.md"],
     behindBy: async (sha) => behind[sha] ?? 0,
     listComments: async (number) => comments[number] ?? [],
@@ -256,6 +269,106 @@ test("does not start CI on main when the merge is refused", async () => {
 test("ignores a pull request that has no CI run", async () => {
   const api = fakeApi({ pulls: [pull(1)] });
   const summary = await run(api);
-  assert.deepEqual(summary, { merged: [], rework: [], approval: [], updated: [], waiting: [] });
+  assert.deepEqual(summary, { merged: [], rework: [], approval: [], updated: [], waiting: [], stale: [] });
   assert.deepEqual(api.calls, []);
+});
+
+test("updates a stale branch and starts the full checks, with no rework label", async () => {
+  const api = fakeApi({ pulls: [pull(1)], runs: { "sha-1": staleRun } });
+  const summary = await run(api);
+  assert.deepEqual(summary.stale, [1]);
+  assert.deepEqual(summary.updated, [1]);
+  assert.deepEqual(summary.rework, []);
+  assert.deepEqual(names(api), [
+    ["updateBranch", 1, "sha-1"],
+    ["dispatchCi", "branch-1"],
+  ]);
+});
+
+test("updates a stale branch that changes protected paths", async () => {
+  const api = fakeApi({
+    pulls: [pull(1)],
+    runs: { "sha-1": staleRun },
+    files: { 1: [".github/workflows/ci.yml"] },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.updated, [1]);
+  assert.deepEqual(summary.approval, []);
+});
+
+test("does not update a stale branch while CI runs on a different pull request", async () => {
+  const api = fakeApi({ pulls: [pull(1), pull(2)], runs: { "sha-1": running, "sha-2": staleRun } });
+  const summary = await run(api);
+  assert.deepEqual(summary.waiting, [1]);
+  assert.deepEqual(summary.stale, [2]);
+  assert.deepEqual(api.calls, []);
+});
+
+test("a stale pull request does not stop the update of a different branch", async () => {
+  const api = fakeApi({
+    pulls: [pull(1), pull(2)],
+    runs: { "sha-1": passed, "sha-2": staleRun },
+    behind: { "sha-1": 1 },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.updated, [1]);
+  assert.deepEqual(names(api), [
+    ["updateBranch", 1, "sha-1"],
+    ["dispatchCi", "branch-1"],
+  ]);
+});
+
+test("merges the first pull request and then updates the stale one", async () => {
+  const api = fakeApi({ pulls: [pull(1), pull(2)], runs: { "sha-1": passed, "sha-2": staleRun } });
+  const summary = await run(api);
+  assert.deepEqual(summary.merged, [1]);
+  assert.deepEqual(summary.updated, [2]);
+});
+
+test("does not touch a stale pull request that is a draft or on hold", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { draft: true }), pull(2, { labels: [{ name: "hold" }] })],
+    runs: { "sha-1": staleRun, "sha-2": staleRun },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.stale, []);
+  assert.deepEqual(api.calls, []);
+});
+
+test("sends a stale branch with a merge conflict back for rework", async () => {
+  const api = fakeApi({ pulls: [pull(1)], runs: { "sha-1": staleRun }, update: { 1: "conflict" } });
+  const summary = await run(api);
+  assert.deepEqual(summary.rework, [1]);
+  const comment = api.calls.find(([name]) => name === "createComment");
+  assert.match(comment[2], /merge conflict with `main`/);
+  assert.deepEqual(api.calls.at(-1), ["addLabel", 1, "needs-rework"]);
+  assert.equal(api.calls.some(([name]) => name === "dispatchCi"), false);
+});
+
+test("does not report the merge conflict of a stale branch again", async () => {
+  const body = conflictReworkBody({ sha: "sha-1", baseBranch: "main" });
+  const api = fakeApi({
+    pulls: [pull(1, { labels: [{ name: "needs-rework" }] })],
+    runs: { "sha-1": staleRun },
+    comments: { 1: [{ id: 4, user: bot, body }] },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.rework, [1]);
+  assert.deepEqual(api.calls, []);
+});
+
+test("starts the full checks on a stale branch that the pipeline cannot update", async () => {
+  const api = fakeApi({
+    pulls: [pull(1), pull(2)],
+    runs: { "sha-1": staleRun, "sha-2": staleRun },
+    update: { 1: "skipped" },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.updated, [2]);
+  assert.deepEqual(names(api), [
+    ["updateBranch", 1, "sha-1"],
+    ["dispatchCi", "branch-1"],
+    ["updateBranch", 2, "sha-2"],
+    ["dispatchCi", "branch-2"],
+  ]);
 });

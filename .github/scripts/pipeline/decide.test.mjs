@@ -8,6 +8,7 @@ import {
   isApprovalComment,
   isProtected,
   isReworkComment,
+  isStaleRun,
   protectedFiles,
 } from "./decide.mjs";
 
@@ -73,4 +74,13 @@ test("approvalBody lists at most 20 files", () => {
   assert.equal(isApprovalComment({ user: bot, body }), true);
   assert.match(body, /and 3 more/);
   assert.equal(body.includes(".github/file-20"), false);
+});
+
+test("isStaleRun finds the failed stale job", () => {
+  const stale = [{ name: "changes", conclusion: "success" }, { name: "stale", conclusion: "failure" }, { name: "gate", conclusion: "failure" }];
+  assert.equal(isStaleRun(stale, "stale"), true);
+  assert.equal(isStaleRun([{ name: "stale", conclusion: "skipped" }, { name: "gate", conclusion: "failure" }], "stale"), false);
+  assert.equal(isStaleRun([{ name: "stale", conclusion: "cancelled" }], "stale"), false);
+  assert.equal(isStaleRun([], "stale"), false);
+  assert.equal(isStaleRun(stale, undefined), false);
 });

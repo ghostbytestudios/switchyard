@@ -6,6 +6,7 @@ import {
   hasReworkComment,
   isApprovalComment,
   isReworkComment,
+  isStaleRun,
   protectedFiles,
 } from "./decide.mjs";
 
@@ -18,7 +19,7 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
     .filter((pull) => pull.base.ref === config.baseBranch && pull.head.repo?.full_name === repo)
     .sort((a, b) => a.number - b.number);
 
-  const summary = { merged: [], rework: [], approval: [], updated: [], waiting: [] };
+  const summary = { merged: [], rework: [], approval: [], updated: [], waiting: [], stale: [] };
   const behind = [];
   let inFlight = false;
 
@@ -27,8 +28,22 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
     const sha = pull.head.sha;
     const blocked = pull.draft || labels.includes(hold);
     const run = await api.latestCiRun(sha);
-    const gate = run ? await api.gateJob(run.id) : null;
+    const jobs = run ? await api.runJobs(run.id) : [];
+    const gate = jobs.find((job) => job.name === config.gateJob) ?? null;
     const state = ciState(run, gate);
+
+    if (isStaleRun(jobs, config.staleJob)) {
+      if (blocked) continue;
+      const comments = await api.listComments(pull.number);
+      if (hasReworkComment(comments, sha, "conflict")) {
+        summary.rework.push(pull.number);
+        continue;
+      }
+      behind.push({ pull, comments, untested: true });
+      summary.stale.push(pull.number);
+      log(`#${pull.number}: behind ${config.baseBranch}, the full checks did not run`);
+      continue;
+    }
 
     if (state === "running") {
       if (!blocked) inFlight = true;
@@ -39,8 +54,10 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
     if (state === "failed") {
       const comments = await api.listComments(pull.number);
       if (!hasReworkComment(comments, sha, "ci")) {
-        const jobs = (await api.failedJobs(run.id)).filter((job) => job.name !== config.gateJob);
-        await replaceReworkComment(api, pull, comments, ciReworkBody({ sha, run, jobs }));
+        const failed = jobs.filter(
+          (job) => ["failure", "timed_out"].includes(job.conclusion) && job.name !== config.gateJob,
+        );
+        await replaceReworkComment(api, pull, comments, ciReworkBody({ sha, run, jobs: failed }));
       }
       if (!labels.includes(rework)) await api.addLabel(pull.number, rework);
       summary.rework.push(pull.number);
@@ -93,7 +110,7 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
   }
 
   if (!inFlight) {
-    for (const { pull, comments } of behind) {
+    for (const { pull, comments, untested } of behind) {
       const result = await api.updateBranch(pull.number, pull.head.sha);
       if (result === "conflict") {
         const body = conflictReworkBody({ sha: pull.head.sha, baseBranch: config.baseBranch });
@@ -104,7 +121,12 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
         continue;
       }
       if (result !== "updated") {
-        log(`#${pull.number}: branch update skipped`);
+        if (untested) {
+          await api.dispatchCi(pull.head.ref);
+          log(`#${pull.number}: branch update skipped, CI started on the branch`);
+        } else {
+          log(`#${pull.number}: branch update skipped`);
+        }
         continue;
       }
       if (await headMoved(api, pull, sleep)) {
