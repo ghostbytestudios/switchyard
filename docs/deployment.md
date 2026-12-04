@@ -87,9 +87,57 @@ Netlify scans the repository and the build output for secrets. The root `netlify
 
 ## CI
 
-`.github/workflows/ci.yml` has these jobs:
+`.github/workflows/ci.yml` runs on each pull request, on each push to `main` and when the merge pipeline starts it. It has these jobs:
 
 1. **check** (Node). Makes a new key pair, runs the type check, runs the migrations and the seed on a Postgres service container, runs the unit tests and the integration tests, and runs the production build.
 2. **rust.** Runs `cargo fmt`, `cargo clippy` and `cargo test` for each Rust crate.
 3. **worker-rs.** Runs the migrations and the seed on a Postgres service container, then runs the worker tests against that database.
 4. **engine-rs-schema.** Checks that the generated Rust engine types, the schema and the test vectors are up to date.
+5. **pipeline.** Runs the tests of the merge pipeline scripts in `.github/scripts/pipeline/`.
+6. **gate.** Passes only when all the other jobs pass. The branch protection for `main` uses this job as the one required check.
+
+A new push to a branch stops the CI run that is in progress for that branch.
+
+## Merge pipeline
+
+`.github/workflows/merge.yml` runs after each CI run. It looks at all the open pull requests against `main` and does one of these actions for each pull request:
+
+| Condition | Action |
+| --- | --- |
+| CI failed | Adds the `needs-rework` label and a comment with links to the failed jobs. A new push starts CI again. |
+| CI passed and the branch has a merge conflict with `main` | Adds the `needs-rework` label and a comment. |
+| CI passed and the pull request changes a protected path | Adds the `needs-approval` label and a comment. The owner examines the changes and merges the pull request. |
+| CI passed and the branch is behind `main` | Merges `main` into the branch and starts CI on the branch. The pipeline updates only one branch at a time. |
+| CI passed and the branch is up to date | Merges the pull request with a squash merge. Then starts CI on `main`. |
+
+Netlify and Render deploy `main` after each merge.
+
+The pipeline does not merge these pull requests:
+
+- A draft pull request.
+- A pull request with the `hold` label.
+- A pull request from a fork.
+
+When you remove the `hold` label or mark a draft as ready, the pipeline runs again.
+
+### Protected paths
+
+`.github/pipeline.json` has the list of protected paths. A path that ends with `/` is a directory. The initial list is:
+
+- `.github/`
+- `infra/db/migrations/`
+- `backend/keyvault/` and `backend/keyvault-rs/`
+- `backend/api/src/auth.ts`, `frontend/src/auth.ts`, `frontend/src/app/api/auth/` and `frontend/src/app/login/`
+
+The pipeline does not update the branch of a pull request that needs approval. If GitHub shows that the branch is behind `main`, select **Update branch** before you merge.
+
+### Branch protection
+
+Set these rules for `main` in the repository settings:
+
+1. Require status checks to pass before merging, with `gate` as the required check.
+2. Require branches to be up to date before merging.
+
+The merge workflow uses the token that GitHub Actions supplies. GitHub does not start workflows for events that this token causes. Thus the workflow starts CI itself after it merges a pull request or updates a branch.
+
+To run the pipeline by hand, open **Actions**, select **Merge**, then select **Run workflow**.
