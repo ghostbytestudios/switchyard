@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createApi } from "./github.mjs";
+
+const config = { baseBranch: "main", ciWorkflow: "ci.yml", mergeMethod: "squash" };
+
+function fakeFetch(handler) {
+  const requests = [];
+  const fetchImpl = async (url, init) => {
+    const path = url.replace("https://api.github.com/repos/owner/app", "");
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    requests.push({ method: init.method, path, body });
+    const { status = 200, data = null } = handler({ method: init.method, path, body }) ?? {};
+    return {
+      status,
+      ok: status >= 200 && status < 300,
+      text: async () => (data === null ? "" : JSON.stringify(data)),
+    };
+  };
+  return { fetchImpl, requests };
+}
+
+function api(handler) {
+  const { fetchImpl, requests } = fakeFetch(handler);
+  return { client: createApi({ token: "t", repo: "owner/app", config, fetchImpl }), requests };
+}
+
+test("reads all pages of a list", async () => {
+  const { client, requests } = api(({ path }) => ({
+    data: path.endsWith("page=1")
+      ? Array.from({ length: 100 }, (_, index) => ({ filename: `a-${index}` }))
+      : [{ filename: "new.ts", previous_filename: "old.ts" }],
+  }));
+  const files = await client.changedFiles(7);
+  assert.equal(files.length, 102);
+  assert.deepEqual(files.slice(-2), ["new.ts", "old.ts"]);
+  assert.deepEqual(
+    requests.map((request) => request.path),
+    ["/pulls/7/files?per_page=100&page=1", "/pulls/7/files?per_page=100&page=2"],
+  );
+});
+
+test("picks the newest CI run for a commit", async () => {
+  const { client, requests } = api(() => ({
+    data: { workflow_runs: [{ id: 1, run_number: 4 }, { id: 2, run_number: 9 }, { id: 3, run_number: 6 }] },
+  }));
+  assert.equal((await client.latestCiRun("abc")).id, 2);
+  assert.equal(requests[0].path, "/actions/workflows/ci.yml/runs?head_sha=abc&per_page=100&page=1");
+});
+
+test("gives null when a commit has no CI run", async () => {
+  const { client } = api(() => ({ data: { workflow_runs: [] } }));
+  assert.equal(await client.latestCiRun("abc"), null);
+});
+
+test("keeps only the failed jobs of a run", async () => {
+  const { client } = api(() => ({
+    data: {
+      jobs: [
+        { name: "check", conclusion: "success" },
+        { name: "rust", conclusion: "failure" },
+        { name: "worker-rs", conclusion: "timed_out" },
+        { name: "gate", conclusion: "skipped" },
+      ],
+    },
+  }));
+  assert.deepEqual((await client.failedJobs(5)).map((job) => job.name), ["rust", "worker-rs"]);
+});
+
+test("merge sends the method and the commit, and reports a refusal", async () => {
+  const accepted = api(() => ({ status: 200, data: { merged: true } }));
+  assert.equal(await accepted.client.merge(3, "abc"), true);
+  assert.deepEqual(accepted.requests[0], {
+    method: "PUT",
+    path: "/pulls/3/merge",
+    body: { merge_method: "squash", sha: "abc" },
+  });
+  for (const status of [405, 409, 422]) {
+    const refused = api(() => ({ status, data: { message: "no" } }));
+    assert.equal(await refused.client.merge(3, "abc"), false);
+  }
+  const broken = api(() => ({ status: 500, data: { message: "down" } }));
+  await assert.rejects(broken.client.merge(3, "abc"));
+});
+
+test("updateBranch tells a conflict from other refusals", async () => {
+  const updated = api(() => ({ status: 202, data: { message: "Updating" } }));
+  assert.equal(await updated.client.updateBranch(3, "abc"), "updated");
+  const conflict = api(() => ({ status: 422, data: { message: "merge conflict between base and head" } }));
+  assert.equal(await conflict.client.updateBranch(3, "abc"), "conflict");
+  const stale = api(() => ({ status: 422, data: { message: "expected head sha didn't match current head ref." } }));
+  assert.equal(await stale.client.updateBranch(3, "abc"), "skipped");
+});
+
+test("removeLabel accepts a label that is not there", async () => {
+  const { client, requests } = api(() => ({ status: 404, data: { message: "Label does not exist" } }));
+  await client.removeLabel(3, "needs rework");
+  assert.equal(requests[0].path, "/issues/3/labels/needs%20rework");
+});
+
+test("dispatchCi starts the CI workflow on a ref", async () => {
+  const { client, requests } = api(() => ({ status: 204 }));
+  await client.dispatchCi("main");
+  assert.deepEqual(requests[0], {
+    method: "POST",
+    path: "/actions/workflows/ci.yml/dispatches",
+    body: { ref: "main" },
+  });
+});
+
+test("a failed request gives an error", async () => {
+  const { client } = api(() => ({ status: 403, data: { message: "Forbidden" } }));
+  await assert.rejects(client.listComments(1), /403/);
+});

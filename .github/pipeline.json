@@ -1,0 +1,20 @@
+{
+  "baseBranch": "main",
+  "ciWorkflow": "ci.yml",
+  "mergeMethod": "squash",
+  "labels": {
+    "rework": "needs-rework",
+    "approval": "needs-approval",
+    "hold": "hold"
+  },
+  "protectedPaths": [
+    ".github/",
+    "infra/db/migrations/",
+    "backend/keyvault/",
+    "backend/keyvault-rs/",
+    "backend/api/src/auth.ts",
+    "frontend/src/auth.ts",
+    "frontend/src/app/api/auth/",
+    "frontend/src/app/login/"
+  ]
+}

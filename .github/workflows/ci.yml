@@ -4,9 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
 
 jobs:
   check:
@@ -105,3 +110,27 @@ jobs:
         run: cargo install cargo-typify --locked --version 0.10.2 || true
       - name: Schema and vector drift
         run: bash backend/engine-rs/scripts/check.sh
+
+  pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Merge pipeline tests
+        run: node --test '.github/scripts/pipeline/*.test.mjs'
+
+  gate:
+    if: always()
+    needs: [check, rust, worker-rs, engine-rs-schema, pipeline]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all jobs to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            test "$result" = success
+          done
