@@ -12,8 +12,8 @@ use crate::provider::{
 use crate::rng::{between, derive_seed, mulberry32, SeedPart};
 use crate::schema::{ChaosSettings, WorkflowEdge, WorkflowGraph, WorkflowNode};
 use crate::schema_check::{check_schema, schema_instruction, strip_code_fence};
-use crate::template::{resolve_string, resolve_template};
-use crate::tools::{is_builtin, run_tool, tool_specs, ToolHost};
+use crate::template::{resolve_body, resolve_string, resolve_template};
+use crate::tools::{is_builtin, run_tool, tool_specs, ToolHost, HTTP_TOOL};
 
 const PRICE_INPUT: f64 = 3.0 / 1_000_000.0;
 const PRICE_OUTPUT: f64 = 15.0 / 1_000_000.0;
@@ -481,6 +481,7 @@ impl Engine<'_> {
         match node {
             WorkflowNode::Agent { config, .. } => config.retries,
             WorkflowNode::Tool { config, .. } => config.retries,
+            WorkflowNode::Http { config, .. } => config.retries,
             _ => 0,
         }
     }
@@ -566,6 +567,33 @@ impl Engine<'_> {
                 }
                 let seed = derive_seed(self.seed as u32, &seed_parts(id, &[attempt.into()]));
                 let output = self.call_tool(id, &config.tool, &Value::Object(args), seed)?;
+                self.write_state(&config.write_state.clone(), &Some(output.clone()));
+                Ok(Outcome::Done {
+                    output: Some(output),
+                    taken: Taken::All,
+                })
+            }
+            WorkflowNode::Http { config, .. } => {
+                let scope = self.scope();
+                let mut headers = Map::new();
+                for (k, tpl) in &config.headers {
+                    headers.insert(k.clone(), Value::String(resolve_string(tpl, &scope)));
+                }
+                let mut args = Map::new();
+                args.insert("method".into(), json!(config.method.to_string()));
+                args.insert("url".into(), json!(resolve_string(&config.url, &scope)));
+                args.insert("headers".into(), Value::Object(headers));
+                args.insert("timeoutMs".into(), json!(config.timeout_ms));
+                if let Some(body) = resolve_body(&config.body, &scope) {
+                    args.insert("body".into(), body);
+                }
+                if let Some(connection) = &config.connection_id {
+                    if !connection.is_empty() {
+                        args.insert("connectionId".into(), json!(connection.to_string()));
+                    }
+                }
+                let seed = derive_seed(self.seed as u32, &seed_parts(id, &[attempt.into()]));
+                let output = self.call_tool(id, HTTP_TOOL, &Value::Object(args), seed)?;
                 self.write_state(&config.write_state.clone(), &Some(output.clone()));
                 Ok(Outcome::Done {
                     output: Some(output),
@@ -757,6 +785,15 @@ impl Engine<'_> {
                     self.seed as u32,
                     &seed_parts(id, &[attempt.into(), turn.into(), "tool".into(), i.into()]),
                 );
+                if call.name == HTTP_TOOL || !config.tools.contains(&call.name) {
+                    return Err(RunErr {
+                        message: format!(
+                            "The model called \"{}\", but this agent does not have that tool.",
+                            call.name
+                        ),
+                        retryable: false,
+                    });
+                }
                 let result = self.call_tool(id, &call.name, &call.args, tseed)?;
                 messages.push(ChatMessage::Tool {
                     content: serde_json::to_string(&result).unwrap(),

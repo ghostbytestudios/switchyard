@@ -2,6 +2,8 @@ use serde_json::{json, Map, Value};
 
 use crate::provider::ToolSpec;
 
+pub const HTTP_TOOL: &str = "http.request";
+
 pub struct ToolError(pub String);
 
 pub struct ToolFailure {
@@ -54,6 +56,7 @@ fn words(v: &Value) -> Vec<String> {
 pub fn tool_specs(names: &[String], host: Option<&dyn ToolHost>) -> Vec<ToolSpec> {
     names
         .iter()
+        .filter(|n| n.as_str() != HTTP_TOOL)
         .filter_map(|n| match tool_description(n) {
             Some(d) => Some(ToolSpec {
                 name: n.clone(),

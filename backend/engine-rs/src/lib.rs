@@ -17,4 +17,4 @@ pub use provider::{
     ToolSpec,
 };
 pub use schema::{ChaosSettings, WorkflowEdge, WorkflowGraph, WorkflowNode};
-pub use tools::{ToolFailure, ToolHost};
+pub use tools::{ToolFailure, ToolHost, HTTP_TOOL};

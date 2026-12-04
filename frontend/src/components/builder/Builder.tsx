@@ -31,6 +31,7 @@ import {
   toGraph,
   type EditorEdge,
   type EditorNode,
+  type ConnectionOption,
   type ModelOption,
   type ToolOption,
 } from '@/lib/graph-edit';
@@ -51,11 +52,13 @@ type Props = {
   canApprove: boolean;
   tools: ToolOption[];
   models: ModelOption[];
+  connections: ConnectionOption[];
+  external: boolean;
 };
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
 
-const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'router', 'approval', 'output', 'note'];
+const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'approval', 'output', 'note'];
 const deleteKeys = ['Backspace', 'Delete'];
 
 function freeSpot(nodes: EditorNode[], start: { x: number; y: number }) {
@@ -78,7 +81,7 @@ export function Builder(props: Props) {
   );
 }
 
-function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models }: Props) {
+function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, external }: Props) {
   const router = useRouter();
   const flow = useReactFlow<EditorNode, EditorEdge>();
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -274,6 +277,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
       node={selectedNode}
       tools={tools}
       models={models}
+      connections={connections}
       canEdit={canEdit}
       onChange={updateNode}
       onDelete={() => void flow.deleteElements({ nodes: [{ id: selectedNode.id }] })}
@@ -295,7 +299,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
           {canEdit && (
             <div role="toolbar" aria-label="Add a node" className="add-bar">
               <span className="muted" style={{ fontSize: 13, marginRight: 4 }}>Add</span>
-              {addable.map((type) => {
+              {addable.filter((type) => external || type !== 'http').map((type) => {
                 const blocked = isEntry(type) && hasEntry;
                 return (
                   <button

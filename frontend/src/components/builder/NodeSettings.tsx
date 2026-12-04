@@ -3,13 +3,14 @@
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
 import { describeCron } from '@/lib/cron';
-import { kindLabel, type ModelOption, type ToolOption } from '@/lib/graph-edit';
+import { kindLabel, type ConnectionOption, type ModelOption, type ToolOption } from '@/lib/graph-edit';
 import { NodeIcon } from '../icons';
 
 type Props = {
   node: WorkflowNode;
   tools: ToolOption[];
   models: ModelOption[];
+  connections: ConnectionOption[];
   canEdit: boolean;
   onChange: (next: WorkflowNode) => void;
   onDelete: () => void;
@@ -462,7 +463,61 @@ function ToolFields({ node, tools, set }: { node: NodeOf<'tool'>; tools: ToolOpt
   );
 }
 
-function ConfigFields({ node, tools, models, onChange }: { node: WorkflowNode; tools: ToolOption[]; models: ModelOption[]; onChange: (n: WorkflowNode) => void }) {
+const httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+
+function HttpFields({ node, connections, set }: { node: NodeOf<'http'>; connections: ConnectionOption[]; set: (c: NodeOf<'http'>['config']) => void }) {
+  const c = node.config;
+  const selected = connections.find((k) => k.id === c.connectionId);
+  return (
+    <>
+      <div className="field-row">
+        <Field label="Method">
+          {(id) => (
+            <select id={id} value={c.method} onChange={(e) => set({ ...c, method: e.target.value as typeof c.method })}>
+              {httpMethods.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label="Connection">
+          {(id) => (
+            <select id={id} value={c.connectionId ?? ''} onChange={(e) => set({ ...c, connectionId: e.target.value || undefined })}>
+              <option value="">None</option>
+              {c.connectionId && !selected && <option value={c.connectionId}>Unknown connection</option>}
+              {connections.map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      </div>
+      <Field
+        label="URL"
+        hint={
+          selected
+            ? `The worker adds the secret of ${selected.name}. The URL must be on https://${selected.host}.`
+            : 'Templates are available, for example https://api.example.com/items/{{ $input.id }}. Add a connection on the Connectors page to send a secret.'
+        }
+      >
+        {(id) => <input id={id} type="text" className="mono" value={c.url} maxLength={2000} onChange={(e) => set({ ...c, url: e.target.value })} />}
+      </Field>
+      <KeyValues label="Headers" keyLabel="Header" valueLabel="Template" value={c.headers} onChange={(headers) => set({ ...c, headers })} />
+      <Field label="Body" hint="Keep it empty for no body. In a JSON body, each template goes in as a JSON value, thus quotes in the text are safe.">
+        {(id) => <textarea id={id} rows={5} className="mono" value={c.body} onChange={(e) => set({ ...c, body: e.target.value })} placeholder={'{ "text": "{{ $input.text }}" }'} />}
+      </Field>
+      <RetryFields config={c} onChange={(r) => set({ ...c, ...r })} />
+      <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />
+      <p className="hint">The output has status, headers and body. Use {'{{ nodes.' + node.id + '.output.body }}'} in a later node.</p>
+    </>
+  );
+}
+
+function ConfigFields({ node, tools, models, connections, onChange }: { node: WorkflowNode; tools: ToolOption[]; models: ModelOption[]; connections: ConnectionOption[]; onChange: (n: WorkflowNode) => void }) {
   switch (node.type) {
     case 'trigger':
       return (
@@ -481,6 +536,8 @@ function ConfigFields({ node, tools, models, onChange }: { node: WorkflowNode; t
       return <AgentFields node={node} tools={tools} models={models} set={(config) => onChange({ ...node, config })} />;
     case 'tool':
       return <ToolFields node={node} tools={tools} set={(config) => onChange({ ...node, config })} />;
+    case 'http':
+      return <HttpFields node={node} connections={connections} set={(config) => onChange({ ...node, config })} />;
     case 'router':
       return <RouterFields node={node} set={(config) => onChange({ ...node, config })} />;
     case 'approval':
@@ -530,7 +587,7 @@ function ConfigFields({ node, tools, models, onChange }: { node: WorkflowNode; t
   }
 }
 
-export function NodeSettings({ node, tools, models, canEdit, onChange, onDelete }: Props) {
+export function NodeSettings({ node, tools, models, connections, canEdit, onChange, onDelete }: Props) {
   return (
     <form className="node-settings" onSubmit={(e) => e.preventDefault()} aria-label={`${node.name} settings`}>
       <div className="node-settings-head">
@@ -544,7 +601,7 @@ export function NodeSettings({ node, tools, models, canEdit, onChange, onDelete 
             {(id) => <input id={id} type="text" value={node.name} maxLength={80} onChange={(e) => onChange({ ...node, name: e.target.value })} />}
           </Field>
         )}
-        <ConfigFields node={node} tools={tools} models={models} onChange={onChange} />
+        <ConfigFields node={node} tools={tools} models={models} connections={connections} onChange={onChange} />
         <div>
           <button type="button" className="btn btn-sm btn-danger" onClick={onDelete}>
             Delete node

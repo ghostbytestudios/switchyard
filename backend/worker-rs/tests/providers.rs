@@ -13,6 +13,7 @@ use switchyard_worker::providers::{build, ByokOptions};
 
 const LOCAL: NetPolicy = NetPolicy {
     allow_private: true,
+    demo_external: false,
 };
 
 struct Seen {

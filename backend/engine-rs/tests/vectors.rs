@@ -3,9 +3,47 @@ use std::collections::BTreeMap;
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
 use switchyard_engine::executor::{
-    execute_run, ApprovalDecision, ExecuteOptions, Limits, NodeRecord, RunResult, RunSnapshot,
+    execute_run_with, ApprovalDecision, ExecuteOptions, Hooks, Limits, NodeRecord, RunResult,
+    RunSnapshot,
 };
 use switchyard_engine::schema::{ChaosSettings, WorkflowGraph};
+use switchyard_engine::{ToolFailure, ToolHost, ToolSpec, HTTP_TOOL};
+
+struct HttpStub;
+
+impl ToolHost for HttpStub {
+    fn spec(&self, name: &str) -> Option<ToolSpec> {
+        (name == HTTP_TOOL).then(|| ToolSpec {
+            name: name.to_string(),
+            description: "A stub for the HTTP request host tool.".into(),
+            parameters: None,
+        })
+    }
+
+    fn run(&self, name: &str, args: &Value) -> Option<Result<Value, ToolFailure>> {
+        if name != HTTP_TOOL {
+            return None;
+        }
+        let url = args.get("url").and_then(Value::as_str).unwrap_or("");
+        if url.contains("/missing") {
+            return Some(Err(ToolFailure {
+                message: "HTTP 404 from api.example.com".into(),
+                retryable: false,
+            }));
+        }
+        if url.contains("/busy") {
+            return Some(Err(ToolFailure {
+                message: "HTTP 503 from api.example.com".into(),
+                retryable: true,
+            }));
+        }
+        Some(Ok(json!({
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body": { "echo": args },
+        })))
+    }
+}
 
 fn node_id(e: &Value) -> Option<String> {
     e.get("nodeId").and_then(Value::as_str).map(str::to_string)
@@ -144,16 +182,22 @@ fn cross_language_vectors() {
         for (i, step) in sc["steps"].as_array().unwrap().iter().enumerate() {
             let limits = limits_from(&sc["limits"]);
             let approvals = approvals_from(&step["approvals"]);
-            let result: RunResult = execute_run(ExecuteOptions {
-                graph: &graph,
-                input: input.clone(),
-                vars: json!({}),
-                snapshot: snapshot.clone(),
-                approvals,
-                seed,
-                chaos: chaos.clone(),
-                limits,
-            })
+            let result: RunResult = execute_run_with(
+                ExecuteOptions {
+                    graph: &graph,
+                    input: input.clone(),
+                    vars: json!({}),
+                    snapshot: snapshot.clone(),
+                    approvals,
+                    seed,
+                    chaos: chaos.clone(),
+                    limits,
+                },
+                Hooks {
+                    tools: Some(Box::new(HttpStub)),
+                    ..Hooks::default()
+                },
+            )
             .unwrap_or_else(|e| panic!("[{name}] step {i} graph error: {e}"));
 
             let expected = &step["expected"];

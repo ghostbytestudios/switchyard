@@ -18,6 +18,7 @@ export type EditorNode = SyNode | NoteNode;
 export type EdgeData = { route?: string; when?: 'approved' | 'rejected'; loop?: boolean };
 export type EditorEdge = Edge<EdgeData>;
 export type ToolOption = { name: string; description: string };
+export type ConnectionOption = { id: string; name: string; host: string };
 export type ModelOption = { id: string; label: string; provider: string; model: string | null };
 export type SourceHandle = { id: string | null; label?: string };
 
@@ -26,6 +27,7 @@ export const kindLabel: Record<NodeType, string> = {
   schedule: 'Schedule',
   agent: 'Agent',
   tool: 'Tool',
+  http: 'HTTP request',
   router: 'Router',
   approval: 'Approval',
   output: 'Output',
@@ -203,6 +205,8 @@ export function defaultNode(type: NodeType, id: string, position: XYPosition, to
       };
     case 'tool':
       return { ...base, type, config: { tool: tools[0]?.name ?? '', args: {}, retries: 2, timeoutMs: 10_000, writeState: {} } };
+    case 'http':
+      return { ...base, type, config: { method: 'GET', url: 'https://', headers: {}, body: '', retries: 2, timeoutMs: 20_000, writeState: {} } };
     case 'router':
       return { ...base, type, config: { value: '{{ $state.category }}', routes: [{ route: 'billing', equals: 'billing' }], defaultRoute: 'other' } };
     case 'approval':

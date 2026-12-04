@@ -26,6 +26,7 @@ const nodePaths: Record<NodeType, string> = {
   schedule: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   agent: 'M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z',
   tool: 'M8 4H5v16h3M16 4h3v16h-3',
+  http: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.300-6.4 3.8-9z',
   router: 'M3 12h6l5-7h7M9 12l5 7h7',
   approval: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 11l2 2 4-4',
   output: 'M4 12l16-8-6 16-2-6z',

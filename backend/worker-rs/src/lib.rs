@@ -10,6 +10,7 @@ pub mod redact;
 pub mod runner;
 pub mod schedules;
 pub mod snapshot;
+pub mod tools;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

@@ -196,6 +196,35 @@ suite('backend against Postgres', () => {
       await deleteConnection(own, saved.id);
     });
 
+    it('saves an HTTP request node only with a connection of the workspace', async () => {
+      const connection = await saveConnection(own, { name: 'tickets', kind: 'bearer', host: 'api.example.com', secret: 'x' });
+      const wf = await createFromTemplate(own, 'support-ticket-triage');
+      const { version } = await getWorkflow(own, wf.id);
+      const withRequest = (connectionId?: string): WorkflowGraph => ({
+        ...version.graph,
+        nodes: [
+          ...version.graph.nodes,
+          {
+            id: 'http_1',
+            name: 'Call the API',
+            type: 'http',
+            position: { x: 0, y: 400 },
+            config: { method: 'GET', url: 'https://api.example.com/items', headers: {}, body: '', connectionId, retries: 2, timeoutMs: 20_000, writeState: {} },
+          },
+        ],
+      });
+      expect((await saveVersion(own, wf.id, withRequest(connection.id))).version).toBe(2);
+      await expect(saveVersion(own, wf.id, withRequest('00000000-0000-4000-8000-000000000000'))).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/connection that does not exist/) });
+      const before = process.env.SWITCHYARD_DEMO_EXTERNAL;
+      delete process.env.SWITCHYARD_DEMO_EXTERNAL;
+      try {
+        await expect(saveVersion(acme, triageId, withRequest())).rejects.toMatchObject({ status: 403 });
+      } finally {
+        if (before !== undefined) process.env.SWITCHYARD_DEMO_EXTERNAL = before;
+      }
+      await deleteConnection(own, connection.id);
+    });
+
     it('keeps connections off in the demo workspace unless the environment turns them on', async () => {
       const before = process.env.SWITCHYARD_DEMO_EXTERNAL;
       try {

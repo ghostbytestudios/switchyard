@@ -34,6 +34,26 @@ export function resolveString(template: string, scope: TemplateScope): string {
   return stringify(resolveTemplate(template, scope));
 }
 
+function resolveDeep(value: unknown, scope: TemplateScope): unknown {
+  if (typeof value === 'string') return resolveTemplate(value, scope) ?? null;
+  if (Array.isArray(value)) return value.map((v) => resolveDeep(v, scope));
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolveDeep(v, scope)]));
+  }
+  return value;
+}
+
+export function resolveBody(template: string, scope: TemplateScope): unknown {
+  if (!template.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(template);
+  } catch {
+    return resolveTemplate(template, scope) ?? undefined;
+  }
+  return resolveDeep(parsed, scope);
+}
+
 export function referencedNodes(template: string): string[] {
   const ids: string[] = [];
   for (const match of template.matchAll(REF)) {

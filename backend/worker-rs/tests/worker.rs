@@ -454,6 +454,7 @@ async fn a_failed_model_hands_the_request_to_the_fallback_model() {
             &job.run_id,
             NetPolicy {
                 allow_private: true,
+                demo_external: false,
             },
             cancel,
         )
@@ -487,6 +488,209 @@ async fn a_failed_model_hands_the_request_to_the_fallback_model() {
         .execute(
             "delete from provider_keys where id = $1::text::uuid",
             &[&key_id],
+        )
+        .await
+        .unwrap();
+}
+
+fn echo_api_server() -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            let mut auth = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                let lower = line.to_lowercase();
+                if let Some(value) = lower.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+                if lower.starts_with("authorization:") {
+                    auth = line["authorization:".len()..].trim().to_string();
+                }
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+            let sent: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let reply = json!({ "auth": auth, "sent": sent }).to_string();
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    host
+}
+
+async fn run_claimed(fx: &Fixture, private_key: &str, net: NetPolicy) {
+    let client = fx.db.client().await.unwrap();
+    let jobs = queue::claim(&client, 4).await.unwrap();
+    drop(client);
+    for job in jobs {
+        let cancel = Arc::new(AtomicBool::new(false));
+        runner::process_run(
+            &fx.db,
+            Some(private_key),
+            50,
+            &job.tenant_id,
+            &job.run_id,
+            net,
+            cancel,
+        )
+        .await
+        .unwrap();
+        let client = fx.db.client().await.unwrap();
+        queue::complete(&client, job.id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_http_node_calls_an_api_with_a_sealed_connection() {
+    let Some(fx) = fixture().await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let pair = switchyard_keyvault::generate_key_pair().unwrap();
+    let public = switchyard_keyvault::load_public_key(&pair.public_key).unwrap();
+    let sealed = switchyard_keyvault::seal("api-secret-token-456", &public, &fx.tenant).unwrap();
+    let host = echo_api_server();
+
+    let mut client = fx.db.client().await.unwrap();
+    let tx = begin_tenant(&mut client, &fx.tenant).await.unwrap();
+    tx.execute(
+        "delete from connections where name = 'worker_test_api'",
+        &[],
+    )
+    .await
+    .unwrap();
+    let connection = tx
+        .query_one(
+            "insert into connections (tenant_id, name, kind, host, sealed, masked) \
+             values ($1::text::uuid, 'worker_test_api', 'bearer', $2, $3, '…') returning id::text",
+            &[&fx.tenant, &host, &serde_json::to_value(&sealed).unwrap()],
+        )
+        .await
+        .unwrap();
+    let connection_id: String = connection.get(0);
+    let graph = json!({
+        "nodes": [
+            { "type": "trigger", "id": "start", "name": "Start", "position": { "x": 0, "y": 0 }, "config": { "kind": "manual" } },
+            { "type": "http", "id": "call", "name": "Call the API", "position": { "x": 0, "y": 100 },
+              "config": { "method": "POST", "url": format!("http://{host}/tickets"), "headers": { "X-Source": "worker-test" },
+                          "body": "{\"text\":\"{{ $input.text }}\"}", "connectionId": connection_id,
+                          "retries": 0, "timeoutMs": 5000, "writeState": { "status": "{{ output.status }}" } } },
+            { "type": "output", "id": "out", "name": "Out", "position": { "x": 0, "y": 200 },
+              "config": { "template": "{{ nodes.call.output.body }}" } }
+        ],
+        "edges": [
+            { "id": "e1", "source": "start", "target": "call" },
+            { "id": "e2", "source": "call", "target": "out" }
+        ],
+        "state": {}
+    });
+    let wf = tx
+        .query_one(
+            "insert into workflows (tenant_id, name, sample_input, current_version) \
+             values ($1::text::uuid, 'HTTP node test', '{\"text\":\"\"}', 1) returning id::text",
+            &[&fx.tenant],
+        )
+        .await
+        .unwrap();
+    let wf_id: String = wf.get(0);
+    let version = tx
+        .query_one(
+            "insert into workflow_versions (tenant_id, workflow_id, version, graph) \
+             values ($1::text::uuid, $2::text::uuid, 1, $3) returning id::text",
+            &[&fx.tenant, &wf_id, &graph],
+        )
+        .await
+        .unwrap();
+    let version_id: String = version.get(0);
+    tx.commit().await.unwrap();
+
+    let input = json!({ "text": "A \"quoted\" line" });
+    let open_net = NetPolicy {
+        allow_private: true,
+        demo_external: true,
+    };
+    let run_id = enqueue(&fx.db, &fx.tenant, &wf_id, &version_id, input.clone()).await;
+    run_claimed(&fx, &pair.private_key, open_net).await;
+
+    assert_eq!(run_status(&fx.db, &run_id).await, "succeeded");
+    let client = fx.db.client().await.unwrap();
+    let row = client
+        .query_one(
+            "select output, snapshot from runs where id = $1::text::uuid",
+            &[&run_id],
+        )
+        .await
+        .unwrap();
+    let output: Value = row.get("output");
+    assert_eq!(output["sent"], json!({ "text": "A \"quoted\" line" }));
+    assert_eq!(output["auth"], "Bearer [redacted]");
+    let snapshot: Value = row.get("snapshot");
+    assert_eq!(snapshot["state"]["status"], 200);
+    let evs = events(&fx.db, &run_id).await;
+    let stored = format!(
+        "{}{}{}",
+        serde_json::to_string(&evs).unwrap(),
+        output,
+        snapshot
+    );
+    assert!(!stored.contains("api-secret-token-456"));
+    let call = evs
+        .iter()
+        .find(|e| e["type"] == "node.tool_call")
+        .expect("a node.tool_call event");
+    assert_eq!(call["tool"], "http.request");
+    drop(client);
+
+    let demo_net = NetPolicy {
+        allow_private: true,
+        demo_external: false,
+    };
+    let refused = enqueue(&fx.db, &fx.tenant, &wf_id, &version_id, input.clone()).await;
+    run_claimed(&fx, &pair.private_key, demo_net).await;
+    assert_eq!(run_status(&fx.db, &refused).await, "failed");
+    let client = fx.db.client().await.unwrap();
+    let error: Option<String> = client
+        .query_one(
+            "select error from runs where id = $1::text::uuid",
+            &[&refused],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(error.unwrap().contains("External requests are off"));
+
+    let strict = enqueue(&fx.db, &fx.tenant, &wf_id, &version_id, input).await;
+    run_claimed(
+        &fx,
+        &pair.private_key,
+        NetPolicy {
+            allow_private: false,
+            demo_external: true,
+        },
+    )
+    .await;
+    assert_eq!(run_status(&fx.db, &strict).await, "failed");
+
+    client
+        .execute("delete from workflows where id = $1::text::uuid", &[&wf_id])
+        .await
+        .unwrap();
+    client
+        .execute(
+            "delete from connections where id = $1::text::uuid",
+            &[&connection_id],
         )
         .await
         .unwrap();

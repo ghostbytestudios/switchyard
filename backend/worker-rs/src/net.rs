@@ -5,14 +5,21 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NetPolicy {
     pub allow_private: bool,
+    pub demo_external: bool,
+}
+
+fn flag(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
 }
 
 impl NetPolicy {
     pub fn from_env() -> NetPolicy {
-        let allow_private = std::env::var("SWITCHYARD_ALLOW_PRIVATE_HOSTS")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false);
-        NetPolicy { allow_private }
+        NetPolicy {
+            allow_private: flag("SWITCHYARD_ALLOW_PRIVATE_HOSTS"),
+            demo_external: flag("SWITCHYARD_DEMO_EXTERNAL"),
+        }
     }
 
     pub fn agent(&self, redirects: u32) -> ureq::Agent {
@@ -174,6 +181,7 @@ mod tests {
         );
         let open = NetPolicy {
             allow_private: true,
+            demo_external: false,
         };
         assert_eq!(
             permitted(open, vec![local], "localhost:80").unwrap(),

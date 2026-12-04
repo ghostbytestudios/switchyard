@@ -29933,6 +29933,1972 @@
           }
         }
       ]
+    },
+    {
+      "name": "http_request_json_body",
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "manual"
+            }
+          },
+          {
+            "id": "call",
+            "name": "Call the API",
+            "position": {
+              "x": 200,
+              "y": 0
+            },
+            "type": "http",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "method": "POST",
+              "url": "https://api.example.com/tickets/{{ $input.id }}",
+              "headers": {
+                "X-Source": "{{ $input.source }}"
+              },
+              "body": "{\"text\":\"{{ $input.text }}\",\"meta\":{\"n\":1,\"tags\":[\"a\",\"{{ $input.source }}\"],\"missing\":\"{{ $input.nope }}\"},\"all\":\"{{ $input }}\",\"note\":\"From {{ $input.source }}\"}",
+              "connectionId": "c0ffee",
+              "writeState": {
+                "status": "{{ output.status }}"
+              }
+            }
+          },
+          {
+            "id": "done",
+            "name": "Done",
+            "position": {
+              "x": 400,
+              "y": 0
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ nodes.call.output.body }}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "start",
+            "target": "call"
+          },
+          {
+            "id": "e2",
+            "source": "call",
+            "target": "done"
+          }
+        ],
+        "state": {}
+      },
+      "input": {
+        "text": "She said \"hello\"\nand left.",
+        "id": 42,
+        "source": "email"
+      },
+      "seed": 11,
+      "chaos": {
+        "failureRate": 0,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "succeeded",
+            "output": {
+              "echo": {
+                "method": "POST",
+                "url": "https://api.example.com/tickets/42",
+                "headers": {
+                  "X-Source": "email"
+                },
+                "timeoutMs": 20000,
+                "body": {
+                  "text": "She said \"hello\"\nand left.",
+                  "meta": {
+                    "n": 1,
+                    "tags": [
+                      "a",
+                      "email"
+                    ],
+                    "missing": null
+                  },
+                  "all": {
+                    "text": "She said \"hello\"\nand left.",
+                    "id": 42,
+                    "source": "email"
+                  },
+                  "note": "From email"
+                },
+                "connectionId": "c0ffee"
+              }
+            },
+            "error": null,
+            "tokens": 0,
+            "costUsd": 0,
+            "snapshot": {
+              "nodes": {
+                "start": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "She said \"hello\"\nand left.",
+                    "id": 42,
+                    "source": "email"
+                  }
+                },
+                "call": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "status": 200,
+                    "headers": {
+                      "content-type": "application/json"
+                    },
+                    "body": {
+                      "echo": {
+                        "method": "POST",
+                        "url": "https://api.example.com/tickets/42",
+                        "headers": {
+                          "X-Source": "email"
+                        },
+                        "timeoutMs": 20000,
+                        "body": {
+                          "text": "She said \"hello\"\nand left.",
+                          "meta": {
+                            "n": 1,
+                            "tags": [
+                              "a",
+                              "email"
+                            ],
+                            "missing": null
+                          },
+                          "all": {
+                            "text": "She said \"hello\"\nand left.",
+                            "id": 42,
+                            "source": "email"
+                          },
+                          "note": "From email"
+                        },
+                        "connectionId": "c0ffee"
+                      }
+                    }
+                  }
+                },
+                "done": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "echo": {
+                      "method": "POST",
+                      "url": "https://api.example.com/tickets/42",
+                      "headers": {
+                        "X-Source": "email"
+                      },
+                      "timeoutMs": 20000,
+                      "body": {
+                        "text": "She said \"hello\"\nand left.",
+                        "meta": {
+                          "n": 1,
+                          "tags": [
+                            "a",
+                            "email"
+                          ],
+                          "missing": null
+                        },
+                        "all": {
+                          "text": "She said \"hello\"\nand left.",
+                          "id": 42,
+                          "source": "email"
+                        },
+                        "note": "From email"
+                      },
+                      "connectionId": "c0ffee"
+                    }
+                  }
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken"
+              },
+              "state": {
+                "status": 200
+              },
+              "tokens": {
+                "input": 0,
+                "output": 0
+              },
+              "steps": 3,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "start",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "start",
+                "output": {
+                  "text": "She said \"hello\"\nand left.",
+                  "id": 42,
+                  "source": "email"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "call",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "call",
+                "tool": "http.request",
+                "args": {
+                  "method": "POST",
+                  "url": "https://api.example.com/tickets/42",
+                  "headers": {
+                    "X-Source": "email"
+                  },
+                  "timeoutMs": 20000,
+                  "body": {
+                    "text": "She said \"hello\"\nand left.",
+                    "meta": {
+                      "n": 1,
+                      "tags": [
+                        "a",
+                        "email"
+                      ],
+                      "missing": null
+                    },
+                    "all": {
+                      "text": "She said \"hello\"\nand left.",
+                      "id": 42,
+                      "source": "email"
+                    },
+                    "note": "From email"
+                  },
+                  "connectionId": "c0ffee"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "call",
+                "tool": "http.request",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "status",
+                "value": 200,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "call",
+                "output": {
+                  "status": 200,
+                  "headers": {
+                    "content-type": "application/json"
+                  },
+                  "body": {
+                    "echo": {
+                      "method": "POST",
+                      "url": "https://api.example.com/tickets/42",
+                      "headers": {
+                        "X-Source": "email"
+                      },
+                      "timeoutMs": 20000,
+                      "body": {
+                        "text": "She said \"hello\"\nand left.",
+                        "meta": {
+                          "n": 1,
+                          "tags": [
+                            "a",
+                            "email"
+                          ],
+                          "missing": null
+                        },
+                        "all": {
+                          "text": "She said \"hello\"\nand left.",
+                          "id": 42,
+                          "source": "email"
+                        },
+                        "note": "From email"
+                      },
+                      "connectionId": "c0ffee"
+                    }
+                  }
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "done",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "done",
+                "output": {
+                  "echo": {
+                    "method": "POST",
+                    "url": "https://api.example.com/tickets/42",
+                    "headers": {
+                      "X-Source": "email"
+                    },
+                    "timeoutMs": 20000,
+                    "body": {
+                      "text": "She said \"hello\"\nand left.",
+                      "meta": {
+                        "n": 1,
+                        "tags": [
+                          "a",
+                          "email"
+                        ],
+                        "missing": null
+                      },
+                      "all": {
+                        "text": "She said \"hello\"\nand left.",
+                        "id": 42,
+                        "source": "email"
+                      },
+                      "note": "From email"
+                    },
+                    "connectionId": "c0ffee"
+                  }
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "succeeded",
+                "output": {
+                  "echo": {
+                    "method": "POST",
+                    "url": "https://api.example.com/tickets/42",
+                    "headers": {
+                      "X-Source": "email"
+                    },
+                    "timeoutMs": 20000,
+                    "body": {
+                      "text": "She said \"hello\"\nand left.",
+                      "meta": {
+                        "n": 1,
+                        "tags": [
+                          "a",
+                          "email"
+                        ],
+                        "missing": null
+                      },
+                      "all": {
+                        "text": "She said \"hello\"\nand left.",
+                        "id": 42,
+                        "source": "email"
+                      },
+                      "note": "From email"
+                    },
+                    "connectionId": "c0ffee"
+                  }
+                },
+                "tokens": 0,
+                "costUsd": 0,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "http_request_text_body",
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "manual"
+            }
+          },
+          {
+            "id": "call",
+            "name": "Call the API",
+            "position": {
+              "x": 200,
+              "y": 0
+            },
+            "type": "http",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "method": "PUT",
+              "url": "https://api.example.com/notes",
+              "headers": {},
+              "body": "plain {{ $input.text }}",
+              "writeState": {}
+            }
+          },
+          {
+            "id": "done",
+            "name": "Done",
+            "position": {
+              "x": 400,
+              "y": 0
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ nodes.call.output.body }}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "start",
+            "target": "call"
+          },
+          {
+            "id": "e2",
+            "source": "call",
+            "target": "done"
+          }
+        ],
+        "state": {}
+      },
+      "input": {
+        "text": "She said \"hello\"\nand left.",
+        "id": 42,
+        "source": "email"
+      },
+      "seed": 11,
+      "chaos": {
+        "failureRate": 0,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "succeeded",
+            "output": {
+              "echo": {
+                "method": "PUT",
+                "url": "https://api.example.com/notes",
+                "headers": {},
+                "timeoutMs": 20000,
+                "body": "plain She said \"hello\"\nand left."
+              }
+            },
+            "error": null,
+            "tokens": 0,
+            "costUsd": 0,
+            "snapshot": {
+              "nodes": {
+                "start": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "She said \"hello\"\nand left.",
+                    "id": 42,
+                    "source": "email"
+                  }
+                },
+                "call": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "status": 200,
+                    "headers": {
+                      "content-type": "application/json"
+                    },
+                    "body": {
+                      "echo": {
+                        "method": "PUT",
+                        "url": "https://api.example.com/notes",
+                        "headers": {},
+                        "timeoutMs": 20000,
+                        "body": "plain She said \"hello\"\nand left."
+                      }
+                    }
+                  }
+                },
+                "done": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "echo": {
+                      "method": "PUT",
+                      "url": "https://api.example.com/notes",
+                      "headers": {},
+                      "timeoutMs": 20000,
+                      "body": "plain She said \"hello\"\nand left."
+                    }
+                  }
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken"
+              },
+              "state": {},
+              "tokens": {
+                "input": 0,
+                "output": 0
+              },
+              "steps": 3,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "start",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "start",
+                "output": {
+                  "text": "She said \"hello\"\nand left.",
+                  "id": 42,
+                  "source": "email"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "call",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "call",
+                "tool": "http.request",
+                "args": {
+                  "method": "PUT",
+                  "url": "https://api.example.com/notes",
+                  "headers": {},
+                  "timeoutMs": 20000,
+                  "body": "plain She said \"hello\"\nand left."
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "call",
+                "tool": "http.request",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "call",
+                "output": {
+                  "status": 200,
+                  "headers": {
+                    "content-type": "application/json"
+                  },
+                  "body": {
+                    "echo": {
+                      "method": "PUT",
+                      "url": "https://api.example.com/notes",
+                      "headers": {},
+                      "timeoutMs": 20000,
+                      "body": "plain She said \"hello\"\nand left."
+                    }
+                  }
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "done",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "done",
+                "output": {
+                  "echo": {
+                    "method": "PUT",
+                    "url": "https://api.example.com/notes",
+                    "headers": {},
+                    "timeoutMs": 20000,
+                    "body": "plain She said \"hello\"\nand left."
+                  }
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "succeeded",
+                "output": {
+                  "echo": {
+                    "method": "PUT",
+                    "url": "https://api.example.com/notes",
+                    "headers": {},
+                    "timeoutMs": 20000,
+                    "body": "plain She said \"hello\"\nand left."
+                  }
+                },
+                "tokens": 0,
+                "costUsd": 0,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "http_request_whole_reference_body",
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "manual"
+            }
+          },
+          {
+            "id": "call",
+            "name": "Call the API",
+            "position": {
+              "x": 200,
+              "y": 0
+            },
+            "type": "http",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "method": "POST",
+              "url": "https://api.example.com/echo",
+              "headers": {},
+              "body": " {{ $input }} ",
+              "writeState": {}
+            }
+          },
+          {
+            "id": "done",
+            "name": "Done",
+            "position": {
+              "x": 400,
+              "y": 0
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ nodes.call.output.body }}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "start",
+            "target": "call"
+          },
+          {
+            "id": "e2",
+            "source": "call",
+            "target": "done"
+          }
+        ],
+        "state": {}
+      },
+      "input": {
+        "text": "She said \"hello\"\nand left.",
+        "id": 42,
+        "source": "email"
+      },
+      "seed": 11,
+      "chaos": {
+        "failureRate": 0,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "succeeded",
+            "output": {
+              "echo": {
+                "method": "POST",
+                "url": "https://api.example.com/echo",
+                "headers": {},
+                "timeoutMs": 20000,
+                "body": {
+                  "text": "She said \"hello\"\nand left.",
+                  "id": 42,
+                  "source": "email"
+                }
+              }
+            },
+            "error": null,
+            "tokens": 0,
+            "costUsd": 0,
+            "snapshot": {
+              "nodes": {
+                "start": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "She said \"hello\"\nand left.",
+                    "id": 42,
+                    "source": "email"
+                  }
+                },
+                "call": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "status": 200,
+                    "headers": {
+                      "content-type": "application/json"
+                    },
+                    "body": {
+                      "echo": {
+                        "method": "POST",
+                        "url": "https://api.example.com/echo",
+                        "headers": {},
+                        "timeoutMs": 20000,
+                        "body": {
+                          "text": "She said \"hello\"\nand left.",
+                          "id": 42,
+                          "source": "email"
+                        }
+                      }
+                    }
+                  }
+                },
+                "done": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "echo": {
+                      "method": "POST",
+                      "url": "https://api.example.com/echo",
+                      "headers": {},
+                      "timeoutMs": 20000,
+                      "body": {
+                        "text": "She said \"hello\"\nand left.",
+                        "id": 42,
+                        "source": "email"
+                      }
+                    }
+                  }
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken"
+              },
+              "state": {},
+              "tokens": {
+                "input": 0,
+                "output": 0
+              },
+              "steps": 3,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "start",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "start",
+                "output": {
+                  "text": "She said \"hello\"\nand left.",
+                  "id": 42,
+                  "source": "email"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "call",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "call",
+                "tool": "http.request",
+                "args": {
+                  "method": "POST",
+                  "url": "https://api.example.com/echo",
+                  "headers": {},
+                  "timeoutMs": 20000,
+                  "body": {
+                    "text": "She said \"hello\"\nand left.",
+                    "id": 42,
+                    "source": "email"
+                  }
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "call",
+                "tool": "http.request",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "call",
+                "output": {
+                  "status": 200,
+                  "headers": {
+                    "content-type": "application/json"
+                  },
+                  "body": {
+                    "echo": {
+                      "method": "POST",
+                      "url": "https://api.example.com/echo",
+                      "headers": {},
+                      "timeoutMs": 20000,
+                      "body": {
+                        "text": "She said \"hello\"\nand left.",
+                        "id": 42,
+                        "source": "email"
+                      }
+                    }
+                  }
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "done",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "done",
+                "output": {
+                  "echo": {
+                    "method": "POST",
+                    "url": "https://api.example.com/echo",
+                    "headers": {},
+                    "timeoutMs": 20000,
+                    "body": {
+                      "text": "She said \"hello\"\nand left.",
+                      "id": 42,
+                      "source": "email"
+                    }
+                  }
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "succeeded",
+                "output": {
+                  "echo": {
+                    "method": "POST",
+                    "url": "https://api.example.com/echo",
+                    "headers": {},
+                    "timeoutMs": 20000,
+                    "body": {
+                      "text": "She said \"hello\"\nand left.",
+                      "id": 42,
+                      "source": "email"
+                    }
+                  }
+                },
+                "tokens": 0,
+                "costUsd": 0,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "http_request_get",
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "manual"
+            }
+          },
+          {
+            "id": "call",
+            "name": "Call the API",
+            "position": {
+              "x": 200,
+              "y": 0
+            },
+            "type": "http",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "method": "GET",
+              "url": "https://api.example.com/items?source={{ $input.source }}",
+              "headers": {},
+              "body": "",
+              "writeState": {}
+            }
+          },
+          {
+            "id": "done",
+            "name": "Done",
+            "position": {
+              "x": 400,
+              "y": 0
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ nodes.call.output.body }}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "start",
+            "target": "call"
+          },
+          {
+            "id": "e2",
+            "source": "call",
+            "target": "done"
+          }
+        ],
+        "state": {}
+      },
+      "input": {
+        "text": "She said \"hello\"\nand left.",
+        "id": 42,
+        "source": "email"
+      },
+      "seed": 11,
+      "chaos": {
+        "failureRate": 0,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "succeeded",
+            "output": {
+              "echo": {
+                "method": "GET",
+                "url": "https://api.example.com/items?source=email",
+                "headers": {},
+                "timeoutMs": 20000
+              }
+            },
+            "error": null,
+            "tokens": 0,
+            "costUsd": 0,
+            "snapshot": {
+              "nodes": {
+                "start": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "She said \"hello\"\nand left.",
+                    "id": 42,
+                    "source": "email"
+                  }
+                },
+                "call": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "status": 200,
+                    "headers": {
+                      "content-type": "application/json"
+                    },
+                    "body": {
+                      "echo": {
+                        "method": "GET",
+                        "url": "https://api.example.com/items?source=email",
+                        "headers": {},
+                        "timeoutMs": 20000
+                      }
+                    }
+                  }
+                },
+                "done": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "echo": {
+                      "method": "GET",
+                      "url": "https://api.example.com/items?source=email",
+                      "headers": {},
+                      "timeoutMs": 20000
+                    }
+                  }
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken"
+              },
+              "state": {},
+              "tokens": {
+                "input": 0,
+                "output": 0
+              },
+              "steps": 3,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "start",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "start",
+                "output": {
+                  "text": "She said \"hello\"\nand left.",
+                  "id": 42,
+                  "source": "email"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "call",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "call",
+                "tool": "http.request",
+                "args": {
+                  "method": "GET",
+                  "url": "https://api.example.com/items?source=email",
+                  "headers": {},
+                  "timeoutMs": 20000
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "call",
+                "tool": "http.request",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "call",
+                "output": {
+                  "status": 200,
+                  "headers": {
+                    "content-type": "application/json"
+                  },
+                  "body": {
+                    "echo": {
+                      "method": "GET",
+                      "url": "https://api.example.com/items?source=email",
+                      "headers": {},
+                      "timeoutMs": 20000
+                    }
+                  }
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "done",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "done",
+                "output": {
+                  "echo": {
+                    "method": "GET",
+                    "url": "https://api.example.com/items?source=email",
+                    "headers": {},
+                    "timeoutMs": 20000
+                  }
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "succeeded",
+                "output": {
+                  "echo": {
+                    "method": "GET",
+                    "url": "https://api.example.com/items?source=email",
+                    "headers": {},
+                    "timeoutMs": 20000
+                  }
+                },
+                "tokens": 0,
+                "costUsd": 0,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "http_request_missing",
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "manual"
+            }
+          },
+          {
+            "id": "call",
+            "name": "Call the API",
+            "position": {
+              "x": 200,
+              "y": 0
+            },
+            "type": "http",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "method": "GET",
+              "url": "https://api.example.com/missing",
+              "headers": {},
+              "body": "",
+              "writeState": {}
+            }
+          },
+          {
+            "id": "done",
+            "name": "Done",
+            "position": {
+              "x": 400,
+              "y": 0
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ nodes.call.output.body }}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "start",
+            "target": "call"
+          },
+          {
+            "id": "e2",
+            "source": "call",
+            "target": "done"
+          }
+        ],
+        "state": {}
+      },
+      "input": {
+        "text": "She said \"hello\"\nand left.",
+        "id": 42,
+        "source": "email"
+      },
+      "seed": 11,
+      "chaos": {
+        "failureRate": 0,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "failed",
+            "output": null,
+            "error": "Call the API: HTTP 404 from api.example.com",
+            "tokens": 0,
+            "costUsd": 0,
+            "snapshot": {
+              "nodes": {
+                "start": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "She said \"hello\"\nand left.",
+                    "id": 42,
+                    "source": "email"
+                  }
+                },
+                "call": {
+                  "status": "failed",
+                  "attempts": 1,
+                  "error": "HTTP 404 from api.example.com"
+                },
+                "done": {
+                  "status": "pending",
+                  "attempts": 0
+                }
+              },
+              "edges": {
+                "e1": "taken"
+              },
+              "state": {},
+              "tokens": {
+                "input": 0,
+                "output": 0
+              },
+              "steps": 2,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "start",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "start",
+                "output": {
+                  "text": "She said \"hello\"\nand left.",
+                  "id": 42,
+                  "source": "email"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "call",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "call",
+                "tool": "http.request",
+                "args": {
+                  "method": "GET",
+                  "url": "https://api.example.com/missing",
+                  "headers": {},
+                  "timeoutMs": 20000
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "call",
+                "tool": "http.request",
+                "ok": false,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.failed",
+                "nodeId": "call",
+                "error": "HTTP 404 from api.example.com",
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "failed",
+                "error": "Call the API: HTTP 404 from api.example.com",
+                "tokens": 0,
+                "costUsd": 0,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "http_request_busy_retries",
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "manual"
+            }
+          },
+          {
+            "id": "call",
+            "name": "Call the API",
+            "position": {
+              "x": 200,
+              "y": 0
+            },
+            "type": "http",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "method": "GET",
+              "url": "https://api.example.com/busy",
+              "headers": {},
+              "body": "",
+              "writeState": {}
+            }
+          },
+          {
+            "id": "done",
+            "name": "Done",
+            "position": {
+              "x": 400,
+              "y": 0
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ nodes.call.output.body }}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "start",
+            "target": "call"
+          },
+          {
+            "id": "e2",
+            "source": "call",
+            "target": "done"
+          }
+        ],
+        "state": {}
+      },
+      "input": {
+        "text": "She said \"hello\"\nand left.",
+        "id": 42,
+        "source": "email"
+      },
+      "seed": 11,
+      "chaos": {
+        "failureRate": 0,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "failed",
+            "output": null,
+            "error": "Call the API: HTTP 503 from api.example.com",
+            "tokens": 0,
+            "costUsd": 0,
+            "snapshot": {
+              "nodes": {
+                "start": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "She said \"hello\"\nand left.",
+                    "id": 42,
+                    "source": "email"
+                  }
+                },
+                "call": {
+                  "status": "failed",
+                  "attempts": 3,
+                  "error": "HTTP 503 from api.example.com"
+                },
+                "done": {
+                  "status": "pending",
+                  "attempts": 0
+                }
+              },
+              "edges": {
+                "e1": "taken"
+              },
+              "state": {},
+              "tokens": {
+                "input": 0,
+                "output": 0
+              },
+              "steps": 4,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "start",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "start",
+                "output": {
+                  "text": "She said \"hello\"\nand left.",
+                  "id": 42,
+                  "source": "email"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "call",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "call",
+                "tool": "http.request",
+                "args": {
+                  "method": "GET",
+                  "url": "https://api.example.com/busy",
+                  "headers": {},
+                  "timeoutMs": 20000
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "call",
+                "tool": "http.request",
+                "ok": false,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.retrying",
+                "nodeId": "call",
+                "attempt": 1,
+                "error": "HTTP 503 from api.example.com",
+                "delayMs": 257,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "call",
+                "attempt": 2,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "call",
+                "tool": "http.request",
+                "args": {
+                  "method": "GET",
+                  "url": "https://api.example.com/busy",
+                  "headers": {},
+                  "timeoutMs": 20000
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "call",
+                "tool": "http.request",
+                "ok": false,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.retrying",
+                "nodeId": "call",
+                "attempt": 2,
+                "error": "HTTP 503 from api.example.com",
+                "delayMs": 565,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "call",
+                "attempt": 3,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "call",
+                "tool": "http.request",
+                "args": {
+                  "method": "GET",
+                  "url": "https://api.example.com/busy",
+                  "headers": {},
+                  "timeoutMs": 20000
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "call",
+                "tool": "http.request",
+                "ok": false,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.failed",
+                "nodeId": "call",
+                "error": "HTTP 503 from api.example.com",
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "failed",
+                "error": "Call the API: HTTP 503 from api.example.com",
+                "tokens": 0,
+                "costUsd": 0,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "http_request_chaos",
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "manual"
+            }
+          },
+          {
+            "id": "call",
+            "name": "Call the API",
+            "position": {
+              "x": 200,
+              "y": 0
+            },
+            "type": "http",
+            "config": {
+              "retries": 3,
+              "timeoutMs": 20000,
+              "method": "GET",
+              "url": "https://api.example.com/items",
+              "headers": {},
+              "body": "",
+              "writeState": {}
+            }
+          },
+          {
+            "id": "done",
+            "name": "Done",
+            "position": {
+              "x": 400,
+              "y": 0
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ nodes.call.output.body }}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "start",
+            "target": "call"
+          },
+          {
+            "id": "e2",
+            "source": "call",
+            "target": "done"
+          }
+        ],
+        "state": {}
+      },
+      "input": {
+        "text": "She said \"hello\"\nand left.",
+        "id": 42,
+        "source": "email"
+      },
+      "seed": 3,
+      "chaos": {
+        "failureRate": 0.35,
+        "malformedRate": 0.3,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "succeeded",
+            "output": {
+              "echo": {
+                "method": "GET",
+                "url": "https://api.example.com/items",
+                "headers": {},
+                "timeoutMs": 20000
+              }
+            },
+            "error": null,
+            "tokens": 0,
+            "costUsd": 0,
+            "snapshot": {
+              "nodes": {
+                "start": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "She said \"hello\"\nand left.",
+                    "id": 42,
+                    "source": "email"
+                  }
+                },
+                "call": {
+                  "status": "done",
+                  "attempts": 2,
+                  "output": {
+                    "status": 200,
+                    "headers": {
+                      "content-type": "application/json"
+                    },
+                    "body": {
+                      "echo": {
+                        "method": "GET",
+                        "url": "https://api.example.com/items",
+                        "headers": {},
+                        "timeoutMs": 20000
+                      }
+                    }
+                  }
+                },
+                "done": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "echo": {
+                      "method": "GET",
+                      "url": "https://api.example.com/items",
+                      "headers": {},
+                      "timeoutMs": 20000
+                    }
+                  }
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken"
+              },
+              "state": {},
+              "tokens": {
+                "input": 0,
+                "output": 0
+              },
+              "steps": 4,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "start",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "start",
+                "output": {
+                  "text": "She said \"hello\"\nand left.",
+                  "id": 42,
+                  "source": "email"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "call",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "call",
+                "tool": "http.request",
+                "args": {
+                  "method": "GET",
+                  "url": "https://api.example.com/items",
+                  "headers": {},
+                  "timeoutMs": 20000
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "call",
+                "tool": "http.request",
+                "ok": false,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.retrying",
+                "nodeId": "call",
+                "attempt": 1,
+                "error": "http.request returned 429 (simulated)",
+                "delayMs": 267,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "call",
+                "attempt": 2,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "call",
+                "tool": "http.request",
+                "args": {
+                  "method": "GET",
+                  "url": "https://api.example.com/items",
+                  "headers": {},
+                  "timeoutMs": 20000
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "call",
+                "tool": "http.request",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "call",
+                "output": {
+                  "status": 200,
+                  "headers": {
+                    "content-type": "application/json"
+                  },
+                  "body": {
+                    "echo": {
+                      "method": "GET",
+                      "url": "https://api.example.com/items",
+                      "headers": {},
+                      "timeoutMs": 20000
+                    }
+                  }
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "done",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "done",
+                "output": {
+                  "echo": {
+                    "method": "GET",
+                    "url": "https://api.example.com/items",
+                    "headers": {},
+                    "timeoutMs": 20000
+                  }
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "succeeded",
+                "output": {
+                  "echo": {
+                    "method": "GET",
+                    "url": "https://api.example.com/items",
+                    "headers": {},
+                    "timeoutMs": 20000
+                  }
+                },
+                "tokens": 0,
+                "costUsd": 0,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }
