@@ -1,10 +1,9 @@
 [build]
   command = "npm run build --workspace @switchyard/frontend"
-  publish = ".next"
+  publish = "frontend/.next"
 
 [build.environment]
   NODE_VERSION = "24"
 
 [[plugins]]
   package = "@netlify/plugin-nextjs"
-
