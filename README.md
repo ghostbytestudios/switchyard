@@ -72,7 +72,7 @@ For the full description, see [docs/architecture.md](docs/architecture.md).
 | `e2e/` | Browser tests with Playwright against the web app, the worker and Postgres |
 | `infra/` | SQL migrations, Docker Compose for local Postgres, Render blueprint |
 | `.github/` | The CI, merge and deploy workflows, the pipeline configuration and the pipeline scripts |
-| `docs/` | Architecture, deployment, design and decision records |
+| `docs/` | Architecture, deployment and design |
 
 ## Setup on your computer
 
@@ -177,7 +177,7 @@ A new user gets a personal workspace with the owner role. Set `AUTH_ALLOWED_EMAI
 
 Sign-in is for users only. It is separate from the model keys that a team supplies.
 
-See [ADR 0009](docs/decisions/0009-oauth-sign-in.md) and the [sign-in section of the deployment guide](docs/deployment.md#sign-in).
+See the [sign-in section of the deployment guide](docs/deployment.md#sign-in).
 
 ## Model providers
 
@@ -201,7 +201,7 @@ The provider catalog is in `shared/src/model-providers.ts`. It has these entries
 
 An agent node can have a list of fallback models. If a model call fails, the engine tries the subsequent model in the list. The retry policy of the node applies to the full list.
 
-A new OpenAI-compatible provider needs one catalog entry. See [ADR 0013](docs/decisions/0013-open-model-providers.md).
+A new OpenAI-compatible provider needs one catalog entry.
 
 ## Tests
 
@@ -244,7 +244,7 @@ pull request -> CI -> gate -> merge -> deploy -> smoke test
 CI runs on each pull request and on each push to `main`.
 
 - **Path routing.** The **changes** job reads the changed files and selects the lanes to run. The lanes are `node`, `rust`, `worker`, `schema`, `e2e` and `pipeline`. A lane that is not selected does not run.
-- A change in `docs/`, in `.claude/` or in a `.md` file starts no lane.
+- A change in `docs/` or in a `.md` file starts no lane.
 - A change in `.github/`, or a file that no lane knows, starts all the lanes. A run on `main` starts all the lanes.
 - **Browser tests.** The `e2e` lane builds the worker and the web app and runs the Playwright tests against a Postgres service container.
 - **Gate.** The **gate** job passes only when each selected job passes. The branch protection for `main` uses `gate` as the one required check.
@@ -302,4 +302,3 @@ A guide for self-hosted and on-premises installation is in work. Until it is ava
 - [Deployment](docs/deployment.md)
 - [Design direction](docs/design.md)
 - [What we took from Flowise](docs/flowise-inspiration.md)
-- [Decision records](docs/decisions/)
