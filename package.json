@@ -22,6 +22,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "e2e": "npm run e2e --workspace @switchyard/e2e",
-    "build": "npm run build --workspace @switchyard/frontend"
+    "build": "npm run build --workspace @switchyard/frontend",
+    "build:tools": "node infra/selfhost/build-tools.mjs"
   }
 }
