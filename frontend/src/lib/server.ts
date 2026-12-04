@@ -8,18 +8,28 @@ import { getDb } from '@/lib/db';
 export { getDb };
 
 export const WORKSPACE_COOKIE = 'sy_ws';
+export const DEMO_COOKIE = 'sy_demo';
 
-function demoEmail(): string | undefined {
+type Jar = Awaited<ReturnType<typeof cookies>>;
+
+function demoEmail(jar: Jar): string | undefined {
   if (!demoAuthEnabled) return undefined;
+  if (jar.get(DEMO_COOKIE)?.value !== '1') return undefined;
   return process.env.DEMO_USER_EMAIL ?? 'demo@switchyard.dev';
 }
 
 export async function getSession(): Promise<Session> {
   const authed = (await auth())?.user?.email;
-  const email = authed ?? demoEmail();
+  const jar = await cookies();
+  const email = authed ?? demoEmail(jar);
   if (!email) throw new ApiError(401, 'Sign in to continue.');
-  const slug = (await cookies()).get(WORKSPACE_COOKIE)?.value;
+  const slug = jar.get(WORKSPACE_COOKIE)?.value;
   return sessionFor(getDb(), normalizeEmail(email), slug);
+}
+
+export async function isDemoSession(): Promise<boolean> {
+  if ((await auth())?.user?.email) return false;
+  return demoEmail(await cookies()) !== undefined;
 }
 
 export async function tryGetSession(): Promise<Session | null> {

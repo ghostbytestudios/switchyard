@@ -356,7 +356,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
           </ul>
         )}
 
-        <div style={{ display: 'flex', flex: 1, minHeight: 560, border: '1px solid var(--line)', borderRadius: 10, overflow: 'hidden' }}>
+        <div className="canvas-wrap">
           <div ref={canvasRef} className="canvas" style={{ border: 0, borderRadius: 0 }} aria-label="Workflow graph" role="region">
             <ReactFlow
               nodes={nodes}
@@ -385,7 +385,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
               </p>
             )}
           </div>
-          <div style={{ position: 'relative', flex: '0 0 300px' }}>
+          <div className="lane-slot">
             <TimelineLane nodes={executable} positions={positions} view={view} />
           </div>
         </div>

@@ -27,7 +27,7 @@ export default async function WorkflowsPage() {
               {workflows.map((w) => (
                 <li key={w.id}>
                   <Link href={`/workflows/${w.id}`}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="grow">
                       <div style={{ fontWeight: 600 }}>{w.name}</div>
                       <div className="muted" style={{ fontSize: 13 }}>{w.description}</div>
                     </div>

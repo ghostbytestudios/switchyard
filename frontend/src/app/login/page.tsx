@@ -43,8 +43,8 @@ export default async function LoginPage() {
 
         {demoAuthEnabled && (
           <div className="auth-demo">
-            <span className="muted" style={{ fontSize: 12 }}>Local development</span>
-            <a href="/workflows" className="btn btn-sm auth-btn">Continue as demo user</a>
+            <span className="muted" style={{ fontSize: 12 }}>Just looking?</span>
+            <a href="/demo" className="btn btn-sm auth-btn">Try the demo</a>
           </div>
         )}
       </section>
