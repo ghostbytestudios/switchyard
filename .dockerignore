@@ -1,0 +1,15 @@
+.git
+.github
+.claude
+.next
+.netlify
+node_modules
+target
+dist
+coverage
+test-results
+playwright-report
+.env
+.env.*
+!.env.example
+*.tsbuildinfo

@@ -19,7 +19,7 @@
 
 ## Queue
 
-The queue is native in Postgres. The `jobs` table holds the `run.execute` jobs. [ADR 0012](decisions/0012-native-postgres-queue.md) gives the reasons and replaces [ADR 0003](decisions/0003-use-pg-boss.md).
+The queue is native in Postgres. The `jobs` table holds the `run.execute` jobs. The worker is a Rust service, so it cannot use a queue library for Node.
 
 | Part | Written by | Read by |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ A `schedule` node is an entry node, as a `trigger` node is. It has a cron expres
 
 ## Sign-in
 
-Auth.js (NextAuth) signs in users with GitHub and Google over OAuth 2. [ADR 0009](decisions/0009-oauth-sign-in.md) gives the reasons.
+Auth.js (NextAuth) signs in users with GitHub and Google over OAuth 2. The provider checks the identity of the user, so the project does not store passwords.
 
 1. The browser opens `/login` and selects a provider. The route handler `/api/auth/[...nextauth]` starts the OAuth flow.
 2. The provider returns the user. The sign-in callback finds or makes a user by the verified email. A new user gets a personal workspace with the owner role. An optional `AUTH_ALLOWED_EMAILS` list can refuse an email.
@@ -73,7 +73,7 @@ set local role switchyard_app;
 select set_config('app.tenant_id', $1, true);
 ```
 
-`switchyard_app` does not own the tables and does not have `BYPASSRLS`. Thus the `tenant_isolation` policies apply. If the code does not set the tenant, `app_tenant()` is null and no row matches. See [ADR 0005](decisions/0005-rls-via-set-role.md).
+`switchyard_app` does not own the tables and does not have `BYPASSRLS`. Thus the `tenant_isolation` policies apply. If the code does not set the tenant, `app_tenant()` is null and no row matches.
 
 The migration `infra/db/migrations/0002_rls.sql` defines these rules:
 
@@ -91,7 +91,7 @@ The `memberships` table holds the roles: owner, editor, approver and viewer. `re
 
 The API seals bring-your-own keys with the public X25519 key of the worker (HKDF-SHA256, AES-256-GCM, tenant id as associated data). Only the worker has the private key. The web tier can store a key, but it cannot read the key. The UI shows only the last characters. A sealed key in a row of a different tenant does not open.
 
-A `provider_keys` row has a `provider`, an optional `model` and an optional `base_url`. The agent node's `model` field holds the key id. The worker opens the key with the Rust key vault and builds a Rust adapter. [ADR 0010](decisions/0010-real-provider-adapters.md) and [ADR 0013](decisions/0013-open-model-providers.md) give the reasons.
+A `provider_keys` row has a `provider`, an optional `model` and an optional `base_url`. The agent node's `model` field holds the key id. The worker opens the key with the Rust key vault and builds a Rust adapter.
 
 The worker has three adapters: Anthropic, Google Gemini and OpenAI. They live in the worker, not the engine, so the engine keeps no network code. Before a run, the worker builds an adapter for each non-simulated model the graph uses, which includes the fallback models, and passes the set to the engine. An agent node with the model `simulated` uses the deterministic provider in the engine. Each adapter raises a retryable error on HTTP 429, 529 and 5xx.
 
@@ -101,7 +101,7 @@ The worker removes the opened keys of a run from each run event before it writes
 
 ## Connectors
 
-The **Connectors** page has three parts: connections, custom tools and MCP servers. [ADR 0014](decisions/0014-connectors.md) gives the reasons for the design.
+The **Connectors** page has three parts: connections, custom tools and MCP servers.
 
 A `connections` row holds a sealed secret for one API host. The types are bearer token, header, basic sign-in and query parameter. The API seals the secret with the same key vault as a model key, thus only the worker can open it. The worker adds the secret to a request only when the host of the request is the host of the connection, and only on HTTPS. It does not follow a redirect for a request that has a secret.
 

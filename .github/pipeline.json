@@ -2,6 +2,8 @@
   "baseBranch": "main",
   "ciWorkflow": "ci.yml",
   "deployWorkflow": "deploy.yml",
+  "mergeWorkflow": "merge.yml",
+  "gateJob": "gate",
   "mergeMethod": "squash",
   "labels": {
     "rework": "needs-rework",
@@ -20,8 +22,7 @@
   ],
   "ci": {
     "ignore": [
-      "docs/",
-      ".claude/"
+      "docs/"
     ],
     "ignoreSuffixes": [
       ".md"

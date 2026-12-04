@@ -17,7 +17,7 @@ test("runs all lanes when the changed files are not known", () => {
 });
 
 test("runs no lane for docs only", () => {
-  assert.deepEqual(on(selectLanes(["docs/deployment.md", "README.md", "frontend/AGENTS.md"], ci)), []);
+  assert.deepEqual(on(selectLanes(["docs/deployment.md", "README.md", "backend/engine-rs/README.md"], ci)), []);
 });
 
 test("runs no lane for an empty change", () => {

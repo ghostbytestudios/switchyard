@@ -27,7 +27,8 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
     const sha = pull.head.sha;
     const blocked = pull.draft || labels.includes(hold);
     const run = await api.latestCiRun(sha);
-    const state = ciState(run);
+    const gate = run ? await api.gateJob(run.id) : null;
+    const state = ciState(run, gate);
 
     if (state === "running") {
       if (!blocked) inFlight = true;
@@ -38,7 +39,7 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
     if (state === "failed") {
       const comments = await api.listComments(pull.number);
       if (!hasReworkComment(comments, sha, "ci")) {
-        const jobs = (await api.failedJobs(run.id)).filter((job) => job.name !== "gate");
+        const jobs = (await api.failedJobs(run.id)).filter((job) => job.name !== config.gateJob);
         await replaceReworkComment(api, pull, comments, ciReworkBody({ sha, run, jobs }));
       }
       if (!labels.includes(rework)) await api.addLabel(pull.number, rework);
