@@ -13,14 +13,29 @@ struct HttpStub;
 
 impl ToolHost for HttpStub {
     fn spec(&self, name: &str) -> Option<ToolSpec> {
-        (name == HTTP_TOOL).then(|| ToolSpec {
-            name: name.to_string(),
-            description: "A stub for the HTTP request host tool.".into(),
-            parameters: None,
-        })
+        match name {
+            HTTP_TOOL => Some(ToolSpec {
+                name: name.to_string(),
+                description: "A stub for the HTTP request host tool.".into(),
+                parameters: None,
+            }),
+            "tickets.create" => Some(ToolSpec {
+                name: name.to_string(),
+                description: "Create a ticket.".into(),
+                parameters: Some(
+                    json!({ "type": "object", "properties": { "title": { "type": "string" } } }),
+                ),
+            }),
+            _ => None,
+        }
     }
 
     fn run(&self, name: &str, args: &Value) -> Option<Result<Value, ToolFailure>> {
+        if name == "tickets.create" {
+            return Some(Ok(
+                json!({ "status": 201, "body": { "id": "T-1", "args": args } }),
+            ));
+        }
         if name != HTTP_TOOL {
             return None;
         }

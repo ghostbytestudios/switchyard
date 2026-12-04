@@ -4,9 +4,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+
 use serde_json::{json, Value};
+use switchyard_engine::ToolHost;
 use switchyard_worker::net::NetPolicy;
 use switchyard_worker::tools::http::{perform, Connection, HttpCall, MAX_RESPONSE_BYTES};
+use switchyard_worker::tools::{CustomTool, ToolSet, WorkerTools};
 
 const LOCAL: NetPolicy = NetPolicy {
     allow_private: true,
@@ -314,5 +319,84 @@ fn incorrect_requests_do_not_leave_the_worker() {
         .unwrap();
         assert!(!err.retryable, "{method} {target}");
     }
+    assert!(server.seen.lock().unwrap().is_empty());
+}
+
+fn ticket_tool(server: &Server) -> CustomTool {
+    CustomTool {
+        name: "tickets.create".into(),
+        description: "Create a ticket.".into(),
+        parameters: json!({ "type": "object", "required": ["title"], "properties": { "title": { "type": "string" } } }),
+        method: "POST".into(),
+        url: format!(
+            "{}/{{{{ $vars.area }}}}/tickets/{{{{ args.queue }}}}?tag={{{{ args.tag }}}}",
+            server.url
+        ),
+        headers: vec![("X-Team".into(), "{{ $vars.team }}".into())],
+        body: r#"{"title":"{{ args.title }}","priority":"{{ args.priority }}"}"#.into(),
+        connection_id: Some("conn-1".into()),
+    }
+}
+
+fn tool_host(server: &Server, external: bool) -> WorkerTools {
+    let tool = ticket_tool(server);
+    WorkerTools::new(
+        LOCAL,
+        external,
+        ToolSet {
+            connections: HashMap::from([(
+                "conn-1".to_string(),
+                connection(server, "bearer", None),
+            )]),
+            custom: HashMap::from([(tool.name.clone(), tool)]),
+            vars: json!({ "area": "v2", "team": "support" }),
+        },
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+#[test]
+fn a_custom_tool_fills_its_request_from_the_arguments_of_the_model() {
+    let server = serve(vec![reply(201, "application/json", r#"{"id":"T-1"}"#)]);
+    let host = tool_host(&server, true);
+    let spec = host.spec("tickets.create").unwrap();
+    assert_eq!(spec.description, "Create a ticket.");
+    assert_eq!(spec.parameters.unwrap()["required"], json!(["title"]));
+    assert!(host.spec("tickets.delete").is_none());
+    assert!(host.run("tickets.delete", &json!({})).is_none());
+
+    let args = json!({ "title": "A \"quoted\" title", "priority": 2, "queue": "../admin?x=1", "tag": "a b&c" });
+    let result = host.run("tickets.create", &args).unwrap().ok().unwrap();
+    assert_eq!(result, json!({ "status": 201, "body": { "id": "T-1" } }));
+    let dots = host
+        .run("tickets.create", &json!({ "title": "x", "queue": ".." }))
+        .unwrap()
+        .err()
+        .unwrap();
+    assert!(dots.message.contains("cannot be"));
+    let seen = server.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0]
+        .0
+        .starts_with("POST /v2/tickets/..%2Fadmin%3Fx%3D1?tag=a%20b%26c "));
+    let head = seen[0].0.to_lowercase();
+    assert!(head.contains("x-team: support"));
+    assert!(head.contains("authorization: bearer tok_secret_value_123"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&seen[0].1).unwrap(),
+        json!({ "title": "A \"quoted\" title", "priority": 2 })
+    );
+}
+
+#[test]
+fn a_workspace_without_external_access_runs_no_custom_tool() {
+    let server = serve(vec![]);
+    let host = tool_host(&server, false);
+    let err = host
+        .run("tickets.create", &json!({ "title": "x" }))
+        .unwrap()
+        .err()
+        .unwrap();
+    assert!(err.message.contains("External requests are off"));
     assert!(server.seen.lock().unwrap().is_empty());
 }

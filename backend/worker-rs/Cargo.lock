@@ -1546,6 +1546,7 @@ dependencies = [
  "futures-util",
  "indexmap",
  "native-tls",
+ "percent-encoding",
  "postgres-native-tls",
  "rand 0.8.8",
  "regex",

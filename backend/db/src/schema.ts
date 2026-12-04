@@ -148,6 +148,22 @@ export const connections = pgTable('connections', {
   createdAt: created(),
 });
 
+export const customTools = pgTable('custom_tools', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  name: text('name').notNull(),
+  description: text('description').notNull(),
+  parameters: jsonb('parameters').$type<Record<string, unknown>>().notNull(),
+  method: text('method').notNull(),
+  url: text('url').notNull(),
+  headers: jsonb('headers').$type<Record<string, string>>().notNull().default({}),
+  body: text('body').notNull().default(''),
+  connectionId: uuid('connection_id'),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const apiKeys = pgTable('api_keys', {
   id: uuid('id').primaryKey().defaultRandom(),
   tenantId: uuid('tenant_id').notNull(),

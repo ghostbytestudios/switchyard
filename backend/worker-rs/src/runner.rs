@@ -53,8 +53,16 @@ pub async fn process_run(
     let snapshot = loaded.snapshot.as_ref().and_then(snapshot::from_json);
     let (providers, mut secrets) =
         build_providers(db, private_key, tenant_id, &graph, net, cancel.clone()).await?;
-    let (tools, tool_secrets) =
-        crate::tools::load(db, private_key, tenant_id, &graph, net, cancel.clone()).await?;
+    let (tools, tool_secrets) = crate::tools::load(
+        db,
+        private_key,
+        tenant_id,
+        &graph,
+        &loaded.vars,
+        net,
+        cancel.clone(),
+    )
+    .await?;
     secrets.extend(tool_secrets);
     let secrets = Arc::new(secrets);
 

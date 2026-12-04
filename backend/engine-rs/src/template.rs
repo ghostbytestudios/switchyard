@@ -120,6 +120,25 @@ pub fn resolve_body(template: &str, scope: &Value) -> Option<Value> {
     }
 }
 
+pub fn render(template: &str, value_of: &dyn Fn(&str) -> String) -> String {
+    let b = template.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    let mut lit_start = 0;
+    while i < b.len() {
+        if let Some((end, path)) = parse_ref_at(b, i) {
+            out.push_str(&template[lit_start..i]);
+            out.push_str(&value_of(&path));
+            i = end;
+            lit_start = end;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&template[lit_start..]);
+    out
+}
+
 pub fn resolve_string(template: &str, scope: &Value) -> String {
     stringify(&resolve_template(template, scope))
 }

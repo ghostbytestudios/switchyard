@@ -580,6 +580,24 @@ async fn an_http_node_calls_an_api_with_a_sealed_connection() {
         .await
         .unwrap();
     let connection_id: String = connection.get(0);
+    tx.execute(
+        "delete from custom_tools where name = 'worker_test.echo'",
+        &[],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "insert into custom_tools (tenant_id, name, description, parameters, method, url, headers, body, connection_id) \
+         values ($1::text::uuid, 'worker_test.echo', 'Echo a note.', '{\"type\":\"object\"}', 'POST', $2, '{}', $3, $4::text::uuid)",
+        &[
+            &fx.tenant,
+            &format!("http://{host}/notes/{{{{ args.id }}}}"),
+            &"{\"note\":\"{{ args.note }}\",\"company\":\"{{ $vars.company_name }}\"}",
+            &connection_id,
+        ],
+    )
+    .await
+    .unwrap();
     let graph = json!({
         "nodes": [
             { "type": "trigger", "id": "start", "name": "Start", "position": { "x": 0, "y": 0 }, "config": { "kind": "manual" } },
@@ -587,12 +605,16 @@ async fn an_http_node_calls_an_api_with_a_sealed_connection() {
               "config": { "method": "POST", "url": format!("http://{host}/tickets"), "headers": { "X-Source": "worker-test" },
                           "body": "{\"text\":\"{{ $input.text }}\"}", "connectionId": connection_id,
                           "retries": 0, "timeoutMs": 5000, "writeState": { "status": "{{ output.status }}" } } },
+            { "type": "tool", "id": "echo", "name": "Echo", "position": { "x": 0, "y": 150 },
+              "config": { "tool": "worker_test.echo", "args": { "id": "a/b", "note": "{{ $input.text }}" },
+                          "retries": 0, "timeoutMs": 5000, "writeState": {} } },
             { "type": "output", "id": "out", "name": "Out", "position": { "x": 0, "y": 200 },
               "config": { "template": "{{ nodes.call.output.body }}" } }
         ],
         "edges": [
             { "id": "e1", "source": "start", "target": "call" },
-            { "id": "e2", "source": "call", "target": "out" }
+            { "id": "e2", "source": "call", "target": "echo" },
+            { "id": "e3", "source": "echo", "target": "out" }
         ],
         "state": {}
     });
@@ -638,6 +660,11 @@ async fn an_http_node_calls_an_api_with_a_sealed_connection() {
     assert_eq!(output["auth"], "Bearer [redacted]");
     let snapshot: Value = row.get("snapshot");
     assert_eq!(snapshot["state"]["status"], 200);
+    let echoed = &snapshot["nodes"]["echo"]["output"];
+    assert_eq!(echoed["status"], 200);
+    assert_eq!(echoed["body"]["sent"]["note"], "A \"quoted\" line");
+    assert_eq!(echoed["body"]["sent"]["company"], "Acme Support");
+    assert_eq!(echoed["body"]["auth"], "Bearer [redacted]");
     let evs = events(&fx.db, &run_id).await;
     let stored = format!(
         "{}{}{}",
@@ -685,6 +712,13 @@ async fn an_http_node_calls_an_api_with_a_sealed_connection() {
 
     client
         .execute("delete from workflows where id = $1::text::uuid", &[&wf_id])
+        .await
+        .unwrap();
+    client
+        .execute(
+            "delete from custom_tools where name = 'worker_test.echo'",
+            &[],
+        )
         .await
         .unwrap();
     client

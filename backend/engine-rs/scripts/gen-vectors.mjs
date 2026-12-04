@@ -20,6 +20,15 @@ const httpStub = {
   },
 };
 
+const ticketStub = {
+  name: 'tickets.create',
+  description: 'Create a ticket.',
+  parameters: { type: 'object', properties: { title: { type: 'string' } } },
+  async run(args) {
+    return { status: 201, body: { id: 'T-1', args } };
+  },
+};
+
 const httpGraph = (config) => ({
   nodes: [
     { id: 'start', name: 'Start', position: { x: 0, y: 0 }, type: 'trigger', config: {} },
@@ -47,7 +56,7 @@ async function runStep({ graph, input, seed, chaos, limits, snapshot, approvals 
     snapshot,
     approvals,
     providerFor: () => createSimulatedProvider({ chaos, sleep: instant }),
-    tools: createToolRegistry([...builtinTools, httpStub]),
+    tools: createToolRegistry([...builtinTools, httpStub, ticketStub]),
     onEvent: (e) => void events.push(e),
     sleep: instant,
     now: () => 0,
@@ -354,6 +363,28 @@ scenarios.push(
     input: httpInput,
     seed: 3,
     chaos: chaosy,
+    steps: [{}],
+  }),
+);
+
+scenarios.push(
+  await scenario({
+    name: 'hosted_custom_tool',
+    graph: {
+      nodes: [
+        { id: 'start', name: 'Start', position: { x: 0, y: 0 }, type: 'trigger', config: {} },
+        { id: 'helper', name: 'Helper', position: { x: 200, y: 0 }, type: 'agent', config: { tools: ['tickets.create', 'kb.search', 'http.request'] } },
+        { id: 'file', name: 'File a ticket', position: { x: 400, y: 0 }, type: 'tool', config: { tool: 'tickets.create', args: { title: '{{ $input.text }}' } } },
+        { id: 'done', name: 'Done', position: { x: 600, y: 0 }, type: 'output', config: { template: '{{ nodes.file.output.body }}' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'start', target: 'helper' },
+        { id: 'e2', source: 'helper', target: 'file' },
+        { id: 'e3', source: 'file', target: 'done' },
+      ],
+    },
+    input: { text: 'The export page shows an error.' },
+    seed: 5,
     steps: [{}],
   }),
 );

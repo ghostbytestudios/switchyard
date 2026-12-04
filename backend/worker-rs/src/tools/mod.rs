@@ -6,7 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use serde_json::Value;
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use serde_json::{json, Value};
+use switchyard_engine::template::{lookup, render, resolve_body, resolve_string};
+use switchyard_engine::tools::is_builtin;
 use switchyard_engine::{ToolFailure, ToolHost, ToolSpec, WorkflowGraph, WorkflowNode, HTTP_TOOL};
 use switchyard_keyvault::{load_private_key, open, SealedSecret};
 
@@ -17,11 +20,46 @@ use http::{perform, Connection, HttpCall};
 const EXTERNAL_OFF: &str =
     "External requests are off in the demo workspace. Use your own workspace for this node.";
 
+const URL_VALUE: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+#[derive(Clone, Debug)]
+pub struct CustomTool {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+    pub connection_id: Option<String>,
+}
+
+#[derive(Default)]
+pub struct ToolSet {
+    pub connections: HashMap<String, Connection>,
+    pub custom: HashMap<String, CustomTool>,
+    pub vars: Value,
+}
+
 pub struct WorkerTools {
     net: NetPolicy,
     external: bool,
     connections: HashMap<String, Connection>,
+    custom: HashMap<String, CustomTool>,
+    vars: Value,
     cancel: Arc<AtomicBool>,
+}
+
+fn text_of(value: Option<Value>) -> String {
+    match value {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s,
+        Some(other) => other.to_string(),
+    }
 }
 
 fn refuse(message: impl Into<String>) -> ToolFailure {
@@ -35,15 +73,55 @@ impl WorkerTools {
     pub fn new(
         net: NetPolicy,
         external: bool,
-        connections: HashMap<String, Connection>,
+        set: ToolSet,
         cancel: Arc<AtomicBool>,
     ) -> WorkerTools {
         WorkerTools {
             net,
             external,
-            connections,
+            connections: set.connections,
+            custom: set.custom,
+            vars: set.vars,
             cancel,
         }
+    }
+
+    fn custom_request(&self, tool: &CustomTool, args: &Value) -> Result<Value, ToolFailure> {
+        self.check()?;
+        let scope = json!({ "args": args, "$vars": self.vars });
+        let dots = std::cell::Cell::new(false);
+        let url = render(&tool.url, &|path| {
+            let value = text_of(lookup(&scope, path));
+            if path.starts_with("args.") {
+                dots.set(dots.get() || value == "." || value == "..");
+                utf8_percent_encode(&value, URL_VALUE).to_string()
+            } else {
+                value
+            }
+        });
+        if dots.get() {
+            return Err(refuse(
+                "An argument that goes into the URL cannot be \".\" or \"..\".",
+            ));
+        }
+        let headers = tool
+            .headers
+            .iter()
+            .map(|(name, tpl)| (name.clone(), resolve_string(tpl, &scope)))
+            .collect();
+        let body = resolve_body(&tool.body, &scope);
+        let reply = perform(
+            self.net,
+            HttpCall {
+                method: &tool.method,
+                url: &url,
+                headers,
+                body: body.as_ref(),
+                timeout: Duration::from_secs(20),
+                connection: self.connection(tool.connection_id.as_deref())?,
+            },
+        )?;
+        Ok(json!({ "status": reply["status"], "body": reply["body"] }))
     }
 
     fn check(&self) -> Result<(), ToolFailure> {
@@ -103,15 +181,27 @@ impl WorkerTools {
 
 impl ToolHost for WorkerTools {
     fn spec(&self, name: &str) -> Option<ToolSpec> {
-        (name == HTTP_TOOL).then(|| ToolSpec {
-            name: name.to_string(),
-            description: "Send an HTTP request.".into(),
-            parameters: None,
+        if name == HTTP_TOOL {
+            return Some(ToolSpec {
+                name: name.to_string(),
+                description: "Send an HTTP request.".into(),
+                parameters: None,
+            });
+        }
+        self.custom.get(name).map(|tool| ToolSpec {
+            name: tool.name.clone(),
+            description: tool.description.clone(),
+            parameters: Some(tool.parameters.clone()),
         })
     }
 
     fn run(&self, name: &str, args: &Value) -> Option<Result<Value, ToolFailure>> {
-        (name == HTTP_TOOL).then(|| self.http_request(args))
+        if name == HTTP_TOOL {
+            return Some(self.http_request(args));
+        }
+        self.custom
+            .get(name)
+            .map(|tool| self.custom_request(tool, args))
     }
 }
 
@@ -128,11 +218,29 @@ fn wanted_connections(graph: &WorkflowGraph) -> HashSet<String> {
         .collect()
 }
 
+fn wanted_tools(graph: &WorkflowGraph) -> Vec<String> {
+    let mut names: HashSet<String> = HashSet::new();
+    for node in &graph.nodes {
+        match node {
+            WorkflowNode::Agent { config, .. } => names.extend(config.tools.iter().cloned()),
+            WorkflowNode::Tool { config, .. } => {
+                names.insert(config.tool.clone());
+            }
+            _ => {}
+        }
+    }
+    names
+        .into_iter()
+        .filter(|name| !is_builtin(name) && name != HTTP_TOOL)
+        .collect()
+}
+
 pub async fn load(
     db: &Db,
     private_key: Option<&str>,
     tenant_id: &str,
     graph: &WorkflowGraph,
+    vars: &Value,
     net: NetPolicy,
     cancel: Arc<AtomicBool>,
 ) -> Result<(WorkerTools, Vec<String>)> {
@@ -140,13 +248,14 @@ pub async fn load(
         .nodes
         .iter()
         .any(|node| matches!(node, WorkflowNode::Http { .. }));
-    if !uses_http {
+    let tool_names = wanted_tools(graph);
+    if !uses_http && tool_names.is_empty() {
         return Ok((
-            WorkerTools::new(net, false, HashMap::new(), cancel),
+            WorkerTools::new(net, false, ToolSet::default(), cancel),
             Vec::new(),
         ));
     }
-    let wanted = wanted_connections(graph);
+    let mut wanted = wanted_connections(graph);
 
     let mut client = db.client().await?;
     let tx = begin_tenant(&mut client, tenant_id).await?;
@@ -156,6 +265,44 @@ pub async fn load(
             &[&tenant_id],
         )
         .await?;
+    let tool_rows = if tool_names.is_empty() {
+        Vec::new()
+    } else {
+        tx.query(
+            "select name, description, parameters, method, url, headers, body, connection_id::text \
+             from custom_tools where name = any($1)",
+            &[&tool_names],
+        )
+        .await?
+    };
+    let mut set = ToolSet {
+        vars: vars.clone(),
+        ..ToolSet::default()
+    };
+    for row in tool_rows {
+        let headers: Value = row.get("headers");
+        let tool = CustomTool {
+            name: row.get("name"),
+            description: row.get("description"),
+            parameters: row.get("parameters"),
+            method: row.get("method"),
+            url: row.get("url"),
+            headers: headers
+                .as_object()
+                .map(|map| {
+                    map.iter()
+                        .map(|(k, v)| (k.clone(), text_of(Some(v.clone()))))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            body: row.get("body"),
+            connection_id: row.get("connection_id"),
+        };
+        if let Some(id) = &tool.connection_id {
+            wanted.insert(id.clone());
+        }
+        set.custom.insert(tool.name.clone(), tool);
+    }
     let rows = if wanted.is_empty() {
         Vec::new()
     } else {
@@ -171,7 +318,6 @@ pub async fn load(
         || tenant
             .map(|row| row.get::<_, bool>("external_access"))
             .unwrap_or(false);
-    let mut connections = HashMap::new();
     let mut secrets = Vec::new();
     if external && !wanted.is_empty() {
         let private_key =
@@ -188,7 +334,7 @@ pub async fn load(
             let secret = open(&sealed, &key, tenant_id)
                 .map_err(|e| anyhow!("a stored connection did not open: {e}"))?;
             secrets.push(secret.clone());
-            connections.insert(
+            set.connections.insert(
                 id,
                 Connection {
                     name: row.get("name"),
@@ -200,8 +346,5 @@ pub async fn load(
             );
         }
     }
-    Ok((
-        WorkerTools::new(net, external, connections, cancel),
-        secrets,
-    ))
+    Ok((WorkerTools::new(net, external, set, cancel), secrets))
 }

@@ -6,13 +6,16 @@ import {
   createFromTemplate,
   ctxFor,
   deleteConnection,
+  deleteCustomTool,
   getWorkflow,
   isEmailAllowed,
   listConnections,
+  listWorkspaceTools,
   listProviderKeys,
   listWorkflows,
   provisionUser,
   saveConnection,
+  saveCustomTool,
   saveProviderKey,
   saveVersion,
   sessionFor,
@@ -223,6 +226,36 @@ suite('backend against Postgres', () => {
         if (before !== undefined) process.env.SWITCHYARD_DEMO_EXTERNAL = before;
       }
       await deleteConnection(own, connection.id);
+    });
+
+    it('saves a custom tool and lists it with the built-in tools', async () => {
+      const connection = await saveConnection(own, { name: 'desk', kind: 'bearer', host: 'desk.example.com', secret: 'x' });
+      const input = {
+        name: 'tickets.create',
+        description: 'Create a ticket.',
+        method: 'POST',
+        url: 'https://desk.example.com/tickets',
+        body: '{"title":"{{ args.title }}"}',
+        connectionId: connection.id,
+      };
+      const saved = await saveCustomTool(own, input);
+      const again = await saveCustomTool(own, { ...input, description: 'Create a support ticket.' });
+      expect(again.id).toBe(saved.id);
+      const tools = await listWorkspaceTools(own);
+      expect(tools.find((t) => t.name === 'tickets.create')).toMatchObject({ description: 'Create a support ticket.', source: 'custom' });
+      expect(tools.some((t) => t.name === 'kb.search' && t.source === 'built-in')).toBe(true);
+      expect((await listWorkspaceTools(acme)).some((t) => t.source === 'custom')).toBe(false);
+      await expect(saveCustomTool(own, { ...input, name: 'kb.search' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/built-in/) });
+      await expect(saveCustomTool(own, { ...input, name: 'http.request' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveCustomTool(own, { ...input, name: 'Bad Name' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveCustomTool(own, { ...input, name: 'a', url: 'ftp://x' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveCustomTool(own, { ...input, name: 'a', parameters: { type: 'string' } })).rejects.toMatchObject({ status: 400 });
+      await expect(saveCustomTool(own, { ...input, name: 'a', headers: { 'Bad Header': 'x' } })).rejects.toMatchObject({ status: 400 });
+      await expect(saveCustomTool(own, { ...input, name: 'a', connectionId: '00000000-0000-4000-8000-000000000000' })).rejects.toMatchObject({ status: 400 });
+      await deleteConnection(own, connection.id);
+      const [row] = await withTenant(db, own.tenantId, (t) => t.select().from(schema.customTools));
+      expect(row?.connectionId).toBeNull();
+      await deleteCustomTool(own, saved.id);
     });
 
     it('keeps connections off in the demo workspace unless the environment turns them on', async () => {

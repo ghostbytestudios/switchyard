@@ -31899,6 +31899,364 @@
           }
         }
       ]
+    },
+    {
+      "name": "hosted_custom_tool",
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "manual"
+            }
+          },
+          {
+            "id": "helper",
+            "name": "Helper",
+            "position": {
+              "x": 200,
+              "y": 0
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "generic",
+              "instructions": "",
+              "prompt": "{{ $input.text }}",
+              "tools": [
+                "tickets.create",
+                "kb.search",
+                "http.request"
+              ],
+              "model": "simulated",
+              "writeState": {}
+            }
+          },
+          {
+            "id": "file",
+            "name": "File a ticket",
+            "position": {
+              "x": 400,
+              "y": 0
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "tool": "tickets.create",
+              "args": {
+                "title": "{{ $input.text }}"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "done",
+            "name": "Done",
+            "position": {
+              "x": 600,
+              "y": 0
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ nodes.file.output.body }}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "start",
+            "target": "helper"
+          },
+          {
+            "id": "e2",
+            "source": "helper",
+            "target": "file"
+          },
+          {
+            "id": "e3",
+            "source": "file",
+            "target": "done"
+          }
+        ],
+        "state": {}
+      },
+      "input": {
+        "text": "The export page shows an error."
+      },
+      "seed": 5,
+      "chaos": {
+        "failureRate": 0,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "succeeded",
+            "output": {
+              "id": "T-1",
+              "args": {
+                "title": "The export page shows an error."
+              }
+            },
+            "error": null,
+            "tokens": 143,
+            "costUsd": 0.000837,
+            "snapshot": {
+              "nodes": {
+                "start": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "The export page shows an error."
+                  }
+                },
+                "helper": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Noted: The export page shows an error."
+                  }
+                },
+                "file": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "status": 201,
+                    "body": {
+                      "id": "T-1",
+                      "args": {
+                        "title": "The export page shows an error."
+                      }
+                    }
+                  }
+                },
+                "done": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "id": "T-1",
+                    "args": {
+                      "title": "The export page shows an error."
+                    }
+                  }
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken",
+                "e3": "taken"
+              },
+              "state": {},
+              "tokens": {
+                "input": 109,
+                "output": 34
+              },
+              "steps": 4,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "start",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "start",
+                "output": {
+                  "text": "The export page shows an error."
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "helper",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "helper",
+                "tool": "tickets.create",
+                "args": {},
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "helper",
+                "tool": "tickets.create",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "helper",
+                "tool": "kb.search",
+                "args": {
+                  "query": "The export page shows an error."
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "helper",
+                "tool": "kb.search",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "helper",
+                "text": "Noted: ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "helper",
+                "text": "The ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "helper",
+                "text": "export ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "helper",
+                "text": "page ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "helper",
+                "text": "shows ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "helper",
+                "text": "an ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "helper",
+                "text": "error.",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "helper",
+                "output": {
+                  "text": "Noted: The export page shows an error."
+                },
+                "tokens": 143,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "file",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "file",
+                "tool": "tickets.create",
+                "args": {
+                  "title": "The export page shows an error."
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "file",
+                "tool": "tickets.create",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "file",
+                "output": {
+                  "status": 201,
+                  "body": {
+                    "id": "T-1",
+                    "args": {
+                      "title": "The export page shows an error."
+                    }
+                  }
+                },
+                "tokens": 143,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "done",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "done",
+                "output": {
+                  "id": "T-1",
+                  "args": {
+                    "title": "The export page shows an error."
+                  }
+                },
+                "tokens": 143,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "succeeded",
+                "output": {
+                  "id": "T-1",
+                  "args": {
+                    "title": "The export page shows an error."
+                  }
+                },
+                "tokens": 143,
+                "costUsd": 0.000837,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }
