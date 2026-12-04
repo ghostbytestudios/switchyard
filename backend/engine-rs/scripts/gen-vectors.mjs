@@ -210,6 +210,24 @@ scenarios.push(
   }),
 );
 
+const triageFallback = structuredClone(supportTriage.graph);
+for (const node of triageFallback.nodes) {
+  if (node.type === 'agent') node.config.fallbacks = [{ model: 'simulated' }, { model: 'simulated' }];
+}
+
+for (let seed = 1; seed <= 8; seed++) {
+  scenarios.push(
+    await scenario({
+      name: `support_triage_fallback_chaos_seed_${seed}`,
+      graph: triageFallback,
+      input: supportTriage.sampleInput,
+      seed,
+      chaos: { failureRate: 0.6, malformedRate: 0, latencyMs: [0, 0] },
+      steps: [{}],
+    }),
+  );
+}
+
 const oneToolTurn = structuredClone(incidentSummary.graph);
 for (const node of oneToolTurn.nodes) {
   if (node.type === 'agent' && node.config.tools.length > 0) node.config.maxTurns = 1;

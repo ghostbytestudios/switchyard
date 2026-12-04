@@ -216,7 +216,14 @@ async fn build_providers(
     if let Some(nodes) = graph_value.get("nodes").and_then(Value::as_array) {
         for node in nodes {
             if node.get("type").and_then(Value::as_str) == Some("agent") {
-                if let Some(model) = node.pointer("/config/model").and_then(Value::as_str) {
+                let first = node.pointer("/config/model").and_then(Value::as_str);
+                let fallbacks = node
+                    .pointer("/config/fallbacks")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|f| f.get("model").and_then(Value::as_str));
+                for model in first.into_iter().chain(fallbacks) {
                     if model != "simulated" {
                         wanted.insert(model.to_string());
                     }

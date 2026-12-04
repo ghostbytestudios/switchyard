@@ -326,3 +326,148 @@ async fn run_count(db: &Db, wf: &str) -> i64 {
         .unwrap();
     row.get("n")
 }
+
+fn failing_model_server() -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+            let reply = "the key local-secret-key-123 is not correct";
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 401 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_failed_model_hands_the_request_to_the_fallback_model() {
+    let Some(fx) = fixture().await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let pair = switchyard_keyvault::generate_key_pair().unwrap();
+    let public = switchyard_keyvault::load_public_key(&pair.public_key).unwrap();
+    let sealed = switchyard_keyvault::seal("local-secret-key-123", &public, &fx.tenant).unwrap();
+    let base_url = failing_model_server();
+
+    let mut client = fx.db.client().await.unwrap();
+    let tx = begin_tenant(&mut client, &fx.tenant).await.unwrap();
+    let key = tx
+        .query_one(
+            "insert into provider_keys (tenant_id, provider, label, model, base_url, sealed, masked) \
+             values ($1::text::uuid, 'custom', 'Fallback test', 'local-model', $2, $3, 'loc…123') returning id::text",
+            &[&fx.tenant, &base_url, &serde_json::to_value(&sealed).unwrap()],
+        )
+        .await
+        .unwrap();
+    let key_id: String = key.get(0);
+    let graph = json!({
+        "nodes": [
+            { "type": "trigger", "id": "start", "name": "Start", "position": { "x": 0, "y": 0 }, "config": { "kind": "manual" } },
+            { "type": "agent", "id": "writer", "name": "Writer", "position": { "x": 0, "y": 100 },
+              "config": { "persona": "writer", "instructions": "", "prompt": "{{ $input.text }}", "tools": [],
+                          "model": key_id, "fallbacks": [{ "model": "simulated" }],
+                          "retries": 0, "timeoutMs": 20000, "writeState": {} } },
+            { "type": "output", "id": "out", "name": "Out", "position": { "x": 0, "y": 200 },
+              "config": { "template": "{{ nodes.writer.output.text }}" } }
+        ],
+        "edges": [
+            { "id": "e1", "source": "start", "target": "writer" },
+            { "id": "e2", "source": "writer", "target": "out" }
+        ],
+        "state": {}
+    });
+    let wf = tx
+        .query_one(
+            "insert into workflows (tenant_id, name, sample_input, current_version) \
+             values ($1::text::uuid, 'Fallback test', '{\"text\":\"\"}', 1) returning id::text",
+            &[&fx.tenant],
+        )
+        .await
+        .unwrap();
+    let wf_id: String = wf.get(0);
+    let version = tx
+        .query_one(
+            "insert into workflow_versions (tenant_id, workflow_id, version, graph) \
+             values ($1::text::uuid, $2::text::uuid, 1, $3) returning id::text",
+            &[&fx.tenant, &wf_id, &graph],
+        )
+        .await
+        .unwrap();
+    let version_id: String = version.get(0);
+    tx.commit().await.unwrap();
+
+    let run_id = enqueue(
+        &fx.db,
+        &fx.tenant,
+        &wf_id,
+        &version_id,
+        json!({ "text": "Please help with my invoice" }),
+    )
+    .await;
+    let client = fx.db.client().await.unwrap();
+    let jobs = queue::claim(&client, 4).await.unwrap();
+    drop(client);
+    for job in jobs {
+        let cancel = Arc::new(AtomicBool::new(false));
+        runner::process_run(
+            &fx.db,
+            Some(&pair.private_key),
+            50,
+            &job.tenant_id,
+            &job.run_id,
+            cancel,
+        )
+        .await
+        .unwrap();
+        let client = fx.db.client().await.unwrap();
+        queue::complete(&client, job.id).await.unwrap();
+    }
+
+    assert_eq!(run_status(&fx.db, &run_id).await, "succeeded");
+    let evs = events(&fx.db, &run_id).await;
+    let fallback = evs
+        .iter()
+        .find(|e| e["type"] == "node.fallback")
+        .expect("a node.fallback event");
+    assert_eq!(fallback["nodeId"], "writer");
+    assert_eq!(fallback["index"], 1);
+    let error = fallback["error"].as_str().unwrap();
+    assert!(error.contains("custom returned 401"));
+    assert!(error.contains("[redacted]"));
+    assert!(!serde_json::to_string(&evs)
+        .unwrap()
+        .contains("local-secret-key-123"));
+
+    let client = fx.db.client().await.unwrap();
+    client
+        .execute("delete from workflows where id = $1::text::uuid", &[&wf_id])
+        .await
+        .unwrap();
+    client
+        .execute(
+            "delete from provider_keys where id = $1::text::uuid",
+            &[&key_id],
+        )
+        .await
+        .unwrap();
+}

@@ -198,7 +198,8 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
 
   const runAgent = async (node: NodeOf<'agent'>, attempt: number, signal: AbortSignal): Promise<NodeOutcome> => {
     const { config } = node;
-    const provider = opts.providerFor(config.model);
+    const chain = [{ model: config.model, modelName: config.modelName }, ...(config.fallbacks ?? [])];
+    let active = 0;
     const messages: ChatMessage[] = [{ role: 'user', content: resolveString(config.prompt, scope()) }];
     const tools = opts.tools.specs(config.tools);
     const revision = Object.values(snap.revisions).reduce((sum, n) => sum + n, 0);
@@ -206,30 +207,41 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
     let text = '';
     for (let turn = 0; turn < (config.maxTurns ?? 4); turn++) {
       const calls: { id: string; name: string; args: Record<string, unknown> }[] = [];
-      text = '';
-      for await (const ev of provider.generate({
-        persona: config.persona,
-        system: [resolveString(config.instructions, scope()), outputSchema ? schemaInstruction(outputSchema) : '']
-          .filter(Boolean)
-          .join('\n\n'),
-        messages,
-        tools,
-        model: config.modelName || undefined,
-        temperature: config.temperature,
-        maxOutputTokens: config.maxOutputTokens,
-        outputSchema,
-        seed: deriveSeed(opts.seed, node.id, attempt, turn, ...(revision > 0 ? [revision] : [])),
-        signal,
-      })) {
-        if (ev.type === 'text') {
-          text += ev.text;
-          await emit({ type: 'node.token', nodeId: node.id, text: ev.text });
-        } else if (ev.type === 'tool_call') {
-          calls.push(ev.call);
-        } else if (ev.type === 'usage') {
-          snap.tokens.input += ev.inputTokens;
-          snap.tokens.output += ev.outputTokens;
-          if (totalTokens() > maxTokens) throw new BudgetError(`Token budget of ${maxTokens} exceeded.`);
+      for (;;) {
+        const choice = chain[active]!;
+        calls.length = 0;
+        text = '';
+        try {
+          for await (const ev of opts.providerFor(choice.model).generate({
+            persona: config.persona,
+            system: [resolveString(config.instructions, scope()), outputSchema ? schemaInstruction(outputSchema) : '']
+              .filter(Boolean)
+              .join('\n\n'),
+            messages,
+            tools,
+            model: choice.modelName || undefined,
+            temperature: config.temperature,
+            maxOutputTokens: config.maxOutputTokens,
+            outputSchema,
+            seed: deriveSeed(opts.seed, node.id, attempt, turn, ...(revision > 0 ? [revision] : []), ...(active > 0 ? ['fallback', active] : [])),
+            signal,
+          })) {
+            if (ev.type === 'text') {
+              text += ev.text;
+              await emit({ type: 'node.token', nodeId: node.id, text: ev.text });
+            } else if (ev.type === 'tool_call') {
+              calls.push(ev.call);
+            } else if (ev.type === 'usage') {
+              snap.tokens.input += ev.inputTokens;
+              snap.tokens.output += ev.outputTokens;
+              if (totalTokens() > maxTokens) throw new BudgetError(`Token budget of ${maxTokens} exceeded.`);
+            }
+          }
+          break;
+        } catch (err) {
+          if (err instanceof BudgetError || signal.aborted || active + 1 >= chain.length) throw err;
+          active++;
+          await emit({ type: 'node.fallback', nodeId: node.id, index: active, error: err instanceof Error ? err.message : String(err) });
         }
       }
       if (calls.length === 0) break;

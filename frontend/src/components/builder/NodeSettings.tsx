@@ -341,11 +341,60 @@ function ModelFields({ model, modelName, models, onChange }: { model: string; mo
   );
 }
 
+type Fallback = { model: string; modelName?: string };
+
+function FallbackFields({ value, models, onChange }: { value: Fallback[]; models: ModelOption[]; onChange: (next: Fallback[] | undefined) => void }) {
+  const update = (next: Fallback[]) => onChange(next.length > 0 ? next : undefined);
+  return (
+    <fieldset className="kv">
+      <legend>Fallback models</legend>
+      {value.length === 0 && <p className="hint">None. If the model fails, the node tries the same model again.</p>}
+      {value.map((f, i) => (
+        <div key={i} className="kv-row">
+          <select
+            aria-label={`Fallback model ${i + 1}`}
+            value={f.model}
+            onChange={(e) => update(value.map((x, j) => (j === i ? { model: e.target.value } : x)))}
+          >
+            <option value="simulated">Simulated</option>
+            {f.model !== 'simulated' && !models.some((m) => m.id === f.model) && <option value={f.model}>Unknown key</option>}
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {modelLabel(m)}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            className="mono-input"
+            aria-label={`Fallback model name ${i + 1}`}
+            placeholder="Model name (optional)"
+            value={f.modelName ?? ''}
+            disabled={f.model === 'simulated'}
+            maxLength={200}
+            onChange={(e) => update(value.map((x, j) => (j === i ? { model: x.model, modelName: e.target.value || undefined } : x)))}
+          />
+          <button type="button" className="btn btn-sm icon-btn" aria-label={`Remove fallback model ${i + 1}`} onClick={() => update(value.filter((_, j) => j !== i))}>
+            ×
+          </button>
+        </div>
+      ))}
+      {value.length < 3 && (
+        <button type="button" className="btn btn-sm" onClick={() => update([...value, { model: models[0]?.id ?? 'simulated' }])}>
+          Add fallback model
+        </button>
+      )}
+      {value.length > 0 && <p className="hint">If a model call fails, the next model in this list gets the request.</p>}
+    </fieldset>
+  );
+}
+
 function AgentFields({ node, tools, models, set }: { node: NodeOf<'agent'>; tools: ToolOption[]; models: ModelOption[]; set: (c: NodeOf<'agent'>['config']) => void }) {
   const c = node.config;
   return (
     <>
       <ModelFields model={c.model} modelName={c.modelName ?? ''} models={models} onChange={(next) => set({ ...c, model: next.model, modelName: next.modelName || undefined })} />
+      <FallbackFields value={c.fallbacks ?? []} models={models} onChange={(fallbacks) => set({ ...c, fallbacks })} />
       {c.model === 'simulated' && (
         <Field label="Persona" hint="The simulated model answers in the style of this persona.">
           {(id) => (

@@ -22992,6 +22992,5976 @@
       ]
     },
     {
+      "name": "support_triage_fallback_chaos_seed_1",
+      "graph": {
+        "nodes": [
+          {
+            "id": "ticket",
+            "name": "Ticket received",
+            "position": {
+              "x": 160,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "webhook"
+            }
+          },
+          {
+            "id": "triage",
+            "name": "Triage",
+            "position": {
+              "x": 160,
+              "y": 110
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "triage",
+              "instructions": "Classify the ticket as billing, technical or general and rate urgency. Reply with JSON only.",
+              "prompt": "{{ $input.text }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "category": "{{ output.category }}",
+                "urgency": "{{ output.urgency }}"
+              }
+            }
+          },
+          {
+            "id": "category",
+            "name": "Category",
+            "position": {
+              "x": 160,
+              "y": 220
+            },
+            "type": "router",
+            "config": {
+              "value": "{{ $state.category }}",
+              "routes": [
+                {
+                  "route": "billing",
+                  "equals": "billing"
+                },
+                {
+                  "route": "technical",
+                  "equals": "technical"
+                }
+              ],
+              "defaultRoute": "technical"
+            }
+          },
+          {
+            "id": "crm_lookup",
+            "name": "CRM lookup",
+            "position": {
+              "x": 30,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "crm.lookup_customer",
+              "args": {
+                "email": "dana@example.com"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "kb_search",
+            "name": "Knowledge base search",
+            "position": {
+              "x": 290,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "kb.search",
+              "args": {
+                "query": "{{ $input.text }}"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "writer",
+            "name": "Reply writer",
+            "position": {
+              "x": 160,
+              "y": 440
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 30000,
+              "persona": "writer",
+              "instructions": "Write a short, warm reply. Never promise a refund amount.",
+              "prompt": "Ticket: {{ $input.text }}\nCategory: {{ $state.category }}\nCustomer: {{ nodes.crm_lookup.output }}\nArticles: {{ nodes.kb_search.output }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "draft": "{{ output.text }}"
+              }
+            }
+          },
+          {
+            "id": "approve",
+            "name": "Lead approves reply",
+            "position": {
+              "x": 160,
+              "y": 550
+            },
+            "type": "approval",
+            "config": {
+              "message": "Check the draft before it goes to the customer.",
+              "role": "approver",
+              "maxRevisions": 2
+            }
+          },
+          {
+            "id": "send",
+            "name": "Send reply",
+            "position": {
+              "x": 160,
+              "y": 660
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ $state.draft }}"
+            }
+          },
+          {
+            "id": "note_1",
+            "name": "Note",
+            "position": {
+              "x": 420,
+              "y": 100
+            },
+            "type": "note",
+            "config": {
+              "text": "Turn up fault injection to watch retries recover the run."
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "ticket",
+            "target": "triage"
+          },
+          {
+            "id": "e2",
+            "source": "triage",
+            "target": "category"
+          },
+          {
+            "id": "e3",
+            "source": "category",
+            "target": "crm_lookup",
+            "route": "billing"
+          },
+          {
+            "id": "e4",
+            "source": "category",
+            "target": "kb_search",
+            "route": "technical"
+          },
+          {
+            "id": "e5",
+            "source": "crm_lookup",
+            "target": "writer"
+          },
+          {
+            "id": "e6",
+            "source": "kb_search",
+            "target": "writer"
+          },
+          {
+            "id": "e7",
+            "source": "writer",
+            "target": "approve"
+          },
+          {
+            "id": "e8",
+            "source": "approve",
+            "target": "send",
+            "when": "approved"
+          },
+          {
+            "id": "e9",
+            "source": "approve",
+            "target": "writer",
+            "when": "rejected",
+            "loop": true
+          }
+        ],
+        "state": {
+          "category": null,
+          "urgency": null
+        }
+      },
+      "input": {
+        "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+      },
+      "seed": 1,
+      "chaos": {
+        "failureRate": 0.6,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "waiting",
+            "output": null,
+            "error": null,
+            "tokens": 212,
+            "costUsd": 0.001524,
+            "snapshot": {
+              "nodes": {
+                "ticket": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                  }
+                },
+                "triage": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "category": "billing",
+                    "urgency": "normal",
+                    "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                  }
+                },
+                "category": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "value": "billing",
+                    "route": "billing"
+                  }
+                },
+                "crm_lookup": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "email": "dana@example.com",
+                    "name": "Dana Reyes",
+                    "plan": "Team",
+                    "invoices": [
+                      {
+                        "id": "INV-2291",
+                        "amount": 240,
+                        "status": "paid twice"
+                      }
+                    ]
+                  }
+                },
+                "kb_search": {
+                  "status": "skipped",
+                  "attempts": 0
+                },
+                "writer": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                  }
+                },
+                "approve": {
+                  "status": "waiting",
+                  "attempts": 1
+                },
+                "send": {
+                  "status": "pending",
+                  "attempts": 0
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken",
+                "e3": "taken",
+                "e4": "skipped",
+                "e6": "skipped",
+                "e5": "taken",
+                "e7": "taken"
+              },
+              "state": {
+                "category": "billing",
+                "urgency": "normal",
+                "draft": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+              },
+              "tokens": {
+                "input": 138,
+                "output": 74
+              },
+              "steps": 6,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "ticket",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "ticket",
+                "output": {
+                  "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "triage",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "{\"category\":\"billing\",\"urgency\":\"normal\",\"summary\":\"Hi, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "charged ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "twice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "this ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "month.\"}",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "category",
+                "value": "billing",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "urgency",
+                "value": "normal",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "triage",
+                "output": {
+                  "category": "billing",
+                  "urgency": "normal",
+                  "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "category",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "category",
+                "output": {
+                  "value": "billing",
+                  "route": "billing"
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.skipped",
+                "nodeId": "kb_search",
+                "reason": "No incoming path was taken.",
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "crm_lookup",
+                "output": {
+                  "email": "dana@example.com",
+                  "name": "Dana Reyes",
+                  "plan": "Team",
+                  "invoices": [
+                    {
+                      "id": "INV-2291",
+                      "amount": 240,
+                      "status": "paid twice"
+                    }
+                  ]
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "writer",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.fallback",
+                "nodeId": "writer",
+                "index": 1,
+                "error": "Simulated rate limit (429)",
+                "t": 0
+              },
+              {
+                "type": "node.fallback",
+                "nodeId": "writer",
+                "index": 2,
+                "error": "Simulated rate limit (429)",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Hi ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Dana, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "thanks ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "flagging ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "this. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "can ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "see ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "paid ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "twice, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "and ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I've ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "opened ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "a ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "refund ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "the ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "duplicate ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "payment. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "It ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "should ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "reach ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "your ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "account ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "within ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "5 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "business ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "days.",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "draft",
+                "value": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days.",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "writer",
+                "output": {
+                  "text": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                },
+                "tokens": 212,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "approve",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.waiting",
+                "nodeId": "approve",
+                "message": "Check the draft before it goes to the customer.",
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "waiting",
+                "tokens": 212,
+                "costUsd": 0.001524,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "support_triage_fallback_chaos_seed_2",
+      "graph": {
+        "nodes": [
+          {
+            "id": "ticket",
+            "name": "Ticket received",
+            "position": {
+              "x": 160,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "webhook"
+            }
+          },
+          {
+            "id": "triage",
+            "name": "Triage",
+            "position": {
+              "x": 160,
+              "y": 110
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "triage",
+              "instructions": "Classify the ticket as billing, technical or general and rate urgency. Reply with JSON only.",
+              "prompt": "{{ $input.text }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "category": "{{ output.category }}",
+                "urgency": "{{ output.urgency }}"
+              }
+            }
+          },
+          {
+            "id": "category",
+            "name": "Category",
+            "position": {
+              "x": 160,
+              "y": 220
+            },
+            "type": "router",
+            "config": {
+              "value": "{{ $state.category }}",
+              "routes": [
+                {
+                  "route": "billing",
+                  "equals": "billing"
+                },
+                {
+                  "route": "technical",
+                  "equals": "technical"
+                }
+              ],
+              "defaultRoute": "technical"
+            }
+          },
+          {
+            "id": "crm_lookup",
+            "name": "CRM lookup",
+            "position": {
+              "x": 30,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "crm.lookup_customer",
+              "args": {
+                "email": "dana@example.com"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "kb_search",
+            "name": "Knowledge base search",
+            "position": {
+              "x": 290,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "kb.search",
+              "args": {
+                "query": "{{ $input.text }}"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "writer",
+            "name": "Reply writer",
+            "position": {
+              "x": 160,
+              "y": 440
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 30000,
+              "persona": "writer",
+              "instructions": "Write a short, warm reply. Never promise a refund amount.",
+              "prompt": "Ticket: {{ $input.text }}\nCategory: {{ $state.category }}\nCustomer: {{ nodes.crm_lookup.output }}\nArticles: {{ nodes.kb_search.output }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "draft": "{{ output.text }}"
+              }
+            }
+          },
+          {
+            "id": "approve",
+            "name": "Lead approves reply",
+            "position": {
+              "x": 160,
+              "y": 550
+            },
+            "type": "approval",
+            "config": {
+              "message": "Check the draft before it goes to the customer.",
+              "role": "approver",
+              "maxRevisions": 2
+            }
+          },
+          {
+            "id": "send",
+            "name": "Send reply",
+            "position": {
+              "x": 160,
+              "y": 660
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ $state.draft }}"
+            }
+          },
+          {
+            "id": "note_1",
+            "name": "Note",
+            "position": {
+              "x": 420,
+              "y": 100
+            },
+            "type": "note",
+            "config": {
+              "text": "Turn up fault injection to watch retries recover the run."
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "ticket",
+            "target": "triage"
+          },
+          {
+            "id": "e2",
+            "source": "triage",
+            "target": "category"
+          },
+          {
+            "id": "e3",
+            "source": "category",
+            "target": "crm_lookup",
+            "route": "billing"
+          },
+          {
+            "id": "e4",
+            "source": "category",
+            "target": "kb_search",
+            "route": "technical"
+          },
+          {
+            "id": "e5",
+            "source": "crm_lookup",
+            "target": "writer"
+          },
+          {
+            "id": "e6",
+            "source": "kb_search",
+            "target": "writer"
+          },
+          {
+            "id": "e7",
+            "source": "writer",
+            "target": "approve"
+          },
+          {
+            "id": "e8",
+            "source": "approve",
+            "target": "send",
+            "when": "approved"
+          },
+          {
+            "id": "e9",
+            "source": "approve",
+            "target": "writer",
+            "when": "rejected",
+            "loop": true
+          }
+        ],
+        "state": {
+          "category": null,
+          "urgency": null
+        }
+      },
+      "input": {
+        "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+      },
+      "seed": 2,
+      "chaos": {
+        "failureRate": 0.6,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "waiting",
+            "output": null,
+            "error": null,
+            "tokens": 212,
+            "costUsd": 0.001524,
+            "snapshot": {
+              "nodes": {
+                "ticket": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                  }
+                },
+                "triage": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "category": "billing",
+                    "urgency": "normal",
+                    "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                  }
+                },
+                "category": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "value": "billing",
+                    "route": "billing"
+                  }
+                },
+                "crm_lookup": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "email": "dana@example.com",
+                    "name": "Dana Reyes",
+                    "plan": "Team",
+                    "invoices": [
+                      {
+                        "id": "INV-2291",
+                        "amount": 240,
+                        "status": "paid twice"
+                      }
+                    ]
+                  }
+                },
+                "kb_search": {
+                  "status": "skipped",
+                  "attempts": 0
+                },
+                "writer": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                  }
+                },
+                "approve": {
+                  "status": "waiting",
+                  "attempts": 1
+                },
+                "send": {
+                  "status": "pending",
+                  "attempts": 0
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken",
+                "e3": "taken",
+                "e4": "skipped",
+                "e6": "skipped",
+                "e5": "taken",
+                "e7": "taken"
+              },
+              "state": {
+                "category": "billing",
+                "urgency": "normal",
+                "draft": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+              },
+              "tokens": {
+                "input": 138,
+                "output": 74
+              },
+              "steps": 6,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "ticket",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "ticket",
+                "output": {
+                  "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "triage",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "{\"category\":\"billing\",\"urgency\":\"normal\",\"summary\":\"Hi, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "charged ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "twice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "this ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "month.\"}",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "category",
+                "value": "billing",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "urgency",
+                "value": "normal",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "triage",
+                "output": {
+                  "category": "billing",
+                  "urgency": "normal",
+                  "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "category",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "category",
+                "output": {
+                  "value": "billing",
+                  "route": "billing"
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.skipped",
+                "nodeId": "kb_search",
+                "reason": "No incoming path was taken.",
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "crm_lookup",
+                "output": {
+                  "email": "dana@example.com",
+                  "name": "Dana Reyes",
+                  "plan": "Team",
+                  "invoices": [
+                    {
+                      "id": "INV-2291",
+                      "amount": 240,
+                      "status": "paid twice"
+                    }
+                  ]
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "writer",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Hi ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Dana, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "thanks ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "flagging ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "this. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "can ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "see ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "paid ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "twice, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "and ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I've ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "opened ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "a ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "refund ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "the ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "duplicate ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "payment. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "It ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "should ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "reach ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "your ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "account ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "within ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "5 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "business ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "days.",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "draft",
+                "value": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days.",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "writer",
+                "output": {
+                  "text": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                },
+                "tokens": 212,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "approve",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.waiting",
+                "nodeId": "approve",
+                "message": "Check the draft before it goes to the customer.",
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "waiting",
+                "tokens": 212,
+                "costUsd": 0.001524,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "support_triage_fallback_chaos_seed_3",
+      "graph": {
+        "nodes": [
+          {
+            "id": "ticket",
+            "name": "Ticket received",
+            "position": {
+              "x": 160,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "webhook"
+            }
+          },
+          {
+            "id": "triage",
+            "name": "Triage",
+            "position": {
+              "x": 160,
+              "y": 110
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "triage",
+              "instructions": "Classify the ticket as billing, technical or general and rate urgency. Reply with JSON only.",
+              "prompt": "{{ $input.text }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "category": "{{ output.category }}",
+                "urgency": "{{ output.urgency }}"
+              }
+            }
+          },
+          {
+            "id": "category",
+            "name": "Category",
+            "position": {
+              "x": 160,
+              "y": 220
+            },
+            "type": "router",
+            "config": {
+              "value": "{{ $state.category }}",
+              "routes": [
+                {
+                  "route": "billing",
+                  "equals": "billing"
+                },
+                {
+                  "route": "technical",
+                  "equals": "technical"
+                }
+              ],
+              "defaultRoute": "technical"
+            }
+          },
+          {
+            "id": "crm_lookup",
+            "name": "CRM lookup",
+            "position": {
+              "x": 30,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "crm.lookup_customer",
+              "args": {
+                "email": "dana@example.com"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "kb_search",
+            "name": "Knowledge base search",
+            "position": {
+              "x": 290,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "kb.search",
+              "args": {
+                "query": "{{ $input.text }}"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "writer",
+            "name": "Reply writer",
+            "position": {
+              "x": 160,
+              "y": 440
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 30000,
+              "persona": "writer",
+              "instructions": "Write a short, warm reply. Never promise a refund amount.",
+              "prompt": "Ticket: {{ $input.text }}\nCategory: {{ $state.category }}\nCustomer: {{ nodes.crm_lookup.output }}\nArticles: {{ nodes.kb_search.output }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "draft": "{{ output.text }}"
+              }
+            }
+          },
+          {
+            "id": "approve",
+            "name": "Lead approves reply",
+            "position": {
+              "x": 160,
+              "y": 550
+            },
+            "type": "approval",
+            "config": {
+              "message": "Check the draft before it goes to the customer.",
+              "role": "approver",
+              "maxRevisions": 2
+            }
+          },
+          {
+            "id": "send",
+            "name": "Send reply",
+            "position": {
+              "x": 160,
+              "y": 660
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ $state.draft }}"
+            }
+          },
+          {
+            "id": "note_1",
+            "name": "Note",
+            "position": {
+              "x": 420,
+              "y": 100
+            },
+            "type": "note",
+            "config": {
+              "text": "Turn up fault injection to watch retries recover the run."
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "ticket",
+            "target": "triage"
+          },
+          {
+            "id": "e2",
+            "source": "triage",
+            "target": "category"
+          },
+          {
+            "id": "e3",
+            "source": "category",
+            "target": "crm_lookup",
+            "route": "billing"
+          },
+          {
+            "id": "e4",
+            "source": "category",
+            "target": "kb_search",
+            "route": "technical"
+          },
+          {
+            "id": "e5",
+            "source": "crm_lookup",
+            "target": "writer"
+          },
+          {
+            "id": "e6",
+            "source": "kb_search",
+            "target": "writer"
+          },
+          {
+            "id": "e7",
+            "source": "writer",
+            "target": "approve"
+          },
+          {
+            "id": "e8",
+            "source": "approve",
+            "target": "send",
+            "when": "approved"
+          },
+          {
+            "id": "e9",
+            "source": "approve",
+            "target": "writer",
+            "when": "rejected",
+            "loop": true
+          }
+        ],
+        "state": {
+          "category": null,
+          "urgency": null
+        }
+      },
+      "input": {
+        "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+      },
+      "seed": 3,
+      "chaos": {
+        "failureRate": 0.6,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "waiting",
+            "output": null,
+            "error": null,
+            "tokens": 213,
+            "costUsd": 0.001539,
+            "snapshot": {
+              "nodes": {
+                "ticket": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                  }
+                },
+                "triage": {
+                  "status": "done",
+                  "attempts": 2,
+                  "output": {
+                    "category": "billing",
+                    "urgency": "normal",
+                    "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                  }
+                },
+                "category": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "value": "billing",
+                    "route": "billing"
+                  }
+                },
+                "crm_lookup": {
+                  "status": "done",
+                  "attempts": 2,
+                  "output": {
+                    "email": "dana@example.com",
+                    "name": "Dana Reyes",
+                    "plan": "Team",
+                    "invoices": [
+                      {
+                        "id": "INV-2291",
+                        "amount": 240,
+                        "status": "paid twice"
+                      }
+                    ]
+                  }
+                },
+                "kb_search": {
+                  "status": "skipped",
+                  "attempts": 0
+                },
+                "writer": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi Dana, thanks for getting in touch. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                  }
+                },
+                "approve": {
+                  "status": "waiting",
+                  "attempts": 1
+                },
+                "send": {
+                  "status": "pending",
+                  "attempts": 0
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken",
+                "e3": "taken",
+                "e4": "skipped",
+                "e6": "skipped",
+                "e5": "taken",
+                "e7": "taken"
+              },
+              "state": {
+                "category": "billing",
+                "urgency": "normal",
+                "draft": "Hi Dana, thanks for getting in touch. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+              },
+              "tokens": {
+                "input": 138,
+                "output": 75
+              },
+              "steps": 8,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "ticket",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "ticket",
+                "output": {
+                  "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "triage",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.fallback",
+                "nodeId": "triage",
+                "index": 1,
+                "error": "Simulated rate limit (429)",
+                "t": 0
+              },
+              {
+                "type": "node.fallback",
+                "nodeId": "triage",
+                "index": 2,
+                "error": "Simulated provider error (503)",
+                "t": 0
+              },
+              {
+                "type": "node.retrying",
+                "nodeId": "triage",
+                "attempt": 1,
+                "error": "Simulated rate limit (429)",
+                "delayMs": 273,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "triage",
+                "attempt": 2,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "{\"category\":\"billing\",\"urgency\":\"normal\",\"summary\":\"Hi, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "charged ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "twice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "this ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "month.\"}",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "category",
+                "value": "billing",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "urgency",
+                "value": "normal",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "triage",
+                "output": {
+                  "category": "billing",
+                  "urgency": "normal",
+                  "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "category",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "category",
+                "output": {
+                  "value": "billing",
+                  "route": "billing"
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.skipped",
+                "nodeId": "kb_search",
+                "reason": "No incoming path was taken.",
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": false,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.retrying",
+                "nodeId": "crm_lookup",
+                "attempt": 1,
+                "error": "crm.lookup_customer returned 429 (simulated)",
+                "delayMs": 256,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 2,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "crm_lookup",
+                "output": {
+                  "email": "dana@example.com",
+                  "name": "Dana Reyes",
+                  "plan": "Team",
+                  "invoices": [
+                    {
+                      "id": "INV-2291",
+                      "amount": 240,
+                      "status": "paid twice"
+                    }
+                  ]
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "writer",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.fallback",
+                "nodeId": "writer",
+                "index": 1,
+                "error": "Simulated rate limit (429)",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Hi ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Dana, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "thanks ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "getting ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "in ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "touch. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "can ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "see ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "paid ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "twice, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "and ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I've ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "opened ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "a ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "refund ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "the ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "duplicate ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "payment. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "It ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "should ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "reach ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "your ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "account ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "within ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "5 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "business ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "days.",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "draft",
+                "value": "Hi Dana, thanks for getting in touch. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days.",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "writer",
+                "output": {
+                  "text": "Hi Dana, thanks for getting in touch. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                },
+                "tokens": 213,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "approve",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.waiting",
+                "nodeId": "approve",
+                "message": "Check the draft before it goes to the customer.",
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "waiting",
+                "tokens": 213,
+                "costUsd": 0.001539,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "support_triage_fallback_chaos_seed_4",
+      "graph": {
+        "nodes": [
+          {
+            "id": "ticket",
+            "name": "Ticket received",
+            "position": {
+              "x": 160,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "webhook"
+            }
+          },
+          {
+            "id": "triage",
+            "name": "Triage",
+            "position": {
+              "x": 160,
+              "y": 110
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "triage",
+              "instructions": "Classify the ticket as billing, technical or general and rate urgency. Reply with JSON only.",
+              "prompt": "{{ $input.text }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "category": "{{ output.category }}",
+                "urgency": "{{ output.urgency }}"
+              }
+            }
+          },
+          {
+            "id": "category",
+            "name": "Category",
+            "position": {
+              "x": 160,
+              "y": 220
+            },
+            "type": "router",
+            "config": {
+              "value": "{{ $state.category }}",
+              "routes": [
+                {
+                  "route": "billing",
+                  "equals": "billing"
+                },
+                {
+                  "route": "technical",
+                  "equals": "technical"
+                }
+              ],
+              "defaultRoute": "technical"
+            }
+          },
+          {
+            "id": "crm_lookup",
+            "name": "CRM lookup",
+            "position": {
+              "x": 30,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "crm.lookup_customer",
+              "args": {
+                "email": "dana@example.com"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "kb_search",
+            "name": "Knowledge base search",
+            "position": {
+              "x": 290,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "kb.search",
+              "args": {
+                "query": "{{ $input.text }}"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "writer",
+            "name": "Reply writer",
+            "position": {
+              "x": 160,
+              "y": 440
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 30000,
+              "persona": "writer",
+              "instructions": "Write a short, warm reply. Never promise a refund amount.",
+              "prompt": "Ticket: {{ $input.text }}\nCategory: {{ $state.category }}\nCustomer: {{ nodes.crm_lookup.output }}\nArticles: {{ nodes.kb_search.output }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "draft": "{{ output.text }}"
+              }
+            }
+          },
+          {
+            "id": "approve",
+            "name": "Lead approves reply",
+            "position": {
+              "x": 160,
+              "y": 550
+            },
+            "type": "approval",
+            "config": {
+              "message": "Check the draft before it goes to the customer.",
+              "role": "approver",
+              "maxRevisions": 2
+            }
+          },
+          {
+            "id": "send",
+            "name": "Send reply",
+            "position": {
+              "x": 160,
+              "y": 660
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ $state.draft }}"
+            }
+          },
+          {
+            "id": "note_1",
+            "name": "Note",
+            "position": {
+              "x": 420,
+              "y": 100
+            },
+            "type": "note",
+            "config": {
+              "text": "Turn up fault injection to watch retries recover the run."
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "ticket",
+            "target": "triage"
+          },
+          {
+            "id": "e2",
+            "source": "triage",
+            "target": "category"
+          },
+          {
+            "id": "e3",
+            "source": "category",
+            "target": "crm_lookup",
+            "route": "billing"
+          },
+          {
+            "id": "e4",
+            "source": "category",
+            "target": "kb_search",
+            "route": "technical"
+          },
+          {
+            "id": "e5",
+            "source": "crm_lookup",
+            "target": "writer"
+          },
+          {
+            "id": "e6",
+            "source": "kb_search",
+            "target": "writer"
+          },
+          {
+            "id": "e7",
+            "source": "writer",
+            "target": "approve"
+          },
+          {
+            "id": "e8",
+            "source": "approve",
+            "target": "send",
+            "when": "approved"
+          },
+          {
+            "id": "e9",
+            "source": "approve",
+            "target": "writer",
+            "when": "rejected",
+            "loop": true
+          }
+        ],
+        "state": {
+          "category": null,
+          "urgency": null
+        }
+      },
+      "input": {
+        "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+      },
+      "seed": 4,
+      "chaos": {
+        "failureRate": 0.6,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "waiting",
+            "output": null,
+            "error": null,
+            "tokens": 213,
+            "costUsd": 0.001539,
+            "snapshot": {
+              "nodes": {
+                "ticket": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                  }
+                },
+                "triage": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "category": "billing",
+                    "urgency": "normal",
+                    "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                  }
+                },
+                "category": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "value": "billing",
+                    "route": "billing"
+                  }
+                },
+                "crm_lookup": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "email": "dana@example.com",
+                    "name": "Dana Reyes",
+                    "plan": "Team",
+                    "invoices": [
+                      {
+                        "id": "INV-2291",
+                        "amount": 240,
+                        "status": "paid twice"
+                      }
+                    ]
+                  }
+                },
+                "kb_search": {
+                  "status": "skipped",
+                  "attempts": 0
+                },
+                "writer": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi Dana, thanks for getting in touch. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                  }
+                },
+                "approve": {
+                  "status": "waiting",
+                  "attempts": 1
+                },
+                "send": {
+                  "status": "pending",
+                  "attempts": 0
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken",
+                "e3": "taken",
+                "e4": "skipped",
+                "e6": "skipped",
+                "e5": "taken",
+                "e7": "taken"
+              },
+              "state": {
+                "category": "billing",
+                "urgency": "normal",
+                "draft": "Hi Dana, thanks for getting in touch. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+              },
+              "tokens": {
+                "input": 138,
+                "output": 75
+              },
+              "steps": 6,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "ticket",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "ticket",
+                "output": {
+                  "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "triage",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "{\"category\":\"billing\",\"urgency\":\"normal\",\"summary\":\"Hi, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "charged ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "twice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "this ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "month.\"}",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "category",
+                "value": "billing",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "urgency",
+                "value": "normal",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "triage",
+                "output": {
+                  "category": "billing",
+                  "urgency": "normal",
+                  "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "category",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "category",
+                "output": {
+                  "value": "billing",
+                  "route": "billing"
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.skipped",
+                "nodeId": "kb_search",
+                "reason": "No incoming path was taken.",
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "crm_lookup",
+                "output": {
+                  "email": "dana@example.com",
+                  "name": "Dana Reyes",
+                  "plan": "Team",
+                  "invoices": [
+                    {
+                      "id": "INV-2291",
+                      "amount": 240,
+                      "status": "paid twice"
+                    }
+                  ]
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "writer",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.fallback",
+                "nodeId": "writer",
+                "index": 1,
+                "error": "Simulated rate limit (429)",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Hi ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Dana, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "thanks ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "getting ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "in ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "touch. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "can ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "see ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "paid ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "twice, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "and ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I've ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "opened ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "a ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "refund ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "the ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "duplicate ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "payment. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "It ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "should ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "reach ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "your ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "account ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "within ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "5 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "business ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "days.",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "draft",
+                "value": "Hi Dana, thanks for getting in touch. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days.",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "writer",
+                "output": {
+                  "text": "Hi Dana, thanks for getting in touch. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                },
+                "tokens": 213,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "approve",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.waiting",
+                "nodeId": "approve",
+                "message": "Check the draft before it goes to the customer.",
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "waiting",
+                "tokens": 213,
+                "costUsd": 0.001539,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "support_triage_fallback_chaos_seed_5",
+      "graph": {
+        "nodes": [
+          {
+            "id": "ticket",
+            "name": "Ticket received",
+            "position": {
+              "x": 160,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "webhook"
+            }
+          },
+          {
+            "id": "triage",
+            "name": "Triage",
+            "position": {
+              "x": 160,
+              "y": 110
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "triage",
+              "instructions": "Classify the ticket as billing, technical or general and rate urgency. Reply with JSON only.",
+              "prompt": "{{ $input.text }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "category": "{{ output.category }}",
+                "urgency": "{{ output.urgency }}"
+              }
+            }
+          },
+          {
+            "id": "category",
+            "name": "Category",
+            "position": {
+              "x": 160,
+              "y": 220
+            },
+            "type": "router",
+            "config": {
+              "value": "{{ $state.category }}",
+              "routes": [
+                {
+                  "route": "billing",
+                  "equals": "billing"
+                },
+                {
+                  "route": "technical",
+                  "equals": "technical"
+                }
+              ],
+              "defaultRoute": "technical"
+            }
+          },
+          {
+            "id": "crm_lookup",
+            "name": "CRM lookup",
+            "position": {
+              "x": 30,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "crm.lookup_customer",
+              "args": {
+                "email": "dana@example.com"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "kb_search",
+            "name": "Knowledge base search",
+            "position": {
+              "x": 290,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "kb.search",
+              "args": {
+                "query": "{{ $input.text }}"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "writer",
+            "name": "Reply writer",
+            "position": {
+              "x": 160,
+              "y": 440
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 30000,
+              "persona": "writer",
+              "instructions": "Write a short, warm reply. Never promise a refund amount.",
+              "prompt": "Ticket: {{ $input.text }}\nCategory: {{ $state.category }}\nCustomer: {{ nodes.crm_lookup.output }}\nArticles: {{ nodes.kb_search.output }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "draft": "{{ output.text }}"
+              }
+            }
+          },
+          {
+            "id": "approve",
+            "name": "Lead approves reply",
+            "position": {
+              "x": 160,
+              "y": 550
+            },
+            "type": "approval",
+            "config": {
+              "message": "Check the draft before it goes to the customer.",
+              "role": "approver",
+              "maxRevisions": 2
+            }
+          },
+          {
+            "id": "send",
+            "name": "Send reply",
+            "position": {
+              "x": 160,
+              "y": 660
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ $state.draft }}"
+            }
+          },
+          {
+            "id": "note_1",
+            "name": "Note",
+            "position": {
+              "x": 420,
+              "y": 100
+            },
+            "type": "note",
+            "config": {
+              "text": "Turn up fault injection to watch retries recover the run."
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "ticket",
+            "target": "triage"
+          },
+          {
+            "id": "e2",
+            "source": "triage",
+            "target": "category"
+          },
+          {
+            "id": "e3",
+            "source": "category",
+            "target": "crm_lookup",
+            "route": "billing"
+          },
+          {
+            "id": "e4",
+            "source": "category",
+            "target": "kb_search",
+            "route": "technical"
+          },
+          {
+            "id": "e5",
+            "source": "crm_lookup",
+            "target": "writer"
+          },
+          {
+            "id": "e6",
+            "source": "kb_search",
+            "target": "writer"
+          },
+          {
+            "id": "e7",
+            "source": "writer",
+            "target": "approve"
+          },
+          {
+            "id": "e8",
+            "source": "approve",
+            "target": "send",
+            "when": "approved"
+          },
+          {
+            "id": "e9",
+            "source": "approve",
+            "target": "writer",
+            "when": "rejected",
+            "loop": true
+          }
+        ],
+        "state": {
+          "category": null,
+          "urgency": null
+        }
+      },
+      "input": {
+        "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+      },
+      "seed": 5,
+      "chaos": {
+        "failureRate": 0.6,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "waiting",
+            "output": null,
+            "error": null,
+            "tokens": 212,
+            "costUsd": 0.001524,
+            "snapshot": {
+              "nodes": {
+                "ticket": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                  }
+                },
+                "triage": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "category": "billing",
+                    "urgency": "normal",
+                    "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                  }
+                },
+                "category": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "value": "billing",
+                    "route": "billing"
+                  }
+                },
+                "crm_lookup": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "email": "dana@example.com",
+                    "name": "Dana Reyes",
+                    "plan": "Team",
+                    "invoices": [
+                      {
+                        "id": "INV-2291",
+                        "amount": 240,
+                        "status": "paid twice"
+                      }
+                    ]
+                  }
+                },
+                "kb_search": {
+                  "status": "skipped",
+                  "attempts": 0
+                },
+                "writer": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                  }
+                },
+                "approve": {
+                  "status": "waiting",
+                  "attempts": 1
+                },
+                "send": {
+                  "status": "pending",
+                  "attempts": 0
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken",
+                "e3": "taken",
+                "e4": "skipped",
+                "e6": "skipped",
+                "e5": "taken",
+                "e7": "taken"
+              },
+              "state": {
+                "category": "billing",
+                "urgency": "normal",
+                "draft": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+              },
+              "tokens": {
+                "input": 138,
+                "output": 74
+              },
+              "steps": 6,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "ticket",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "ticket",
+                "output": {
+                  "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "triage",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "{\"category\":\"billing\",\"urgency\":\"normal\",\"summary\":\"Hi, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "charged ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "twice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "this ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "month.\"}",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "category",
+                "value": "billing",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "urgency",
+                "value": "normal",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "triage",
+                "output": {
+                  "category": "billing",
+                  "urgency": "normal",
+                  "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "category",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "category",
+                "output": {
+                  "value": "billing",
+                  "route": "billing"
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.skipped",
+                "nodeId": "kb_search",
+                "reason": "No incoming path was taken.",
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "crm_lookup",
+                "output": {
+                  "email": "dana@example.com",
+                  "name": "Dana Reyes",
+                  "plan": "Team",
+                  "invoices": [
+                    {
+                      "id": "INV-2291",
+                      "amount": 240,
+                      "status": "paid twice"
+                    }
+                  ]
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "writer",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Hi ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Dana, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "thanks ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "flagging ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "this. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "can ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "see ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "paid ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "twice, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "and ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I've ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "opened ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "a ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "refund ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "the ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "duplicate ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "payment. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "It ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "should ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "reach ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "your ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "account ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "within ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "5 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "business ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "days.",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "draft",
+                "value": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days.",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "writer",
+                "output": {
+                  "text": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                },
+                "tokens": 212,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "approve",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.waiting",
+                "nodeId": "approve",
+                "message": "Check the draft before it goes to the customer.",
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "waiting",
+                "tokens": 212,
+                "costUsd": 0.001524,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "support_triage_fallback_chaos_seed_6",
+      "graph": {
+        "nodes": [
+          {
+            "id": "ticket",
+            "name": "Ticket received",
+            "position": {
+              "x": 160,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "webhook"
+            }
+          },
+          {
+            "id": "triage",
+            "name": "Triage",
+            "position": {
+              "x": 160,
+              "y": 110
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "triage",
+              "instructions": "Classify the ticket as billing, technical or general and rate urgency. Reply with JSON only.",
+              "prompt": "{{ $input.text }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "category": "{{ output.category }}",
+                "urgency": "{{ output.urgency }}"
+              }
+            }
+          },
+          {
+            "id": "category",
+            "name": "Category",
+            "position": {
+              "x": 160,
+              "y": 220
+            },
+            "type": "router",
+            "config": {
+              "value": "{{ $state.category }}",
+              "routes": [
+                {
+                  "route": "billing",
+                  "equals": "billing"
+                },
+                {
+                  "route": "technical",
+                  "equals": "technical"
+                }
+              ],
+              "defaultRoute": "technical"
+            }
+          },
+          {
+            "id": "crm_lookup",
+            "name": "CRM lookup",
+            "position": {
+              "x": 30,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "crm.lookup_customer",
+              "args": {
+                "email": "dana@example.com"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "kb_search",
+            "name": "Knowledge base search",
+            "position": {
+              "x": 290,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "kb.search",
+              "args": {
+                "query": "{{ $input.text }}"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "writer",
+            "name": "Reply writer",
+            "position": {
+              "x": 160,
+              "y": 440
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 30000,
+              "persona": "writer",
+              "instructions": "Write a short, warm reply. Never promise a refund amount.",
+              "prompt": "Ticket: {{ $input.text }}\nCategory: {{ $state.category }}\nCustomer: {{ nodes.crm_lookup.output }}\nArticles: {{ nodes.kb_search.output }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "draft": "{{ output.text }}"
+              }
+            }
+          },
+          {
+            "id": "approve",
+            "name": "Lead approves reply",
+            "position": {
+              "x": 160,
+              "y": 550
+            },
+            "type": "approval",
+            "config": {
+              "message": "Check the draft before it goes to the customer.",
+              "role": "approver",
+              "maxRevisions": 2
+            }
+          },
+          {
+            "id": "send",
+            "name": "Send reply",
+            "position": {
+              "x": 160,
+              "y": 660
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ $state.draft }}"
+            }
+          },
+          {
+            "id": "note_1",
+            "name": "Note",
+            "position": {
+              "x": 420,
+              "y": 100
+            },
+            "type": "note",
+            "config": {
+              "text": "Turn up fault injection to watch retries recover the run."
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "ticket",
+            "target": "triage"
+          },
+          {
+            "id": "e2",
+            "source": "triage",
+            "target": "category"
+          },
+          {
+            "id": "e3",
+            "source": "category",
+            "target": "crm_lookup",
+            "route": "billing"
+          },
+          {
+            "id": "e4",
+            "source": "category",
+            "target": "kb_search",
+            "route": "technical"
+          },
+          {
+            "id": "e5",
+            "source": "crm_lookup",
+            "target": "writer"
+          },
+          {
+            "id": "e6",
+            "source": "kb_search",
+            "target": "writer"
+          },
+          {
+            "id": "e7",
+            "source": "writer",
+            "target": "approve"
+          },
+          {
+            "id": "e8",
+            "source": "approve",
+            "target": "send",
+            "when": "approved"
+          },
+          {
+            "id": "e9",
+            "source": "approve",
+            "target": "writer",
+            "when": "rejected",
+            "loop": true
+          }
+        ],
+        "state": {
+          "category": null,
+          "urgency": null
+        }
+      },
+      "input": {
+        "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+      },
+      "seed": 6,
+      "chaos": {
+        "failureRate": 0.6,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "failed",
+            "output": null,
+            "error": "CRM lookup: crm.lookup_customer returned 429 (simulated)",
+            "tokens": 79,
+            "costUsd": 0.000573,
+            "snapshot": {
+              "nodes": {
+                "ticket": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                  }
+                },
+                "triage": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "category": "billing",
+                    "urgency": "normal",
+                    "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                  }
+                },
+                "category": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "value": "billing",
+                    "route": "billing"
+                  }
+                },
+                "crm_lookup": {
+                  "status": "failed",
+                  "attempts": 3,
+                  "error": "crm.lookup_customer returned 429 (simulated)"
+                },
+                "kb_search": {
+                  "status": "skipped",
+                  "attempts": 0
+                },
+                "writer": {
+                  "status": "pending",
+                  "attempts": 0
+                },
+                "approve": {
+                  "status": "pending",
+                  "attempts": 0
+                },
+                "send": {
+                  "status": "pending",
+                  "attempts": 0
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken",
+                "e3": "taken",
+                "e4": "skipped",
+                "e6": "skipped"
+              },
+              "state": {
+                "category": "billing",
+                "urgency": "normal"
+              },
+              "tokens": {
+                "input": 51,
+                "output": 28
+              },
+              "steps": 6,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "ticket",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "ticket",
+                "output": {
+                  "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "triage",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "{\"category\":\"billing\",\"urgency\":\"normal\",\"summary\":\"Hi, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "charged ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "twice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "this ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "month.\"}",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "category",
+                "value": "billing",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "urgency",
+                "value": "normal",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "triage",
+                "output": {
+                  "category": "billing",
+                  "urgency": "normal",
+                  "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "category",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "category",
+                "output": {
+                  "value": "billing",
+                  "route": "billing"
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.skipped",
+                "nodeId": "kb_search",
+                "reason": "No incoming path was taken.",
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": false,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.retrying",
+                "nodeId": "crm_lookup",
+                "attempt": 1,
+                "error": "crm.lookup_customer returned 429 (simulated)",
+                "delayMs": 267,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 2,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": false,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.retrying",
+                "nodeId": "crm_lookup",
+                "attempt": 2,
+                "error": "crm.lookup_customer returned 429 (simulated)",
+                "delayMs": 507,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 3,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": false,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.failed",
+                "nodeId": "crm_lookup",
+                "error": "crm.lookup_customer returned 429 (simulated)",
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "failed",
+                "error": "CRM lookup: crm.lookup_customer returned 429 (simulated)",
+                "tokens": 79,
+                "costUsd": 0.000573,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "support_triage_fallback_chaos_seed_7",
+      "graph": {
+        "nodes": [
+          {
+            "id": "ticket",
+            "name": "Ticket received",
+            "position": {
+              "x": 160,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "webhook"
+            }
+          },
+          {
+            "id": "triage",
+            "name": "Triage",
+            "position": {
+              "x": 160,
+              "y": 110
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "triage",
+              "instructions": "Classify the ticket as billing, technical or general and rate urgency. Reply with JSON only.",
+              "prompt": "{{ $input.text }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "category": "{{ output.category }}",
+                "urgency": "{{ output.urgency }}"
+              }
+            }
+          },
+          {
+            "id": "category",
+            "name": "Category",
+            "position": {
+              "x": 160,
+              "y": 220
+            },
+            "type": "router",
+            "config": {
+              "value": "{{ $state.category }}",
+              "routes": [
+                {
+                  "route": "billing",
+                  "equals": "billing"
+                },
+                {
+                  "route": "technical",
+                  "equals": "technical"
+                }
+              ],
+              "defaultRoute": "technical"
+            }
+          },
+          {
+            "id": "crm_lookup",
+            "name": "CRM lookup",
+            "position": {
+              "x": 30,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "crm.lookup_customer",
+              "args": {
+                "email": "dana@example.com"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "kb_search",
+            "name": "Knowledge base search",
+            "position": {
+              "x": 290,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "kb.search",
+              "args": {
+                "query": "{{ $input.text }}"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "writer",
+            "name": "Reply writer",
+            "position": {
+              "x": 160,
+              "y": 440
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 30000,
+              "persona": "writer",
+              "instructions": "Write a short, warm reply. Never promise a refund amount.",
+              "prompt": "Ticket: {{ $input.text }}\nCategory: {{ $state.category }}\nCustomer: {{ nodes.crm_lookup.output }}\nArticles: {{ nodes.kb_search.output }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "draft": "{{ output.text }}"
+              }
+            }
+          },
+          {
+            "id": "approve",
+            "name": "Lead approves reply",
+            "position": {
+              "x": 160,
+              "y": 550
+            },
+            "type": "approval",
+            "config": {
+              "message": "Check the draft before it goes to the customer.",
+              "role": "approver",
+              "maxRevisions": 2
+            }
+          },
+          {
+            "id": "send",
+            "name": "Send reply",
+            "position": {
+              "x": 160,
+              "y": 660
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ $state.draft }}"
+            }
+          },
+          {
+            "id": "note_1",
+            "name": "Note",
+            "position": {
+              "x": 420,
+              "y": 100
+            },
+            "type": "note",
+            "config": {
+              "text": "Turn up fault injection to watch retries recover the run."
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "ticket",
+            "target": "triage"
+          },
+          {
+            "id": "e2",
+            "source": "triage",
+            "target": "category"
+          },
+          {
+            "id": "e3",
+            "source": "category",
+            "target": "crm_lookup",
+            "route": "billing"
+          },
+          {
+            "id": "e4",
+            "source": "category",
+            "target": "kb_search",
+            "route": "technical"
+          },
+          {
+            "id": "e5",
+            "source": "crm_lookup",
+            "target": "writer"
+          },
+          {
+            "id": "e6",
+            "source": "kb_search",
+            "target": "writer"
+          },
+          {
+            "id": "e7",
+            "source": "writer",
+            "target": "approve"
+          },
+          {
+            "id": "e8",
+            "source": "approve",
+            "target": "send",
+            "when": "approved"
+          },
+          {
+            "id": "e9",
+            "source": "approve",
+            "target": "writer",
+            "when": "rejected",
+            "loop": true
+          }
+        ],
+        "state": {
+          "category": null,
+          "urgency": null
+        }
+      },
+      "input": {
+        "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+      },
+      "seed": 7,
+      "chaos": {
+        "failureRate": 0.6,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "waiting",
+            "output": null,
+            "error": null,
+            "tokens": 212,
+            "costUsd": 0.001524,
+            "snapshot": {
+              "nodes": {
+                "ticket": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                  }
+                },
+                "triage": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "category": "billing",
+                    "urgency": "normal",
+                    "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                  }
+                },
+                "category": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "value": "billing",
+                    "route": "billing"
+                  }
+                },
+                "crm_lookup": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "email": "dana@example.com",
+                    "name": "Dana Reyes",
+                    "plan": "Team",
+                    "invoices": [
+                      {
+                        "id": "INV-2291",
+                        "amount": 240,
+                        "status": "paid twice"
+                      }
+                    ]
+                  }
+                },
+                "kb_search": {
+                  "status": "skipped",
+                  "attempts": 0
+                },
+                "writer": {
+                  "status": "done",
+                  "attempts": 3,
+                  "output": {
+                    "text": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                  }
+                },
+                "approve": {
+                  "status": "waiting",
+                  "attempts": 1
+                },
+                "send": {
+                  "status": "pending",
+                  "attempts": 0
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken",
+                "e3": "taken",
+                "e4": "skipped",
+                "e6": "skipped",
+                "e5": "taken",
+                "e7": "taken"
+              },
+              "state": {
+                "category": "billing",
+                "urgency": "normal",
+                "draft": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+              },
+              "tokens": {
+                "input": 138,
+                "output": 74
+              },
+              "steps": 8,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "ticket",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "ticket",
+                "output": {
+                  "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "triage",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "{\"category\":\"billing\",\"urgency\":\"normal\",\"summary\":\"Hi, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "charged ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "twice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "this ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "month.\"}",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "category",
+                "value": "billing",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "urgency",
+                "value": "normal",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "triage",
+                "output": {
+                  "category": "billing",
+                  "urgency": "normal",
+                  "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "category",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "category",
+                "output": {
+                  "value": "billing",
+                  "route": "billing"
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.skipped",
+                "nodeId": "kb_search",
+                "reason": "No incoming path was taken.",
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "crm_lookup",
+                "output": {
+                  "email": "dana@example.com",
+                  "name": "Dana Reyes",
+                  "plan": "Team",
+                  "invoices": [
+                    {
+                      "id": "INV-2291",
+                      "amount": 240,
+                      "status": "paid twice"
+                    }
+                  ]
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "writer",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.fallback",
+                "nodeId": "writer",
+                "index": 1,
+                "error": "Simulated provider error (503)",
+                "t": 0
+              },
+              {
+                "type": "node.fallback",
+                "nodeId": "writer",
+                "index": 2,
+                "error": "Simulated provider error (503)",
+                "t": 0
+              },
+              {
+                "type": "node.retrying",
+                "nodeId": "writer",
+                "attempt": 1,
+                "error": "Simulated rate limit (429)",
+                "delayMs": 280,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "writer",
+                "attempt": 2,
+                "t": 0
+              },
+              {
+                "type": "node.fallback",
+                "nodeId": "writer",
+                "index": 1,
+                "error": "Simulated rate limit (429)",
+                "t": 0
+              },
+              {
+                "type": "node.fallback",
+                "nodeId": "writer",
+                "index": 2,
+                "error": "Simulated rate limit (429)",
+                "t": 0
+              },
+              {
+                "type": "node.retrying",
+                "nodeId": "writer",
+                "attempt": 2,
+                "error": "Simulated provider error (503)",
+                "delayMs": 509,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "writer",
+                "attempt": 3,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Hi ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Dana, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "thanks ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "flagging ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "this. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "can ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "see ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "paid ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "twice, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "and ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I've ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "opened ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "a ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "refund ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "the ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "duplicate ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "payment. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "It ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "should ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "reach ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "your ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "account ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "within ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "5 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "business ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "days.",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "draft",
+                "value": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days.",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "writer",
+                "output": {
+                  "text": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                },
+                "tokens": 212,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "approve",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.waiting",
+                "nodeId": "approve",
+                "message": "Check the draft before it goes to the customer.",
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "waiting",
+                "tokens": 212,
+                "costUsd": 0.001524,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "support_triage_fallback_chaos_seed_8",
+      "graph": {
+        "nodes": [
+          {
+            "id": "ticket",
+            "name": "Ticket received",
+            "position": {
+              "x": 160,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "webhook"
+            }
+          },
+          {
+            "id": "triage",
+            "name": "Triage",
+            "position": {
+              "x": 160,
+              "y": 110
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "triage",
+              "instructions": "Classify the ticket as billing, technical or general and rate urgency. Reply with JSON only.",
+              "prompt": "{{ $input.text }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "category": "{{ output.category }}",
+                "urgency": "{{ output.urgency }}"
+              }
+            }
+          },
+          {
+            "id": "category",
+            "name": "Category",
+            "position": {
+              "x": 160,
+              "y": 220
+            },
+            "type": "router",
+            "config": {
+              "value": "{{ $state.category }}",
+              "routes": [
+                {
+                  "route": "billing",
+                  "equals": "billing"
+                },
+                {
+                  "route": "technical",
+                  "equals": "technical"
+                }
+              ],
+              "defaultRoute": "technical"
+            }
+          },
+          {
+            "id": "crm_lookup",
+            "name": "CRM lookup",
+            "position": {
+              "x": 30,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "crm.lookup_customer",
+              "args": {
+                "email": "dana@example.com"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "kb_search",
+            "name": "Knowledge base search",
+            "position": {
+              "x": 290,
+              "y": 330
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "kb.search",
+              "args": {
+                "query": "{{ $input.text }}"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "writer",
+            "name": "Reply writer",
+            "position": {
+              "x": 160,
+              "y": 440
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 30000,
+              "persona": "writer",
+              "instructions": "Write a short, warm reply. Never promise a refund amount.",
+              "prompt": "Ticket: {{ $input.text }}\nCategory: {{ $state.category }}\nCustomer: {{ nodes.crm_lookup.output }}\nArticles: {{ nodes.kb_search.output }}",
+              "tools": [],
+              "model": "simulated",
+              "fallbacks": [
+                {
+                  "model": "simulated"
+                },
+                {
+                  "model": "simulated"
+                }
+              ],
+              "writeState": {
+                "draft": "{{ output.text }}"
+              }
+            }
+          },
+          {
+            "id": "approve",
+            "name": "Lead approves reply",
+            "position": {
+              "x": 160,
+              "y": 550
+            },
+            "type": "approval",
+            "config": {
+              "message": "Check the draft before it goes to the customer.",
+              "role": "approver",
+              "maxRevisions": 2
+            }
+          },
+          {
+            "id": "send",
+            "name": "Send reply",
+            "position": {
+              "x": 160,
+              "y": 660
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ $state.draft }}"
+            }
+          },
+          {
+            "id": "note_1",
+            "name": "Note",
+            "position": {
+              "x": 420,
+              "y": 100
+            },
+            "type": "note",
+            "config": {
+              "text": "Turn up fault injection to watch retries recover the run."
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "ticket",
+            "target": "triage"
+          },
+          {
+            "id": "e2",
+            "source": "triage",
+            "target": "category"
+          },
+          {
+            "id": "e3",
+            "source": "category",
+            "target": "crm_lookup",
+            "route": "billing"
+          },
+          {
+            "id": "e4",
+            "source": "category",
+            "target": "kb_search",
+            "route": "technical"
+          },
+          {
+            "id": "e5",
+            "source": "crm_lookup",
+            "target": "writer"
+          },
+          {
+            "id": "e6",
+            "source": "kb_search",
+            "target": "writer"
+          },
+          {
+            "id": "e7",
+            "source": "writer",
+            "target": "approve"
+          },
+          {
+            "id": "e8",
+            "source": "approve",
+            "target": "send",
+            "when": "approved"
+          },
+          {
+            "id": "e9",
+            "source": "approve",
+            "target": "writer",
+            "when": "rejected",
+            "loop": true
+          }
+        ],
+        "state": {
+          "category": null,
+          "urgency": null
+        }
+      },
+      "input": {
+        "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+      },
+      "seed": 8,
+      "chaos": {
+        "failureRate": 0.6,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": false,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "waiting",
+            "output": null,
+            "error": null,
+            "tokens": 212,
+            "costUsd": 0.001524,
+            "snapshot": {
+              "nodes": {
+                "ticket": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                  }
+                },
+                "triage": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "category": "billing",
+                    "urgency": "normal",
+                    "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                  }
+                },
+                "category": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "value": "billing",
+                    "route": "billing"
+                  }
+                },
+                "crm_lookup": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "email": "dana@example.com",
+                    "name": "Dana Reyes",
+                    "plan": "Team",
+                    "invoices": [
+                      {
+                        "id": "INV-2291",
+                        "amount": 240,
+                        "status": "paid twice"
+                      }
+                    ]
+                  }
+                },
+                "kb_search": {
+                  "status": "skipped",
+                  "attempts": 0
+                },
+                "writer": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                  }
+                },
+                "approve": {
+                  "status": "waiting",
+                  "attempts": 1
+                },
+                "send": {
+                  "status": "pending",
+                  "attempts": 0
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken",
+                "e3": "taken",
+                "e4": "skipped",
+                "e6": "skipped",
+                "e5": "taken",
+                "e7": "taken"
+              },
+              "state": {
+                "category": "billing",
+                "urgency": "normal",
+                "draft": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+              },
+              "tokens": {
+                "input": 138,
+                "output": 74
+              },
+              "steps": 6,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "ticket",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "ticket",
+                "output": {
+                  "text": "Hi, I was charged twice for invoice INV-2291 this month. Can you refund the extra payment? — dana@example.com"
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "triage",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "{\"category\":\"billing\",\"urgency\":\"normal\",\"summary\":\"Hi, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "charged ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "twice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "this ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "triage",
+                "text": "month.\"}",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "category",
+                "value": "billing",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "urgency",
+                "value": "normal",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "triage",
+                "output": {
+                  "category": "billing",
+                  "urgency": "normal",
+                  "summary": "Hi, I was charged twice for invoice INV-2291 this month."
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "category",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "category",
+                "output": {
+                  "value": "billing",
+                  "route": "billing"
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "crm_lookup",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.skipped",
+                "nodeId": "kb_search",
+                "reason": "No incoming path was taken.",
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "args": {
+                  "email": "dana@example.com"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "crm_lookup",
+                "tool": "crm.lookup_customer",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "crm_lookup",
+                "output": {
+                  "email": "dana@example.com",
+                  "name": "Dana Reyes",
+                  "plan": "Team",
+                  "invoices": [
+                    {
+                      "id": "INV-2291",
+                      "amount": 240,
+                      "status": "paid twice"
+                    }
+                  ]
+                },
+                "tokens": 79,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "writer",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Hi ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "Dana, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "thanks ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "flagging ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "this. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "can ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "see ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "invoice ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "INV-2291 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "was ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "paid ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "twice, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "and ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "I've ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "opened ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "a ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "refund ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "the ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "duplicate ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "payment. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "It ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "should ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "reach ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "your ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "account ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "within ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "5 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "business ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "writer",
+                "text": "days.",
+                "t": 0
+              },
+              {
+                "type": "state.updated",
+                "key": "draft",
+                "value": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days.",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "writer",
+                "output": {
+                  "text": "Hi Dana, thanks for flagging this. I can see invoice INV-2291 was paid twice, and I've opened a refund for the duplicate payment. It should reach your account within 5 business days."
+                },
+                "tokens": 212,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "approve",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.waiting",
+                "nodeId": "approve",
+                "message": "Check the draft before it goes to the customer.",
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "waiting",
+                "tokens": 212,
+                "costUsd": 0.001524,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "incident_summary_one_tool_turn",
       "graph": {
         "nodes": [

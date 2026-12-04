@@ -254,6 +254,27 @@
                     },
                     "additionalProperties": {}
                   },
+                  "fallbacks": {
+                    "maxItems": 3,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "model": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "modelName": {
+                          "type": "string",
+                          "maxLength": 200
+                        }
+                      },
+                      "required": [
+                        "model"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
                   "writeState": {
                     "default": {},
                     "type": "object",
