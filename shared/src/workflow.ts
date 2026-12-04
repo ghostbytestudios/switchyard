@@ -55,6 +55,20 @@ export const toolNode = z.object({
   }),
 });
 
+export const HTTP_TOOL = 'http.request';
+
+export const httpNode = z.object({
+  type: z.literal('http'),
+  config: retryPolicy.extend({
+    method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).default('GET'),
+    url: z.string().trim().min(1, 'An HTTP request needs a URL.').max(2000),
+    headers: z.record(z.string(), z.string()).default({}),
+    body: z.string().max(100_000).default(''),
+    connectionId: z.string().max(64).optional(),
+    writeState: stateWrites,
+  }),
+});
+
 export const routerNode = z.object({
   type: z.literal('router'),
   config: z.object({
@@ -90,6 +104,7 @@ const nodeBody = z.discriminatedUnion('type', [
   scheduleNode,
   agentNode,
   toolNode,
+  httpNode,
   routerNode,
   approvalNode,
   outputNode,

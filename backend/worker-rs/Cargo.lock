@@ -1538,6 +1538,7 @@ name = "switchyard-worker"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "chrono-tz",
  "cron",
@@ -1545,6 +1546,7 @@ dependencies = [
  "futures-util",
  "indexmap",
  "native-tls",
+ "percent-encoding",
  "postgres-native-tls",
  "rand 0.8.8",
  "regex",
@@ -1555,6 +1557,7 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "ureq",
+ "url",
 ]
 
 [[package]]

@@ -12,8 +12,8 @@ use crate::provider::{
 use crate::rng::{between, derive_seed, mulberry32, SeedPart};
 use crate::schema::{ChaosSettings, WorkflowEdge, WorkflowGraph, WorkflowNode};
 use crate::schema_check::{check_schema, schema_instruction, strip_code_fence};
-use crate::template::{resolve_string, resolve_template};
-use crate::tools::{run_tool, tool_specs};
+use crate::template::{resolve_body, resolve_string, resolve_template};
+use crate::tools::{is_builtin, run_tool, tool_specs, ToolHost, HTTP_TOOL};
 
 const PRICE_INPUT: f64 = 3.0 / 1_000_000.0;
 const PRICE_OUTPUT: f64 = 15.0 / 1_000_000.0;
@@ -95,6 +95,7 @@ pub struct ExecuteOptions<'a> {
 #[derive(Default)]
 pub struct Hooks<'a> {
     pub providers: ProviderMap,
+    pub tools: Option<Box<dyn ToolHost>>,
     pub on_event: Option<&'a mut dyn FnMut(&Value)>,
     pub cancel: Option<Arc<AtomicBool>>,
 }
@@ -171,6 +172,7 @@ struct Engine<'a> {
     waiting: bool,
     cancelled: bool,
     providers: ProviderMap,
+    tool_host: Option<Box<dyn ToolHost>>,
     on_event: Option<&'a mut dyn FnMut(&Value)>,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -266,6 +268,7 @@ pub fn execute_run_with<'a>(
         waiting: false,
         cancelled: false,
         providers: hooks.providers,
+        tool_host: hooks.tools,
         on_event: hooks.on_event,
         cancel: hooks.cancel,
     };
@@ -478,6 +481,7 @@ impl Engine<'_> {
         match node {
             WorkflowNode::Agent { config, .. } => config.retries,
             WorkflowNode::Tool { config, .. } => config.retries,
+            WorkflowNode::Http { config, .. } => config.retries,
             _ => 0,
         }
     }
@@ -569,6 +573,33 @@ impl Engine<'_> {
                     taken: Taken::All,
                 })
             }
+            WorkflowNode::Http { config, .. } => {
+                let scope = self.scope();
+                let mut headers = Map::new();
+                for (k, tpl) in &config.headers {
+                    headers.insert(k.clone(), Value::String(resolve_string(tpl, &scope)));
+                }
+                let mut args = Map::new();
+                args.insert("method".into(), json!(config.method.to_string()));
+                args.insert("url".into(), json!(resolve_string(&config.url, &scope)));
+                args.insert("headers".into(), Value::Object(headers));
+                args.insert("timeoutMs".into(), json!(config.timeout_ms));
+                if let Some(body) = resolve_body(&config.body, &scope) {
+                    args.insert("body".into(), body);
+                }
+                if let Some(connection) = &config.connection_id {
+                    if !connection.is_empty() {
+                        args.insert("connectionId".into(), json!(connection.to_string()));
+                    }
+                }
+                let seed = derive_seed(self.seed as u32, &seed_parts(id, &[attempt.into()]));
+                let output = self.call_tool(id, HTTP_TOOL, &Value::Object(args), seed)?;
+                self.write_state(&config.write_state.clone(), &Some(output.clone()));
+                Ok(Outcome::Done {
+                    output: Some(output),
+                    taken: Taken::All,
+                })
+            }
             WorkflowNode::Router { config, .. } => {
                 let scope = self.scope();
                 let value = resolve_string(&config.value, &scope);
@@ -651,7 +682,7 @@ impl Engine<'_> {
             }
             system.push_str(&schema_instruction(schema));
         }
-        let specs = tool_specs(&config.tools);
+        let specs = tool_specs(&config.tools, self.tool_host.as_deref());
         let revision: i64 = self.snap.revisions.values().sum();
         let mut messages = vec![ChatMessage::User {
             content: resolve_string(&config.prompt, &scope),
@@ -754,6 +785,15 @@ impl Engine<'_> {
                     self.seed as u32,
                     &seed_parts(id, &[attempt.into(), turn.into(), "tool".into(), i.into()]),
                 );
+                if call.name == HTTP_TOOL || !config.tools.contains(&call.name) {
+                    return Err(RunErr {
+                        message: format!(
+                            "The model called \"{}\", but this agent does not have that tool.",
+                            call.name
+                        ),
+                        retryable: false,
+                    });
+                }
                 let result = self.call_tool(id, &call.name, &call.args, tseed)?;
                 messages.push(ChatMessage::Tool {
                     content: serde_json::to_string(&result).unwrap(),
@@ -800,6 +840,16 @@ impl Engine<'_> {
         args: &Value,
         seed: u32,
     ) -> Result<Value, RunErr> {
+        let hosted = self
+            .tool_host
+            .as_ref()
+            .is_some_and(|h| h.spec(name).is_some());
+        if !is_builtin(name) && !hosted {
+            return Err(RunErr {
+                message: format!("Unknown tool \"{name}\"."),
+                retryable: false,
+            });
+        }
         self.emit(
             "node.tool_call",
             vec![
@@ -827,10 +877,38 @@ impl Engine<'_> {
                 retryable: true,
             });
         }
-        let result = run_tool(name, args).map_err(|e| RunErr {
-            message: e.0,
-            retryable: false,
-        })?;
+        let outcome = if is_builtin(name) {
+            run_tool(name, args).map_err(|e| RunErr {
+                message: e.0,
+                retryable: false,
+            })
+        } else {
+            match self.tool_host.as_ref().and_then(|h| h.run(name, args)) {
+                Some(result) => result.map_err(|e| RunErr {
+                    message: e.message,
+                    retryable: e.retryable,
+                }),
+                None => Err(RunErr {
+                    message: format!("Unknown tool \"{name}\"."),
+                    retryable: false,
+                }),
+            }
+        };
+        let result = match outcome {
+            Ok(result) => result,
+            Err(err) => {
+                self.emit(
+                    "node.tool_result",
+                    vec![
+                        ("nodeId", json!(id)),
+                        ("tool", json!(name)),
+                        ("ok", json!(false)),
+                        ("ms", json!(0)),
+                    ],
+                );
+                return Err(err);
+            }
+        };
         self.emit(
             "node.tool_result",
             vec![

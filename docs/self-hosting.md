@@ -248,6 +248,16 @@ The **Custom (OpenAI-compatible)** provider reaches each server that has the Ope
 
 Anthropic, OpenAI, Google Gemini and the other cloud providers work when the worker has an internet connection.
 
+## Connectors
+
+The **Connectors** page holds connections, custom tools and MCP servers. An HTTP request node, a custom tool and an MCP server can call an API on your network. The worker makes the requests, so the worker container must be able to reach the address.
+
+The worker calls private addresses only when `SWITCHYARD_ALLOW_PRIVATE_HOSTS=1`. This is the default in this package. With this setting, the worker also sends the secret of a connection on HTTP. Without it, the worker sends a secret only on HTTPS.
+
+A person who can change a workflow can make the worker send a request to each address that the worker can reach. If persons that you do not trust can sign in, set `SWITCHYARD_ALLOW_PRIVATE_HOSTS` to empty. Ollama and other local model servers on a private address do not work then.
+
+The demo account cannot use the connectors, because each person who opens `/demo` can change the demo workspace. Sign in with your own account to use them.
+
 ## What needs the internet
 
 | Function | Internet |
@@ -258,6 +268,8 @@ Anthropic, OpenAI, Google Gemini and the other cloud providers work when the wor
 | Local accounts, OIDC with a provider on your network, demo sign-in | No |
 | GitHub, Google and email code sign-in | Yes |
 | Cloud model providers | Yes |
+| Connectors to an API on your network | No |
+| Connectors to an API on the internet | Yes |
 
 The web app has its fonts in the image. The images turn off the Next.js telemetry. The web app and the worker make no other requests to the internet.
 

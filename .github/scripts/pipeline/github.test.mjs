@@ -22,7 +22,7 @@ function fakeFetch(handler) {
 
 function api(handler) {
   const { fetchImpl, requests } = fakeFetch(handler);
-  return { client: createApi({ token: "t", repo: "owner/app", config, fetchImpl }), requests };
+  return { client: createApi({ token: "t", repo: "owner/app", config, fetchImpl, retryDelayMs: 0 }), requests };
 }
 
 test("reads all pages of a list", async () => {
@@ -119,4 +119,26 @@ test("dispatchDeploy starts the deploy workflow on a ref", async () => {
 test("a failed request gives an error", async () => {
   const { client } = api(() => ({ status: 403, data: { message: "Forbidden" } }));
   await assert.rejects(client.listComments(1), /403/);
+});
+
+test("a read tries again after a server error", async () => {
+  let count = 0;
+  const { client, requests } = api(() => {
+    count += 1;
+    return count < 3 ? { status: 500 } : { data: { jobs: [{ name: "gate" }] } };
+  });
+  assert.deepEqual((await client.runJobs(5)).map((job) => job.name), ["gate"]);
+  assert.equal(requests.length, 3);
+});
+
+test("a read stops after four server errors", async () => {
+  const { client, requests } = api(() => ({ status: 502 }));
+  await assert.rejects(client.runJobs(5), /502/);
+  assert.equal(requests.length, 4);
+});
+
+test("a write does not try again after a server error", async () => {
+  const { client, requests } = api(() => ({ status: 500, data: { message: "down" } }));
+  await assert.rejects(client.dispatchCi("main"), /500/);
+  assert.equal(requests.length, 1);
 });

@@ -1,7 +1,8 @@
 import { desc, eq } from 'drizzle-orm';
 import { nextOccurrences, schema, syncSchedule, type TenantTx } from '@switchyard/db';
-import { builtinTools, GraphError, scheduleOf, templates, validateGraph } from '@switchyard/engine';
+import { GraphError, scheduleOf, templates, validateGraph } from '@switchyard/engine';
 import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
+import { requireExternal } from './connections';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
 
 export function listTemplates() {
@@ -90,6 +91,18 @@ async function applySchedule(t: TenantTx, ctx: Ctx, workflowId: string, graph: W
   await syncSchedule(t, { tenantId: ctx.tenantId, workflowId }, spec && { cron: spec.cron, timezone: spec.timezone });
 }
 
+async function checkExternal(t: TenantTx, ctx: Ctx, graph: WorkflowGraph) {
+  const requests = graph.nodes.filter((n) => n.type === 'http');
+  if (requests.length === 0) return;
+  await requireExternal(t, ctx);
+  const known = new Set((await t.select({ id: schema.connections.id }).from(schema.connections)).map((c) => c.id));
+  for (const node of requests) {
+    if (node.config.connectionId && !known.has(node.config.connectionId)) {
+      throw new ApiError(400, `The node "${node.name}" uses a connection that does not exist.`);
+    }
+  }
+}
+
 export async function saveVersion(ctx: Ctx, workflowId: string, graphInput: unknown) {
   requireRole(ctx, 'edit');
   const graph = parseGraph(graphInput);
@@ -97,6 +110,7 @@ export async function saveVersion(ctx: Ctx, workflowId: string, graphInput: unkn
   return tx(ctx, async (t) => {
     const [wf] = await t.select().from(schema.workflows).where(eq(schema.workflows.id, workflowId)).for('update');
     if (!wf) throw new ApiError(404, 'Workflow not found.');
+    await checkExternal(t, ctx, graph);
     const version = wf.currentVersion + 1;
     const [row] = await t
       .insert(schema.workflowVersions)
@@ -117,6 +131,3 @@ export async function exportWorkflow(ctx: Ctx, workflowId: string) {
   return { format: 'switchyard.workflow/v1', name: workflow.name, description: workflow.description, graph: version.graph };
 }
 
-export function listTools() {
-  return builtinTools.map(({ name, description }) => ({ name, description }));
-}

@@ -36,6 +36,7 @@ A team can also use real models with its own key. The browser-facing API seals e
 - **A durable queue** with retries, a dead-letter queue and schedules. The queue is native in Postgres. The Rust worker drives it.
 - **Fault injection and seeds** that you can repeat.
 - **Real models with your own key.** Eleven provider entries, a model picker on the agent node and fallback models. See [Model providers](#model-providers).
+- **Connectors.** A connection holds a sealed secret for one API host. An HTTP request node calls an API. A custom tool lets an agent call your API. An MCP server gives its tools to agents and tool nodes. See the **Connectors** page.
 - **Agent control.** An agent node has a temperature, an output token limit, a tool turn limit, a JSON Schema for its output and a list of fallback models.
 - **Privacy policy and terms of service** pages at `/privacy` and `/terms`. The sign-in page and the demo page link to them.
 - **A responsive layout** that you can use on a phone.
@@ -150,6 +151,8 @@ To see a scheduled workflow, click **Use template** on **Daily incident digest**
 | `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID`, `AUTH_OIDC_SECRET`, `AUTH_OIDC_NAME` | Web | No | Sign-in with an OpenID Connect identity provider |
 | `SWITCHYARD_DEMO_AUTH` | Web | No | Makes the demo available at `/demo` |
 | `DEMO_USER_EMAIL` | Web | No | The user of the demo workspace |
+| `SWITCHYARD_DEMO_EXTERNAL` | Web, worker | No | Lets the demo workspace use the connectors. For local development only. |
+| `SWITCHYARD_ALLOW_PRIVATE_HOSTS` | Worker | No | Lets the worker call private addresses, for example a local model server |
 | `DATABASE_POOL_MAX` | Web | No | The maximum number of database connections |
 | `WORKER_CONCURRENCY` | Worker | No | The number of runs at the same time |
 | `WORKER_FLUSH_MS` | Worker | No | The interval between writes of run events |

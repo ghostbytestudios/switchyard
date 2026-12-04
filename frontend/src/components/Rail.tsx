@@ -8,6 +8,7 @@ const items = [
   { href: '/workflows', label: 'Workflows', icon: 'workflows' as const },
   { href: '/runs', label: 'Runs', icon: 'runs' as const },
   { href: '/keys', label: 'Model keys', icon: 'keys' as const },
+  { href: '/connectors', label: 'Connectors', icon: 'connectors' as const },
   { href: '/members', label: 'Members', icon: 'members' as const },
   { href: '/audit', label: 'Audit log', icon: 'audit' as const },
 ];

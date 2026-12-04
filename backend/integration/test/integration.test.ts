@@ -5,11 +5,21 @@ import {
   createApiKey,
   createFromTemplate,
   ctxFor,
+  deleteConnection,
+  deleteCustomTool,
+  deleteMcpServer,
   getWorkflow,
   isEmailAllowed,
+  listConnections,
+  listMcpServers,
+  listWorkspaceTools,
   listProviderKeys,
   listWorkflows,
   provisionUser,
+  refreshMcpServer,
+  saveConnection,
+  saveCustomTool,
+  saveMcpServer,
   saveProviderKey,
   saveVersion,
   sessionFor,
@@ -155,6 +165,139 @@ suite('backend against Postgres', () => {
       expect(run.id).toBeTruthy();
       expect(await jobsFor(acme, run.id)).toHaveLength(1);
       await expect(triggerWithApiKey(db, 'sy_wrong', triageId, { input: { text: 'x' } })).rejects.toMatchObject({ status: 401 });
+    });
+  });
+
+  describe('connections', () => {
+    let own: Ctx;
+
+    beforeAll(async () => {
+      const email = `connections-${Date.now()}@example.com`;
+      await provisionUser(db, { email, name: 'Connection Person' });
+      own = ctxFor(db, await sessionFor(db, email));
+    });
+
+    it('stores the secret sealed, binds it to a host and shows only a masked form', async () => {
+      const secret = 'tok_CONNECTIONSECRET0000001234';
+      const saved = await saveConnection(own, { name: 'billing_api', kind: 'bearer', host: 'https://API.Example.com/v1/items', secret });
+      expect(saved.masked).toBe('…1234');
+      const listed = await listConnections(own);
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toMatchObject({ name: 'billing_api', kind: 'bearer', host: 'api.example.com', param: null });
+      const raw = await withTenant(db, own.tenantId, (t) => t.select().from(schema.connections));
+      expect(JSON.stringify(raw)).not.toContain('CONNECTIONSECRET');
+      expect(await listConnections(acme)).toHaveLength(0);
+      await deleteConnection(own, saved.id);
+      expect(await listConnections(own)).toHaveLength(0);
+    });
+
+    it('refuses incorrect input and a second connection with the same name', async () => {
+      const saved = await saveConnection(own, { name: 'crm', kind: 'header', host: 'crm.example.com:8443', param: 'X-API-Key', secret: 'short' });
+      expect(saved.masked).toBe('…');
+      await expect(saveConnection(own, { name: 'crm', kind: 'bearer', host: 'crm.example.com', secret: 'x' })).rejects.toMatchObject({ status: 409 });
+      await expect(saveConnection(own, { name: 'Bad Name', kind: 'bearer', host: 'a.example.com', secret: 'x' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveConnection(own, { name: 'a', kind: 'header', host: 'a.example.com', secret: 'x' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/header name/) });
+      await expect(saveConnection(own, { name: 'b', kind: 'header', host: 'a.example.com', param: 'Host', secret: 'x' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveConnection(own, { name: 'c', kind: 'bearer', host: 'not a host', secret: 'x' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveConnection(own, { name: 'd', kind: 'oauth', host: 'a.example.com', secret: 'x' })).rejects.toMatchObject({ status: 400 });
+      await deleteConnection(own, saved.id);
+    });
+
+    it('saves an HTTP request node only with a connection of the workspace', async () => {
+      const connection = await saveConnection(own, { name: 'tickets', kind: 'bearer', host: 'api.example.com', secret: 'x' });
+      const wf = await createFromTemplate(own, 'support-ticket-triage');
+      const { version } = await getWorkflow(own, wf.id);
+      const withRequest = (connectionId?: string): WorkflowGraph => ({
+        ...version.graph,
+        nodes: [
+          ...version.graph.nodes,
+          {
+            id: 'http_1',
+            name: 'Call the API',
+            type: 'http',
+            position: { x: 0, y: 400 },
+            config: { method: 'GET', url: 'https://api.example.com/items', headers: {}, body: '', connectionId, retries: 2, timeoutMs: 20_000, writeState: {} },
+          },
+        ],
+      });
+      expect((await saveVersion(own, wf.id, withRequest(connection.id))).version).toBe(2);
+      await expect(saveVersion(own, wf.id, withRequest('00000000-0000-4000-8000-000000000000'))).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/connection that does not exist/) });
+      const before = process.env.SWITCHYARD_DEMO_EXTERNAL;
+      delete process.env.SWITCHYARD_DEMO_EXTERNAL;
+      try {
+        await expect(saveVersion(acme, triageId, withRequest())).rejects.toMatchObject({ status: 403 });
+      } finally {
+        if (before !== undefined) process.env.SWITCHYARD_DEMO_EXTERNAL = before;
+      }
+      await deleteConnection(own, connection.id);
+    });
+
+    it('saves a custom tool and lists it with the built-in tools', async () => {
+      const connection = await saveConnection(own, { name: 'desk', kind: 'bearer', host: 'desk.example.com', secret: 'x' });
+      const input = {
+        name: 'tickets.create',
+        description: 'Create a ticket.',
+        method: 'POST',
+        url: 'https://desk.example.com/tickets',
+        body: '{"title":"{{ args.title }}"}',
+        connectionId: connection.id,
+      };
+      const saved = await saveCustomTool(own, input);
+      const again = await saveCustomTool(own, { ...input, description: 'Create a support ticket.' });
+      expect(again.id).toBe(saved.id);
+      const tools = await listWorkspaceTools(own);
+      expect(tools.find((t) => t.name === 'tickets.create')).toMatchObject({ description: 'Create a support ticket.', source: 'custom' });
+      expect(tools.some((t) => t.name === 'kb.search' && t.source === 'built-in')).toBe(true);
+      expect((await listWorkspaceTools(acme)).some((t) => t.source === 'custom')).toBe(false);
+      await expect(saveCustomTool(own, { ...input, name: 'kb.search' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/built-in/) });
+      await expect(saveCustomTool(own, { ...input, name: 'http.request' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveCustomTool(own, { ...input, name: 'Bad Name' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveCustomTool(own, { ...input, name: 'a', url: 'ftp://x' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveCustomTool(own, { ...input, name: 'a', parameters: { type: 'string' } })).rejects.toMatchObject({ status: 400 });
+      await expect(saveCustomTool(own, { ...input, name: 'a', headers: { 'Bad Header': 'x' } })).rejects.toMatchObject({ status: 400 });
+      await expect(saveCustomTool(own, { ...input, name: 'a', connectionId: '00000000-0000-4000-8000-000000000000' })).rejects.toMatchObject({ status: 400 });
+      await deleteConnection(own, connection.id);
+      const [row] = await withTenant(db, own.tenantId, (t) => t.select().from(schema.customTools));
+      expect(row?.connectionId).toBeNull();
+      await deleteCustomTool(own, saved.id);
+    });
+
+    it('saves an MCP server and lists its tools after the worker stores them', async () => {
+      const saved = await saveMcpServer(own, { name: 'docs', url: 'https://mcp.example.com/mcp' });
+      expect((await listMcpServers(own))[0]).toMatchObject({ name: 'docs', status: 'pending', tools: [] });
+      await withTenant(db, own.tenantId, (t) =>
+        t
+          .update(schema.mcpServers)
+          .set({ status: 'ready', tools: [{ name: 'search-docs', description: 'Search the docs.', inputSchema: { type: 'object' } }] })
+          .where(eq(schema.mcpServers.id, saved.id)),
+      );
+      expect(await listWorkspaceTools(own)).toContainEqual({ name: 'docs.search-docs', description: 'Search the docs.', source: 'mcp' });
+      await refreshMcpServer(own, saved.id);
+      expect((await listMcpServers(own))[0]?.status).toBe('pending');
+      const tool = { description: 'x', method: 'GET', url: 'https://a.example.com' };
+      await expect(saveCustomTool(own, { ...tool, name: 'docs.search' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/MCP server/) });
+      await expect(saveMcpServer(own, { name: 'kb', url: 'https://mcp.example.com/mcp' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveMcpServer(own, { name: 'files', url: 'ftp://mcp.example.com' })).rejects.toMatchObject({ status: 400 });
+      const custom = await saveCustomTool(own, { ...tool, name: 'crm2.find' });
+      await expect(saveMcpServer(own, { name: 'crm2', url: 'https://mcp.example.com/mcp' })).rejects.toMatchObject({ status: 400 });
+      await deleteCustomTool(own, custom.id);
+      expect(await listMcpServers(acme)).toHaveLength(0);
+      await deleteMcpServer(own, saved.id);
+      expect(await listMcpServers(own)).toHaveLength(0);
+    });
+
+    it('keeps connections off in the demo workspace unless the environment turns them on', async () => {
+      const before = process.env.SWITCHYARD_DEMO_EXTERNAL;
+      try {
+        delete process.env.SWITCHYARD_DEMO_EXTERNAL;
+        await expect(saveConnection(acme, { name: 'demo_api', kind: 'bearer', host: 'api.example.com', secret: 'x' })).rejects.toMatchObject({ status: 403 });
+        process.env.SWITCHYARD_DEMO_EXTERNAL = '1';
+        const saved = await saveConnection(acme, { name: 'demo_api', kind: 'bearer', host: 'api.example.com', secret: 'x' });
+        await deleteConnection(acme, saved.id);
+      } finally {
+        if (before === undefined) delete process.env.SWITCHYARD_DEMO_EXTERNAL;
+        else process.env.SWITCHYARD_DEMO_EXTERNAL = before;
+      }
     });
   });
 

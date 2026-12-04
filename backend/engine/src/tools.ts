@@ -19,9 +19,9 @@ export function createToolRegistry(defs: ToolDef[]): ToolRegistry {
     specs: (names) =>
       names.flatMap((n) => {
         const d = byName.get(n);
-        return d ? [{ name: d.name, description: d.description }] : [];
+        return d ? [{ name: d.name, description: d.description, parameters: d.parameters }] : [];
       }),
-    list: () => defs.map(({ name, description }) => ({ name, description })),
+    list: () => defs.map(({ name, description, parameters }) => ({ name, description, parameters })),
   };
 }
 
@@ -49,6 +49,7 @@ export const builtinTools: ToolDef[] = [
   {
     name: 'crm.lookup_customer',
     description: 'Find a customer by email and return their plan and recent invoices.',
+    parameters: { type: 'object', required: ['email'], properties: { email: { type: 'string', description: 'The email address of the customer.' } } },
     async run(args) {
       const email = String(args.email ?? '').toLowerCase();
       return customers.find((c) => c.email === email) ?? { found: false, email };
@@ -57,6 +58,7 @@ export const builtinTools: ToolDef[] = [
   {
     name: 'kb.search',
     description: 'Search help-center articles by keywords.',
+    parameters: { type: 'object', required: ['query'], properties: { query: { type: 'string', description: 'The keywords to search for.' } } },
     async run(args) {
       const q = new Set(words(args.query));
       const hits = articles.filter((a) => a.tags.some((t) => q.has(t)) || words(a.title).some((w) => q.has(w)));
@@ -66,6 +68,7 @@ export const builtinTools: ToolDef[] = [
   {
     name: 'deploys.recent',
     description: 'List deploys from the last 24 hours, optionally for one service.',
+    parameters: { type: 'object', properties: { service: { type: 'string', description: 'The service name, for example api or web.' } } },
     async run(args) {
       const service = args.service ? String(args.service) : undefined;
       return { deploys: deploys.filter((d) => !service || d.service === service) };

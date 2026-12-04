@@ -1,5 +1,6 @@
 import {
   bigserial,
+  boolean,
   integer,
   jsonb,
   numeric,
@@ -17,6 +18,7 @@ export const tenants = pgTable('tenants', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
+  externalAccess: boolean('external_access').notNull().default(true),
   createdAt: created(),
 });
 
@@ -138,6 +140,56 @@ export const providerKeys = pgTable('provider_keys', {
   masked: text('masked').notNull(),
   createdBy: uuid('created_by'),
   createdAt: created(),
+});
+
+export type ConnectionKind = 'bearer' | 'header' | 'basic' | 'query';
+
+export const connections = pgTable('connections', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  name: text('name').notNull(),
+  kind: text('kind').$type<ConnectionKind>().notNull(),
+  host: text('host').notNull(),
+  param: text('param'),
+  sealed: jsonb('sealed').notNull(),
+  masked: text('masked').notNull(),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+});
+
+export const customTools = pgTable('custom_tools', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  name: text('name').notNull(),
+  description: text('description').notNull(),
+  parameters: jsonb('parameters').$type<Record<string, unknown>>().notNull(),
+  method: text('method').notNull(),
+  url: text('url').notNull(),
+  headers: jsonb('headers').$type<Record<string, string>>().notNull().default({}),
+  body: text('body').notNull().default(''),
+  connectionId: uuid('connection_id'),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type McpToolInfo = { name: string; description: string; inputSchema: Record<string, unknown> };
+export type McpServerStatus = 'pending' | 'syncing' | 'ready' | 'failed';
+
+export const mcpServers = pgTable('mcp_servers', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  connectionId: uuid('connection_id'),
+  status: text('status').$type<McpServerStatus>().notNull().default('pending'),
+  protocol: text('protocol'),
+  tools: jsonb('tools').$type<McpToolInfo[]>().notNull().default([]),
+  lastError: text('last_error'),
+  syncedAt: timestamp('synced_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const apiKeys = pgTable('api_keys', {

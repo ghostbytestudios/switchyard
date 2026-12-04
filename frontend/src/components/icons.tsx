@@ -26,6 +26,7 @@ const nodePaths: Record<NodeType, string> = {
   schedule: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   agent: 'M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z',
   tool: 'M8 4H5v16h3M16 4h3v16h-3',
+  http: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.300-6.4 3.8-9z',
   router: 'M3 12h6l5-7h7M9 12l5 7h7',
   approval: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 11l2 2 4-4',
   output: 'M4 12l16-8-6 16-2-6z',
@@ -87,11 +88,12 @@ export function StatusIcon({ status }: { status: string }) {
   }
 }
 
-export function RailIcon({ name }: { name: 'workflows' | 'runs' | 'keys' | 'members' | 'audit' }) {
+export function RailIcon({ name }: { name: 'workflows' | 'runs' | 'keys' | 'connectors' | 'members' | 'audit' }) {
   const d = {
     workflows: 'M3 3h7v7H3zM14 14h7v7h-7zM6.5 10v4a3 3 0 0 0 3 3H14',
     runs: 'M4 6h10M4 12h16M4 18h7',
     keys: 'M11 12l9-9M17 6l2 2M15 8l2 2M12 15a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
+    connectors: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
     members: 'M12.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a5.5 5.5 0 0 1 3.5 6',
     audit: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5',
   }[name];
