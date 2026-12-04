@@ -1,9 +1,10 @@
 const PAGE_SIZE = 100;
+const READ_ATTEMPTS = 4;
 
-export function createApi({ token, repo, config, fetchImpl = fetch }) {
+export function createApi({ token, repo, config, fetchImpl = fetch, retryDelayMs = 1000 }) {
   const root = `https://api.github.com/repos/${repo}`;
 
-  async function request(method, path, body) {
+  async function send(method, path, body) {
     const response = await fetchImpl(`${root}${path}`, {
       method,
       headers: {
@@ -17,6 +18,15 @@ export function createApi({ token, repo, config, fetchImpl = fetch }) {
     const text = await response.text();
     const data = text ? safeParse(text) : null;
     return { status: response.status, ok: response.ok, data };
+  }
+
+  async function request(method, path, body) {
+    const attempts = method === "GET" ? READ_ATTEMPTS : 1;
+    for (let attempt = 1; ; attempt += 1) {
+      const result = await send(method, path, body);
+      if (result.status < 500 || attempt >= attempts) return result;
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
+    }
   }
 
   async function expect(method, path, body) {

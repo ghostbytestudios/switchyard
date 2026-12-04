@@ -197,6 +197,8 @@ Set these rules for `main` in the repository settings:
 
 The merge workflow uses the token that GitHub Actions supplies. GitHub does not start workflows for events that this token causes. Thus the workflow starts CI and the deploy pipeline itself after it merges a pull request, and starts CI after it updates a branch. For the same reason, a CI run that the merge workflow starts has a last job, **notify**, that starts the merge workflow again. The merge workflow reads the result of the **gate** job, so it does not wait for the **notify** job.
 
+If GitHub gives a server error for a read, the merge workflow does the read again. It stops after four attempts.
+
 To run the pipeline by hand, open **Actions**, select **Merge**, then select **Run workflow**.
 
 ## Deploy pipeline
