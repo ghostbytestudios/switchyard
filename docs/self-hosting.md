@@ -95,6 +95,7 @@ The settings are in `infra/selfhost/.env`. After a change, run the `up -d` comma
 | `SWITCHYARD_PORT` | The port of the web app on the computer. Default `3000`. |
 | `SWITCHYARD_BIND` | The address that the port listens on. Default `0.0.0.0`. Set `127.0.0.1` when a reverse proxy is on the same computer. |
 | `WORKER_CONCURRENCY` | The number of runs that the worker does at the same time. Default `4`. |
+| `SWITCHYARD_ALLOW_PRIVATE_HOSTS` | `1` lets the worker call private and loopback addresses, for example a model server on your network. Default `1`. Set it to empty if the worker must call only public addresses. |
 | `SWITCHYARD_WEB_IMAGE`, `SWITCHYARD_WORKER_IMAGE` | The image names. Change them when you get the images from your own registry. |
 | `OLLAMA_IMAGE` | The image of the optional model server. |
 | `AUTH_LOCAL` | `1` turns on sign-in with an email and a password. Default `1`. |
@@ -220,6 +221,7 @@ On a computer with no internet, Ollama cannot download a model. Download the mod
 
 The **Custom (OpenAI-compatible)** provider reaches each server that has the OpenAI chat completions API, for example vLLM, LM Studio or llama.cpp. The worker makes the requests, so the worker container must be able to reach the base URL.
 
+- Keep `SWITCHYARD_ALLOW_PRIVATE_HOSTS=1` in `.env`. Without it, the worker refuses addresses on a private network, and Ollama in the Compose stack is such an address.
 - In a base URL, `localhost` is the worker container, not your computer.
 - For a server on the same computer as Docker, use `http://host.docker.internal:<port>/v1`.
 - For a server on your network, use its host name or its address.

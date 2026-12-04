@@ -46,6 +46,7 @@ services:
       DATABASE_URL: *database-url
       KEYVAULT_PRIVATE_KEY: ${KEYVAULT_PRIVATE_KEY:?Run infra/selfhost/setup.sh first}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      SWITCHYARD_ALLOW_PRIVATE_HOSTS: ${SWITCHYARD_ALLOW_PRIVATE_HOSTS:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
