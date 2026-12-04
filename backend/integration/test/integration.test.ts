@@ -5,11 +5,14 @@ import {
   createApiKey,
   createFromTemplate,
   ctxFor,
+  deleteConnection,
   getWorkflow,
   isEmailAllowed,
+  listConnections,
   listProviderKeys,
   listWorkflows,
   provisionUser,
+  saveConnection,
   saveProviderKey,
   saveVersion,
   sessionFor,
@@ -155,6 +158,56 @@ suite('backend against Postgres', () => {
       expect(run.id).toBeTruthy();
       expect(await jobsFor(acme, run.id)).toHaveLength(1);
       await expect(triggerWithApiKey(db, 'sy_wrong', triageId, { input: { text: 'x' } })).rejects.toMatchObject({ status: 401 });
+    });
+  });
+
+  describe('connections', () => {
+    let own: Ctx;
+
+    beforeAll(async () => {
+      const email = `connections-${Date.now()}@example.com`;
+      await provisionUser(db, { email, name: 'Connection Person' });
+      own = ctxFor(db, await sessionFor(db, email));
+    });
+
+    it('stores the secret sealed, binds it to a host and shows only a masked form', async () => {
+      const secret = 'tok_CONNECTIONSECRET0000001234';
+      const saved = await saveConnection(own, { name: 'billing_api', kind: 'bearer', host: 'https://API.Example.com/v1/items', secret });
+      expect(saved.masked).toBe('…1234');
+      const listed = await listConnections(own);
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toMatchObject({ name: 'billing_api', kind: 'bearer', host: 'api.example.com', param: null });
+      const raw = await withTenant(db, own.tenantId, (t) => t.select().from(schema.connections));
+      expect(JSON.stringify(raw)).not.toContain('CONNECTIONSECRET');
+      expect(await listConnections(acme)).toHaveLength(0);
+      await deleteConnection(own, saved.id);
+      expect(await listConnections(own)).toHaveLength(0);
+    });
+
+    it('refuses incorrect input and a second connection with the same name', async () => {
+      const saved = await saveConnection(own, { name: 'crm', kind: 'header', host: 'crm.example.com:8443', param: 'X-API-Key', secret: 'short' });
+      expect(saved.masked).toBe('…');
+      await expect(saveConnection(own, { name: 'crm', kind: 'bearer', host: 'crm.example.com', secret: 'x' })).rejects.toMatchObject({ status: 409 });
+      await expect(saveConnection(own, { name: 'Bad Name', kind: 'bearer', host: 'a.example.com', secret: 'x' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveConnection(own, { name: 'a', kind: 'header', host: 'a.example.com', secret: 'x' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/header name/) });
+      await expect(saveConnection(own, { name: 'b', kind: 'header', host: 'a.example.com', param: 'Host', secret: 'x' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveConnection(own, { name: 'c', kind: 'bearer', host: 'not a host', secret: 'x' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveConnection(own, { name: 'd', kind: 'oauth', host: 'a.example.com', secret: 'x' })).rejects.toMatchObject({ status: 400 });
+      await deleteConnection(own, saved.id);
+    });
+
+    it('keeps connections off in the demo workspace unless the environment turns them on', async () => {
+      const before = process.env.SWITCHYARD_DEMO_EXTERNAL;
+      try {
+        delete process.env.SWITCHYARD_DEMO_EXTERNAL;
+        await expect(saveConnection(acme, { name: 'demo_api', kind: 'bearer', host: 'api.example.com', secret: 'x' })).rejects.toMatchObject({ status: 403 });
+        process.env.SWITCHYARD_DEMO_EXTERNAL = '1';
+        const saved = await saveConnection(acme, { name: 'demo_api', kind: 'bearer', host: 'api.example.com', secret: 'x' });
+        await deleteConnection(acme, saved.id);
+      } finally {
+        if (before === undefined) delete process.env.SWITCHYARD_DEMO_EXTERNAL;
+        else process.env.SWITCHYARD_DEMO_EXTERNAL = before;
+      }
     });
   });
 

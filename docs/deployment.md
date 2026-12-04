@@ -21,6 +21,7 @@ For local development, copy `.env.example` to `.env`. Do not commit `.env`.
 | `SWITCHYARD_ALLOW_PRIVATE_HOSTS` | `1` to let the worker call private, loopback and link-local addresses. Use it only when a model server or an API is on the same private network as the worker. Leave it empty in production. | No | Yes |
 | `SWITCHYARD_DEMO_AUTH` | `1` to make the demo available at `/demo`. Real sign-in still works next to it. Leave it empty to turn the demo off. | Yes | No |
 | `DEMO_USER_EMAIL` | The demo user, `demo@switchyard.dev`. Needs `SWITCHYARD_DEMO_AUTH=1`. See [ADR 0004](decisions/0004-demo-auth.md). | Yes | No |
+| `SWITCHYARD_DEMO_EXTERNAL` | `1` to let the demo workspaces use connections, HTTP requests, custom tools and MCP servers. Use it for local development only. Leave it empty in production, because each visitor can change the demo workspace. | Yes | Yes |
 | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | The GitHub OAuth app values. For OAuth sign-in. | Yes | No |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | The Google OAuth client values. For OAuth sign-in. | Yes | No |
 | `AUTH_RESEND_KEY` | The Resend API key. For email code sign-in. | Yes | No |

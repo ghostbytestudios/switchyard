@@ -1,5 +1,6 @@
 import {
   bigserial,
+  boolean,
   integer,
   jsonb,
   numeric,
@@ -17,6 +18,7 @@ export const tenants = pgTable('tenants', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
+  externalAccess: boolean('external_access').notNull().default(true),
   createdAt: created(),
 });
 
@@ -125,6 +127,21 @@ export const providerKeys = pgTable('provider_keys', {
   label: text('label').notNull(),
   model: text('model'),
   baseUrl: text('base_url'),
+  sealed: jsonb('sealed').notNull(),
+  masked: text('masked').notNull(),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+});
+
+export type ConnectionKind = 'bearer' | 'header' | 'basic' | 'query';
+
+export const connections = pgTable('connections', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  name: text('name').notNull(),
+  kind: text('kind').$type<ConnectionKind>().notNull(),
+  host: text('host').notNull(),
+  param: text('param'),
   sealed: jsonb('sealed').notNull(),
   masked: text('masked').notNull(),
   createdBy: uuid('created_by'),
