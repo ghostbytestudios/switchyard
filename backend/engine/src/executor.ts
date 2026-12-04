@@ -191,7 +191,13 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
       await emit({ type: 'node.tool_result', nodeId, tool: name, ok: false, ms: now() - t0 });
       throw new RetryableError(`${name} returned 429 (simulated)`, 'rate_limited');
     }
-    const result = await tool.run(args, { tenantId: opts.tenantId, signal: opts.signal });
+    let result: unknown;
+    try {
+      result = await tool.run(args, { tenantId: opts.tenantId, signal: opts.signal });
+    } catch (err) {
+      await emit({ type: 'node.tool_result', nodeId, tool: name, ok: false, ms: now() - t0 });
+      throw err;
+    }
     await emit({ type: 'node.tool_result', nodeId, tool: name, ok: true, ms: now() - t0 });
     return result;
   };

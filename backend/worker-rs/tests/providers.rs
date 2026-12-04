@@ -156,6 +156,7 @@ fn a_compatible_provider_sends_the_openai_wire_format() {
     let tools = vec![ToolSpec {
         name: "kb.search".into(),
         description: "Search".into(),
+        parameters: Some(json!({ "type": "object", "required": ["query"] })),
     }];
     let events = generate(provider.as_ref(), &tools);
 
@@ -182,6 +183,10 @@ fn a_compatible_provider_sends_the_openai_wire_format() {
     assert_eq!(seen[0].body["model"], "llama-3.3-70b-versatile");
     assert_eq!(seen[0].body["messages"][0]["role"], "system");
     assert_eq!(seen[0].body["tools"][0]["function"]["name"], "kb_search");
+    assert_eq!(
+        seen[0].body["tools"][0]["function"]["parameters"]["required"][0],
+        "query"
+    );
 }
 
 #[test]
@@ -263,6 +268,7 @@ fn the_anthropic_adapter_sends_safe_tool_names_and_returns_the_real_names() {
     let tools = vec![ToolSpec {
         name: "kb.search".into(),
         description: "Search".into(),
+        parameters: Some(json!({ "type": "object", "required": ["query"] })),
     }];
     let events = generate(provider.as_ref(), &tools);
 
@@ -281,6 +287,10 @@ fn the_anthropic_adapter_sends_safe_tool_names_and_returns_the_real_names() {
     let seen = server.seen.lock().unwrap();
     assert!(seen[0].head.starts_with("POST /v1/messages "));
     assert_eq!(seen[0].body["tools"][0]["name"], "kb_search");
+    assert_eq!(
+        seen[0].body["tools"][0]["input_schema"]["required"][0],
+        "query"
+    );
     assert_eq!(seen[0].body["system"], "be short");
 }
 
@@ -311,6 +321,7 @@ fn the_gemini_adapter_calls_a_tool_and_returns_the_thought_signature() {
     let tools = vec![ToolSpec {
         name: "kb.search".into(),
         description: "Search".into(),
+        parameters: Some(json!({ "type": "object", "required": ["query"] })),
     }];
 
     let events = generate(provider.as_ref(), &tools);
@@ -356,6 +367,10 @@ fn the_gemini_adapter_calls_a_tool_and_returns_the_thought_signature() {
     assert_eq!(
         seen[0].body["tools"][0]["functionDeclarations"][0]["name"],
         "kb_search"
+    );
+    assert_eq!(
+        seen[0].body["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"]["required"][0],
+        "query"
     );
     let model_turn = &seen[1].body["contents"][1];
     assert_eq!(model_turn["role"], "model");

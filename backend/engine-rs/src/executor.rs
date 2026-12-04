@@ -13,7 +13,7 @@ use crate::rng::{between, derive_seed, mulberry32, SeedPart};
 use crate::schema::{ChaosSettings, WorkflowEdge, WorkflowGraph, WorkflowNode};
 use crate::schema_check::{check_schema, schema_instruction, strip_code_fence};
 use crate::template::{resolve_string, resolve_template};
-use crate::tools::{run_tool, tool_specs};
+use crate::tools::{is_builtin, run_tool, tool_specs, ToolHost};
 
 const PRICE_INPUT: f64 = 3.0 / 1_000_000.0;
 const PRICE_OUTPUT: f64 = 15.0 / 1_000_000.0;
@@ -95,6 +95,7 @@ pub struct ExecuteOptions<'a> {
 #[derive(Default)]
 pub struct Hooks<'a> {
     pub providers: ProviderMap,
+    pub tools: Option<Box<dyn ToolHost>>,
     pub on_event: Option<&'a mut dyn FnMut(&Value)>,
     pub cancel: Option<Arc<AtomicBool>>,
 }
@@ -171,6 +172,7 @@ struct Engine<'a> {
     waiting: bool,
     cancelled: bool,
     providers: ProviderMap,
+    tool_host: Option<Box<dyn ToolHost>>,
     on_event: Option<&'a mut dyn FnMut(&Value)>,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -266,6 +268,7 @@ pub fn execute_run_with<'a>(
         waiting: false,
         cancelled: false,
         providers: hooks.providers,
+        tool_host: hooks.tools,
         on_event: hooks.on_event,
         cancel: hooks.cancel,
     };
@@ -651,7 +654,7 @@ impl Engine<'_> {
             }
             system.push_str(&schema_instruction(schema));
         }
-        let specs = tool_specs(&config.tools);
+        let specs = tool_specs(&config.tools, self.tool_host.as_deref());
         let revision: i64 = self.snap.revisions.values().sum();
         let mut messages = vec![ChatMessage::User {
             content: resolve_string(&config.prompt, &scope),
@@ -800,6 +803,16 @@ impl Engine<'_> {
         args: &Value,
         seed: u32,
     ) -> Result<Value, RunErr> {
+        let hosted = self
+            .tool_host
+            .as_ref()
+            .is_some_and(|h| h.spec(name).is_some());
+        if !is_builtin(name) && !hosted {
+            return Err(RunErr {
+                message: format!("Unknown tool \"{name}\"."),
+                retryable: false,
+            });
+        }
         self.emit(
             "node.tool_call",
             vec![
@@ -827,10 +840,38 @@ impl Engine<'_> {
                 retryable: true,
             });
         }
-        let result = run_tool(name, args).map_err(|e| RunErr {
-            message: e.0,
-            retryable: false,
-        })?;
+        let outcome = if is_builtin(name) {
+            run_tool(name, args).map_err(|e| RunErr {
+                message: e.0,
+                retryable: false,
+            })
+        } else {
+            match self.tool_host.as_ref().and_then(|h| h.run(name, args)) {
+                Some(result) => result.map_err(|e| RunErr {
+                    message: e.message,
+                    retryable: e.retryable,
+                }),
+                None => Err(RunErr {
+                    message: format!("Unknown tool \"{name}\"."),
+                    retryable: false,
+                }),
+            }
+        };
+        let result = match outcome {
+            Ok(result) => result,
+            Err(err) => {
+                self.emit(
+                    "node.tool_result",
+                    vec![
+                        ("nodeId", json!(id)),
+                        ("tool", json!(name)),
+                        ("ok", json!(false)),
+                        ("ms", json!(0)),
+                    ],
+                );
+                return Err(err);
+            }
+        };
         self.emit(
             "node.tool_result",
             vec![

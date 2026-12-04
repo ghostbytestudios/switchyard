@@ -4,6 +4,16 @@ use crate::provider::ToolSpec;
 
 pub struct ToolError(pub String);
 
+pub struct ToolFailure {
+    pub message: String,
+    pub retryable: bool,
+}
+
+pub trait ToolHost: Send + Sync {
+    fn spec(&self, name: &str) -> Option<ToolSpec>;
+    fn run(&self, name: &str, args: &Value) -> Option<Result<Value, ToolFailure>>;
+}
+
 fn customers() -> Vec<Value> {
     vec![
         json!({ "email": "dana@example.com", "name": "Dana Reyes", "plan": "Team", "invoices": [{ "id": "INV-2291", "amount": 240, "status": "paid twice" }] }),
@@ -41,16 +51,42 @@ fn words(v: &Value) -> Vec<String> {
         .collect()
 }
 
-pub fn tool_specs(names: &[String]) -> Vec<ToolSpec> {
+pub fn tool_specs(names: &[String], host: Option<&dyn ToolHost>) -> Vec<ToolSpec> {
     names
         .iter()
-        .filter_map(|n| {
-            tool_description(n).map(|d| ToolSpec {
+        .filter_map(|n| match tool_description(n) {
+            Some(d) => Some(ToolSpec {
                 name: n.clone(),
                 description: d.into(),
-            })
+                parameters: tool_parameters(n),
+            }),
+            None => host.and_then(|h| h.spec(n)),
         })
         .collect()
+}
+
+pub fn is_builtin(name: &str) -> bool {
+    tool_description(name).is_some()
+}
+
+fn tool_parameters(name: &str) -> Option<Value> {
+    match name {
+        "crm.lookup_customer" => Some(json!({
+            "type": "object",
+            "required": ["email"],
+            "properties": { "email": { "type": "string", "description": "The email address of the customer." } },
+        })),
+        "kb.search" => Some(json!({
+            "type": "object",
+            "required": ["query"],
+            "properties": { "query": { "type": "string", "description": "The keywords to search for." } },
+        })),
+        "deploys.recent" => Some(json!({
+            "type": "object",
+            "properties": { "service": { "type": "string", "description": "The service name, for example api or web." } },
+        })),
+        _ => None,
+    }
 }
 
 fn tool_description(name: &str) -> Option<&'static str> {

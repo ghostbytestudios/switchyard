@@ -95,6 +95,7 @@ pub async fn process_run(
             },
             Hooks {
                 providers,
+                tools: None,
                 on_event: Some(&mut sink),
                 cancel: Some(cancel),
             },

@@ -108,7 +108,10 @@ impl Provider for GeminiProvider {
                     json!({
                         "name": wire_name(&t.name),
                         "description": t.description,
-                        "parametersJsonSchema": { "type": "object", "additionalProperties": true },
+                        "parametersJsonSchema": t
+                            .parameters
+                            .clone()
+                            .unwrap_or_else(|| json!({ "type": "object", "additionalProperties": true })),
                     })
                 })
                 .collect();

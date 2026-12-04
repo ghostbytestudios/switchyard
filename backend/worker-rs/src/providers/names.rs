@@ -30,6 +30,7 @@ mod tests {
         let tools = vec![ToolSpec {
             name: "kb.search".into(),
             description: String::new(),
+            parameters: None,
         }];
         assert_eq!(wire_name("kb.search"), "kb_search");
         assert_eq!(real_name("kb_search", &tools), "kb.search");

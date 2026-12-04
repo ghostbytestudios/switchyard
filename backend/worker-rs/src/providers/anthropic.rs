@@ -70,7 +70,10 @@ impl Provider for AnthropicProvider {
                 json!({
                     "name": wire_name(&t.name),
                     "description": t.description,
-                    "input_schema": { "type": "object", "additionalProperties": true },
+                    "input_schema": t
+                        .parameters
+                        .clone()
+                        .unwrap_or_else(|| json!({ "type": "object", "additionalProperties": true })),
                 })
             })
             .collect();

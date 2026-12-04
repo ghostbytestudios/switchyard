@@ -119,7 +119,9 @@ impl Provider for OpenaiProvider {
                     "function": {
                         "name": wire_name(&t.name),
                         "description": t.description,
-                        "parameters": { "type": "object", "properties": {}, "additionalProperties": true },
+                        "parameters": t.parameters.clone().unwrap_or_else(
+                            || json!({ "type": "object", "properties": {}, "additionalProperties": true }),
+                        ),
                     },
                 })
             })
