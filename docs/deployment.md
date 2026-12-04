@@ -115,17 +115,34 @@ These rules also apply:
 
 `.github/pipeline.json` has the paths for each lane. `.github/scripts/pipeline/lanes.mjs` has the selection logic.
 
+### Up to date check
+
+The **changes** job first counts the commits on `main` that the branch of the pull request does not have. If the count is more than zero, the branch is stale:
+
+1. No lane runs. The **stale** job and the **gate** job fail in less than one minute.
+2. The merge workflow merges `main` into the branch and starts the full checks on the updated branch.
+
+Thus a stale branch does not use the time of a full CI run that the pipeline must then do again. The pipeline does not add the `needs-rework` label for a stale branch.
+
+The check applies only to a CI run that a push to a pull request against `main` starts. It does not apply to these runs:
+
+- A run that the merge workflow or a person starts from the **Actions** page. Such a run always does the full checks.
+- A run for a draft pull request, a pull request with the `hold` label or a pull request from a fork. The pipeline does not update these branches.
+
+If the **stale** job fails and the pipeline does not update the branch, select **Update branch** on the pull request. The full checks then start.
+
 ### Jobs
 
-1. **changes.** Selects the lanes.
-2. **check** (Node). Makes a new key pair, runs the type check, runs the migrations and the seed on a Postgres service container, runs the unit tests and the integration tests, and runs the production build.
-3. **rust.** Runs `cargo fmt`, `cargo clippy` and `cargo test` for each Rust crate.
-4. **worker-rs.** Runs the migrations and the seed on a Postgres service container, then runs the worker tests against that database.
-5. **engine-rs-schema.** Checks that the generated Rust engine types, the schema and the test vectors are up to date.
-6. **e2e.** Builds the worker and the web app, starts them with a Postgres service container and runs the browser tests in `e2e/` with Playwright. If a test fails, the job keeps the Playwright report and the traces as the `e2e-report` artifact for 7 days.
-7. **pipeline.** Runs the tests of the pipeline scripts in `.github/scripts/pipeline/`.
-8. **gate.** Passes only when the **changes** job passes and each other job passes or does not run. The branch protection for `main` uses this job as the one required check.
-9. **notify.** Runs only when the merge workflow or a person started the CI run. Starts the merge workflow after the **gate** job.
+1. **changes.** Does the up to date check and selects the lanes.
+2. **stale.** Runs only when the branch of a pull request is behind `main`. The job fails with a message. No lane runs.
+3. **check** (Node). Makes a new key pair, runs the type check, runs the migrations and the seed on a Postgres service container, runs the unit tests and the integration tests, and runs the production build.
+4. **rust.** Runs `cargo fmt`, `cargo clippy` and `cargo test` for each Rust crate.
+5. **worker-rs.** Runs the migrations and the seed on a Postgres service container, then runs the worker tests against that database.
+6. **engine-rs-schema.** Checks that the generated Rust engine types, the schema and the test vectors are up to date.
+7. **e2e.** Builds the worker and the web app, starts them with a Postgres service container and runs the browser tests in `e2e/` with Playwright. If a test fails, the job keeps the Playwright report and the traces as the `e2e-report` artifact for 7 days.
+8. **pipeline.** Runs the tests of the pipeline scripts in `.github/scripts/pipeline/`.
+9. **gate.** Passes only when the **changes** job passes and each other job passes or does not run. The branch protection for `main` uses this job as the one required check.
+10. **notify.** Runs only when the merge workflow or a person started the CI run. Starts the merge workflow after the **gate** job.
 
 A new push to a branch stops the CI run that is in progress for that branch.
 
@@ -135,8 +152,9 @@ A new push to a branch stops the CI run that is in progress for that branch.
 
 | Condition | Action |
 | --- | --- |
+| CI stopped because the branch is stale | Merges `main` into the branch and starts the full checks on the branch. If the pipeline cannot update the branch and there is no merge conflict, it starts the full checks on the branch as it is. |
 | CI failed | Adds the `needs-rework` label and a comment with links to the failed jobs. A new push starts CI again. |
-| CI passed and the branch has a merge conflict with `main` | Adds the `needs-rework` label and a comment. |
+| The branch has a merge conflict with `main` | Adds the `needs-rework` label and a comment. |
 | CI passed and the pull request changes a protected path | Adds the `needs-approval` label and a comment. The owner examines the changes and merges the pull request. |
 | CI passed and the branch is behind `main` | Merges `main` into the branch and starts CI on the branch. The pipeline updates only one branch at a time. |
 | CI passed and the branch is up to date | Merges the pull request with a squash merge. Then starts CI on `main`. |
@@ -160,7 +178,7 @@ When you remove the `hold` label or mark a draft as ready, the pipeline runs aga
 - `backend/keyvault/` and `backend/keyvault-rs/`
 - `backend/api/src/auth.ts`, `frontend/src/auth.ts`, `frontend/src/app/api/auth/` and `frontend/src/app/login/`
 
-The pipeline does not update the branch of a pull request that needs approval. If GitHub shows that the branch is behind `main`, select **Update branch** before you merge.
+After CI passes, the pipeline does not update the branch of a pull request that needs approval. If GitHub shows that the branch is behind `main`, select **Update branch** before you merge.
 
 ### Branch protection
 

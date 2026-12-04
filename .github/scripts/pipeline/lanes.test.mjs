@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { selectLanes } from "./lanes.mjs";
+import { noLanes, selectLanes, staleCheckApplies } from "./lanes.mjs";
 
 const config = JSON.parse(await readFile(new URL("../../pipeline.json", import.meta.url), "utf8"));
 const ci = config.ci;
@@ -61,4 +61,28 @@ test("a mixed change runs the union of the lanes", () => {
     on(selectLanes(["docs/a.md", "frontend/src/auth.ts", "backend/keyvault-rs/src/lib.rs"], ci)),
     ["e2e", "node", "rust", "worker"],
   );
+});
+
+test("noLanes turns off all lanes", () => {
+  assert.deepEqual(on(noLanes(ci)), []);
+  assert.deepEqual(Object.keys(noLanes(ci)).sort(), all);
+});
+
+test("the stale check applies only to a pull request that the pipeline can update", () => {
+  const input = {
+    event: "pull_request",
+    baseRef: "main",
+    baseBranch: "main",
+    sameRepo: true,
+    draft: false,
+    labels: ["needs-rework"],
+    holdLabel: "hold",
+  };
+  assert.equal(staleCheckApplies(input), true);
+  assert.equal(staleCheckApplies({ ...input, event: "workflow_dispatch" }), false);
+  assert.equal(staleCheckApplies({ ...input, event: "push" }), false);
+  assert.equal(staleCheckApplies({ ...input, baseRef: "release" }), false);
+  assert.equal(staleCheckApplies({ ...input, sameRepo: false }), false);
+  assert.equal(staleCheckApplies({ ...input, draft: true }), false);
+  assert.equal(staleCheckApplies({ ...input, labels: ["hold"] }), false);
 });

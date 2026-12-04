@@ -53,28 +53,12 @@ test("gives null when a commit has no CI run", async () => {
   assert.equal(await client.latestCiRun("abc"), null);
 });
 
-test("keeps only the failed jobs of a run", async () => {
-  const { client } = api(() => ({
-    data: {
-      jobs: [
-        { name: "check", conclusion: "success" },
-        { name: "rust", conclusion: "failure" },
-        { name: "worker-rs", conclusion: "timed_out" },
-        { name: "gate", conclusion: "skipped" },
-      ],
-    },
-  }));
-  assert.deepEqual((await client.failedJobs(5)).map((job) => job.name), ["rust", "worker-rs"]);
-});
-
-test("finds the gate job of a run", async () => {
+test("reads the jobs of the latest attempt of a run", async () => {
   const { client, requests } = api(() => ({
     data: { jobs: [{ name: "check", status: "completed" }, { name: "gate", status: "completed", conclusion: "success" }] },
   }));
-  assert.equal((await client.gateJob(5)).conclusion, "success");
+  assert.deepEqual((await client.runJobs(5)).map((job) => job.name), ["check", "gate"]);
   assert.equal(requests[0].path, "/actions/runs/5/jobs?filter=latest&per_page=100&page=1");
-  const none = api(() => ({ data: { jobs: [{ name: "check", status: "completed" }] } }));
-  assert.equal(await none.client.gateJob(5), null);
 });
 
 test("merge sends the method and the commit, and reports a refusal", async () => {
@@ -100,6 +84,10 @@ test("updateBranch tells a conflict from other refusals", async () => {
   assert.equal(await conflict.client.updateBranch(3, "abc"), "conflict");
   const stale = api(() => ({ status: 422, data: { message: "expected head sha didn't match current head ref." } }));
   assert.equal(await stale.client.updateBranch(3, "abc"), "skipped");
+  const forbidden = api(() => ({ status: 403, data: { message: "Resource not accessible by integration" } }));
+  assert.equal(await forbidden.client.updateBranch(3, "abc"), "skipped");
+  const broken = api(() => ({ status: 500, data: { message: "down" } }));
+  await assert.rejects(broken.client.updateBranch(3, "abc"));
 });
 
 test("removeLabel accepts a label that is not there", async () => {

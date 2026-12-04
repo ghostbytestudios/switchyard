@@ -23,6 +23,7 @@ jobs:
       schema: ${{ steps.lanes.outputs.schema }}
       e2e: ${{ steps.lanes.outputs.e2e }}
       pipeline: ${{ steps.lanes.outputs.pipeline }}
+      stale: ${{ steps.lanes.outputs.stale }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -35,7 +36,24 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
           RUN_ALL: ${{ github.ref_name == github.event.repository.default_branch }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          PR_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: node .github/scripts/pipeline/select-lanes.mjs
+
+  stale:
+    needs: changes
+    if: needs.changes.outputs.stale == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Stop because the branch is behind the base branch
+        env:
+          BASE_BRANCH: ${{ github.base_ref }}
+        run: |
+          echo "::error::This branch is behind $BASE_BRANCH. The full checks did not run. The merge pipeline updates the branch and then starts the full checks."
+          exit 1
 
   check:
     needs: changes
@@ -206,7 +224,7 @@ jobs:
 
   gate:
     if: always()
-    needs: [changes, check, rust, worker-rs, engine-rs-schema, e2e, pipeline]
+    needs: [changes, stale, check, rust, worker-rs, engine-rs-schema, e2e, pipeline]
     runs-on: ubuntu-latest
     steps:
       - name: Require all selected jobs to pass
