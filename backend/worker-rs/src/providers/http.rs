@@ -1,12 +1,14 @@
 use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use switchyard_engine::RetryableErr;
 
+use crate::net::NetPolicy;
+
 pub struct ByokOptions {
     pub base_url: Option<String>,
+    pub net: NetPolicy,
 }
 
 pub fn base_url_of(opts: &ByokOptions, fallback: &str) -> String {
@@ -31,12 +33,6 @@ pub fn model_of<'a>(requested: &'a str, fallback: &'a str) -> &'a str {
     } else {
         trimmed
     }
-}
-
-pub fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .build()
 }
 
 fn retryable(status: u16) -> bool {

@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 
 use crate::db::{begin_tenant, Db};
 use crate::events::{merge_tokens, redact_event};
+use crate::net::NetPolicy;
 use crate::providers::{build, ByokOptions};
 use crate::snapshot;
 
@@ -34,6 +35,7 @@ pub async fn process_run(
     flush_ms: u64,
     tenant_id: &str,
     run_id: &str,
+    net: NetPolicy,
     cancel: Arc<AtomicBool>,
 ) -> Result<Option<String>> {
     let Some(loaded) = load(db, tenant_id, run_id).await? else {
@@ -49,7 +51,7 @@ pub async fn process_run(
         .map_err(|e| anyhow!("run chaos settings do not parse: {e}"))?;
     let snapshot = loaded.snapshot.as_ref().and_then(snapshot::from_json);
     let (providers, secrets) =
-        build_providers(db, private_key, tenant_id, &graph, cancel.clone()).await?;
+        build_providers(db, private_key, tenant_id, &graph, net, cancel.clone()).await?;
     let secrets = Arc::new(secrets);
 
     let (event_tx, event_rx) = mpsc::unbounded_channel::<Value>();
@@ -210,6 +212,7 @@ async fn build_providers(
     private_key: Option<&str>,
     tenant_id: &str,
     graph: &WorkflowGraph,
+    net: NetPolicy,
     cancel: Arc<AtomicBool>,
 ) -> Result<(ProviderMap, Vec<String>)> {
     let graph_value = serde_json::to_value(graph)?;
@@ -270,7 +273,7 @@ async fn build_providers(
             &provider,
             api_key,
             model.as_deref().unwrap_or(""),
-            ByokOptions { base_url },
+            ByokOptions { base_url, net },
             cancel.clone(),
         )?;
         providers.insert(id, adapter);

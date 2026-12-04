@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 use switchyard_worker::db::{begin_tenant, Db};
+use switchyard_worker::net::NetPolicy;
 use switchyard_worker::{queue, runner, schedules};
 
 struct Fixture {
@@ -70,9 +71,17 @@ async fn drain(fx: &Fixture) {
         }
         for job in jobs {
             let cancel = Arc::new(AtomicBool::new(false));
-            runner::process_run(&fx.db, None, 50, &job.tenant_id, &job.run_id, cancel)
-                .await
-                .unwrap();
+            runner::process_run(
+                &fx.db,
+                None,
+                50,
+                &job.tenant_id,
+                &job.run_id,
+                NetPolicy::default(),
+                cancel,
+            )
+            .await
+            .unwrap();
             let client = fx.db.client().await.unwrap();
             queue::complete(&client, job.id).await.unwrap();
         }
@@ -183,9 +192,17 @@ async fn a_preset_cancel_stops_the_run() {
     .await;
 
     let cancel = Arc::new(AtomicBool::new(true));
-    let status = runner::process_run(&fx.db, None, 50, &fx.tenant, &run_id, cancel.clone())
-        .await
-        .unwrap();
+    let status = runner::process_run(
+        &fx.db,
+        None,
+        50,
+        &fx.tenant,
+        &run_id,
+        NetPolicy::default(),
+        cancel.clone(),
+    )
+    .await
+    .unwrap();
     assert_eq!(status.as_deref(), Some("cancelled"));
     let events = events(&fx.db, &run_id).await;
     let last = events.last().unwrap();
@@ -435,6 +452,9 @@ async fn a_failed_model_hands_the_request_to_the_fallback_model() {
             50,
             &job.tenant_id,
             &job.run_id,
+            NetPolicy {
+                allow_private: true,
+            },
             cancel,
         )
         .await

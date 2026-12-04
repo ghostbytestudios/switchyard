@@ -44,7 +44,7 @@ pub fn build(
                 bail!("The key for the provider \"{other}\" has no model name.");
             }
             Ok(Box::new(openai::OpenaiProvider::compatible(
-                other, api_key, model, base_url, cancel,
+                other, api_key, model, base_url, opts.net, cancel,
             )))
         }
     }

@@ -8,7 +8,7 @@ use switchyard_engine::{
     ChatMessage, GenerateRequest, Provider, RetryableErr, StreamEvent, ToolCall,
 };
 
-use super::http::{agent, base_url_of, model_of, send, ByokOptions, SseReader};
+use super::http::{base_url_of, model_of, send, ByokOptions, SseReader};
 use super::names::{real_name, wire_name};
 
 const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
@@ -17,6 +17,7 @@ pub struct GeminiProvider {
     api_key: String,
     model: String,
     base_url: String,
+    agent: ureq::Agent,
     cancel: Arc<AtomicBool>,
     counter: AtomicU64,
     signatures: Mutex<HashMap<String, String>>,
@@ -28,6 +29,7 @@ impl GeminiProvider {
             api_key,
             model: model.trim().trim_start_matches("models/").to_string(),
             base_url: base_url_of(&opts, DEFAULT_BASE_URL),
+            agent: opts.net.agent(3),
             cancel,
             counter: AtomicU64::new(0),
             signatures: Mutex::new(HashMap::new()),
@@ -132,7 +134,8 @@ impl Provider for GeminiProvider {
         }
         let payload = serde_json::to_vec(&body).unwrap();
 
-        let request = agent()
+        let request = self
+            .agent
             .post(&format!(
                 "{}/v1beta/models/{}:streamGenerateContent?alt=sse",
                 self.base_url,

@@ -8,9 +8,10 @@ use switchyard_engine::{
     ChatMessage, GenerateRequest, Provider, RetryableErr, StreamEvent, ToolCall,
 };
 
-use super::http::{agent, base_url_of, model_of, pick_model, send, ByokOptions, SseReader};
+use super::http::{base_url_of, model_of, pick_model, send, ByokOptions, SseReader};
 use super::json::parse_args;
 use super::names::{real_name, wire_name};
+use crate::net::NetPolicy;
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_MODEL: &str = "gpt-4o";
@@ -22,6 +23,7 @@ pub struct OpenaiProvider {
     base_url: String,
     label: String,
     token_limit_field: &'static str,
+    agent: ureq::Agent,
     cancel: Arc<AtomicBool>,
 }
 
@@ -33,6 +35,7 @@ impl OpenaiProvider {
             base_url: base_url_of(&opts, DEFAULT_BASE_URL),
             label: "OpenAI".into(),
             token_limit_field: "max_completion_tokens",
+            agent: opts.net.agent(3),
             cancel,
         }
     }
@@ -42,6 +45,7 @@ impl OpenaiProvider {
         api_key: String,
         model: &str,
         base_url: &str,
+        net: NetPolicy,
         cancel: Arc<AtomicBool>,
     ) -> Self {
         OpenaiProvider {
@@ -50,13 +54,15 @@ impl OpenaiProvider {
             base_url: base_url.trim().trim_end_matches('/').to_string(),
             label: label.to_string(),
             token_limit_field: "max_tokens",
+            agent: net.agent(3),
             cancel,
         }
     }
 
     fn post(&self, body: &Value) -> Result<ureq::Response, RetryableErr> {
         let payload = serde_json::to_vec(body).unwrap();
-        let request = agent()
+        let request = self
+            .agent
             .post(&format!("{}/chat/completions", self.base_url))
             .set("content-type", "application/json")
             .set("authorization", &format!("Bearer {}", self.api_key));

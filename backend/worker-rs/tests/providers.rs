@@ -8,7 +8,12 @@ use serde_json::{json, Value};
 use switchyard_engine::{
     ChaosSettings, ChatMessage, GenerateRequest, Provider, StreamEvent, ToolSpec,
 };
+use switchyard_worker::net::NetPolicy;
 use switchyard_worker::providers::{build, ByokOptions};
+
+const LOCAL: NetPolicy = NetPolicy {
+    allow_private: true,
+};
 
 struct Seen {
     head: String,
@@ -149,6 +154,7 @@ fn a_compatible_provider_sends_the_openai_wire_format() {
         "llama-3.3-70b-versatile",
         ByokOptions {
             base_url: Some(format!("{}/openai/v1/", server.url)),
+            net: LOCAL,
         },
         Arc::new(AtomicBool::new(false)),
     )
@@ -199,6 +205,7 @@ fn a_server_that_refuses_stream_options_gets_a_second_request_without_it() {
         "local-model",
         ByokOptions {
             base_url: Some(server.url.clone()),
+            net: LOCAL,
         },
         Arc::new(AtomicBool::new(false)),
     )
@@ -219,7 +226,10 @@ fn a_compatible_provider_needs_a_base_url_and_a_model() {
         "mistral",
         "k".into(),
         "mistral-large-latest",
-        ByokOptions { base_url: None },
+        ByokOptions {
+            base_url: None,
+            net: LOCAL,
+        },
         cancel.clone(),
     );
     assert!(no_url.err().unwrap().to_string().contains("no base URL"));
@@ -229,6 +239,7 @@ fn a_compatible_provider_needs_a_base_url_and_a_model() {
         " ",
         ByokOptions {
             base_url: Some("https://api.mistral.ai/v1".into()),
+            net: LOCAL,
         },
         cancel,
     );
@@ -261,6 +272,7 @@ fn the_anthropic_adapter_sends_safe_tool_names_and_returns_the_real_names() {
         "",
         ByokOptions {
             base_url: Some(server.url.clone()),
+            net: LOCAL,
         },
         Arc::new(AtomicBool::new(false)),
     )
@@ -314,6 +326,7 @@ fn the_gemini_adapter_calls_a_tool_and_returns_the_thought_signature() {
         "gemini-3.8-flash",
         ByokOptions {
             base_url: Some(server.url.clone()),
+            net: LOCAL,
         },
         Arc::new(AtomicBool::new(false)),
     )
@@ -397,6 +410,7 @@ fn the_model_name_of_the_request_replaces_the_model_of_the_key() {
         "key-model",
         ByokOptions {
             base_url: Some(server.url.clone()),
+            net: LOCAL,
         },
         Arc::new(AtomicBool::new(false)),
     )
@@ -433,6 +447,7 @@ fn settings_body(provider: &str, key_model: &str, reply: String) -> Value {
         key_model,
         ByokOptions {
             base_url: Some(server.url.clone()),
+            net: LOCAL,
         },
         Arc::new(AtomicBool::new(false)),
     )
@@ -490,6 +505,7 @@ fn an_adapter_sends_no_setting_that_the_node_does_not_have() {
         "",
         ByokOptions {
             base_url: Some(server.url.clone()),
+            net: LOCAL,
         },
         Arc::new(AtomicBool::new(false)),
     )
@@ -509,6 +525,7 @@ fn schema_bodies(provider: &str, key_model: &str, replies: Vec<(u16, String)>) -
         key_model,
         ByokOptions {
             base_url: Some(server.url.clone()),
+            net: LOCAL,
         },
         Arc::new(AtomicBool::new(false)),
     )

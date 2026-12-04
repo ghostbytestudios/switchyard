@@ -3,6 +3,7 @@ pub mod config;
 pub mod cron;
 pub mod db;
 pub mod events;
+pub mod net;
 pub mod providers;
 pub mod queue;
 pub mod redact;
@@ -26,6 +27,7 @@ pub async fn run(config: Config) -> Result<()> {
     let registry = CancelRegistry::default();
     let shutdown = Arc::new(AtomicBool::new(false));
     let private_key = config.private_key.clone();
+    let net = net::NetPolicy::from_env();
 
     tokio::spawn(health_server(db.clone(), config.port, config.concurrency));
     tokio::spawn(cancel_loop(db.clone(), registry.clone(), shutdown.clone()));
@@ -74,7 +76,7 @@ pub async fn run(config: Config) -> Result<()> {
             let flush_ms = config.flush_ms;
             tokio::spawn(async move {
                 let _permit = permit;
-                handle_job(&db, private_key.as_deref(), flush_ms, &registry, job).await;
+                handle_job(&db, private_key.as_deref(), flush_ms, net, &registry, job).await;
             });
         }
     }
@@ -88,6 +90,7 @@ async fn handle_job(
     db: &Db,
     private_key: Option<&str>,
     flush_ms: u64,
+    net: net::NetPolicy,
     registry: &CancelRegistry,
     job: queue::ClaimedJob,
 ) {
@@ -98,6 +101,7 @@ async fn handle_job(
         flush_ms,
         &job.tenant_id,
         &job.run_id,
+        net,
         cancel,
     )
     .await;

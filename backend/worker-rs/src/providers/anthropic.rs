@@ -8,7 +8,7 @@ use switchyard_engine::{
     ChatMessage, GenerateRequest, Provider, RetryableErr, StreamEvent, ToolCall,
 };
 
-use super::http::{agent, base_url_of, model_of, pick_model, send, ByokOptions, SseReader};
+use super::http::{base_url_of, model_of, pick_model, send, ByokOptions, SseReader};
 use super::json::parse_args;
 use super::names::{real_name, wire_name};
 
@@ -20,6 +20,7 @@ pub struct AnthropicProvider {
     api_key: String,
     model: String,
     base_url: String,
+    agent: ureq::Agent,
     cancel: Arc<AtomicBool>,
 }
 
@@ -29,6 +30,7 @@ impl AnthropicProvider {
             api_key,
             model: pick_model(model, DEFAULT_MODEL),
             base_url: base_url_of(&opts, DEFAULT_BASE_URL),
+            agent: opts.net.agent(3),
             cancel,
         }
     }
@@ -94,7 +96,8 @@ impl Provider for AnthropicProvider {
         }
         let payload = serde_json::to_vec(&body).unwrap();
 
-        let request = agent()
+        let request = self
+            .agent
             .post(&format!("{}/v1/messages", self.base_url))
             .set("content-type", "application/json")
             .set("x-api-key", &self.api_key)
