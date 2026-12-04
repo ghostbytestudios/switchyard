@@ -10,7 +10,7 @@ export function WorkspaceSwitcher({ workspaces, active }: Props) {
   const [pending, start] = useTransition();
 
   return (
-    <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+    <label className="wsw" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <span className="muted" style={{ fontSize: 13 }}>
         Workspace
       </span>
