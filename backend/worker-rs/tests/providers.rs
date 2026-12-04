@@ -81,12 +81,20 @@ fn generate(provider: &dyn Provider, tools: &[ToolSpec]) -> Vec<StreamEvent> {
     let messages = vec![ChatMessage::User {
         content: "hello".into(),
     }];
+    generate_with(provider, &messages, tools)
+}
+
+fn generate_with(
+    provider: &dyn Provider,
+    messages: &[ChatMessage],
+    tools: &[ToolSpec],
+) -> Vec<StreamEvent> {
     provider
         .generate(
             &GenerateRequest {
                 persona: "generic",
                 system: "be short".into(),
-                messages: &messages,
+                messages,
                 tools,
                 seed: 1,
             },
@@ -270,4 +278,93 @@ fn the_anthropic_adapter_sends_safe_tool_names_and_returns_the_real_names() {
     assert!(seen[0].head.starts_with("POST /v1/messages "));
     assert_eq!(seen[0].body["tools"][0]["name"], "kb_search");
     assert_eq!(seen[0].body["system"], "be short");
+}
+
+#[test]
+fn the_gemini_adapter_calls_a_tool_and_returns_the_thought_signature() {
+    let first = sse(&[
+        json!({ "candidates": [{ "content": { "role": "model", "parts": [{ "text": "plan", "thought": true }, { "text": "Look" }] } }] }),
+        json!({
+            "candidates": [{ "content": { "role": "model", "parts": [{ "functionCall": { "name": "kb_search", "args": { "query": "2fa" } }, "thoughtSignature": "sig-1" }] }, "finishReason": "STOP" }],
+            "usageMetadata": { "promptTokenCount": 20, "candidatesTokenCount": 6, "thoughtsTokenCount": 3 },
+        }),
+    ]);
+    let second = sse(&[json!({
+        "candidates": [{ "content": { "role": "model", "parts": [{ "text": "Done" }] }, "finishReason": "STOP" }],
+        "usageMetadata": { "promptTokenCount": 30, "candidatesTokenCount": 2 },
+    })]);
+    let server = serve(vec![(200, first), (200, second)]);
+    let provider = build(
+        "gemini",
+        "AIza-test".into(),
+        "gemini-3.8-flash",
+        ByokOptions {
+            base_url: Some(server.url.clone()),
+        },
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    let tools = vec![ToolSpec {
+        name: "kb.search".into(),
+        description: "Search".into(),
+    }];
+
+    let events = generate(provider.as_ref(), &tools);
+    assert_eq!(text_of(&events), "Look");
+    assert_eq!(usage_of(&events), Some((20, 9)));
+    let call = events
+        .iter()
+        .find_map(|e| match e {
+            StreamEvent::ToolCall(c) => Some(c.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(call.name, "kb.search");
+
+    let messages = vec![
+        ChatMessage::User {
+            content: "hello".into(),
+        },
+        ChatMessage::Assistant {
+            content: "Look".into(),
+            tool_calls: vec![call.clone()],
+        },
+        ChatMessage::Tool {
+            content: json!({ "results": [] }).to_string(),
+            tool_call_id: call.id.clone(),
+        },
+    ];
+    let events = generate_with(provider.as_ref(), &messages, &tools);
+    assert_eq!(text_of(&events), "Done");
+
+    let seen = server.seen.lock().unwrap();
+    assert!(seen[0]
+        .head
+        .starts_with("POST /v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse "));
+    assert!(seen[0]
+        .head
+        .to_lowercase()
+        .contains("x-goog-api-key: aiza-test"));
+    assert_eq!(
+        seen[0].body["systemInstruction"]["parts"][0]["text"],
+        "be short"
+    );
+    assert_eq!(
+        seen[0].body["tools"][0]["functionDeclarations"][0]["name"],
+        "kb_search"
+    );
+    let model_turn = &seen[1].body["contents"][1];
+    assert_eq!(model_turn["role"], "model");
+    assert_eq!(model_turn["parts"][1]["functionCall"]["name"], "kb_search");
+    assert_eq!(model_turn["parts"][1]["thoughtSignature"], "sig-1");
+    let tool_turn = &seen[1].body["contents"][2];
+    assert_eq!(tool_turn["role"], "user");
+    assert_eq!(
+        tool_turn["parts"][0]["functionResponse"]["name"],
+        "kb_search"
+    );
+    assert_eq!(
+        tool_turn["parts"][0]["functionResponse"]["response"],
+        json!({ "results": [] })
+    );
 }

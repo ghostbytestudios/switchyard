@@ -1,4 +1,4 @@
-export type ModelProviderKind = 'anthropic' | 'openai';
+export type ModelProviderKind = 'anthropic' | 'openai' | 'gemini';
 
 export type ModelProviderInfo = {
   id: string;
@@ -13,6 +13,7 @@ export type ModelProviderInfo = {
 export const modelProviders: ModelProviderInfo[] = [
   { id: 'anthropic', name: 'Anthropic', kind: 'anthropic', defaultModel: 'claude-sonnet-5-5', modelHint: 'claude-sonnet-5-5' },
   { id: 'openai', name: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o', modelHint: 'gpt-4o' },
+  { id: 'gemini', name: 'Google Gemini', kind: 'gemini', modelHint: 'gemini-3.8-flash' },
   { id: 'openrouter', name: 'OpenRouter', kind: 'openai', baseUrl: 'https://openrouter.ai/api/v1', modelHint: 'anthropic/claude-sonnet-5-5' },
   { id: 'groq', name: 'Groq', kind: 'openai', baseUrl: 'https://api.groq.com/openai/v1', modelHint: 'llama-3.3-70b-versatile' },
   { id: 'mistral', name: 'Mistral', kind: 'openai', baseUrl: 'https://api.mistral.ai/v1', modelHint: 'mistral-large-latest' },

@@ -1,4 +1,5 @@
 mod anthropic;
+mod gemini;
 mod http;
 mod json;
 mod names;
@@ -23,6 +24,14 @@ pub fn build(
         "anthropic" => Ok(Box::new(anthropic::AnthropicProvider::new(
             api_key, model, opts, cancel,
         ))),
+        "gemini" => {
+            if model.trim().is_empty() {
+                bail!("The key for the provider \"gemini\" has no model name.");
+            }
+            Ok(Box::new(gemini::GeminiProvider::new(
+                api_key, model, opts, cancel,
+            )))
+        }
         "openai" => Ok(Box::new(openai::OpenaiProvider::new(
             api_key, model, opts, cancel,
         ))),
