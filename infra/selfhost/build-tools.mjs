@@ -9,6 +9,7 @@ await build({
     migrate: 'backend/db/src/migrate.ts',
     seed: 'backend/db/src/seed.ts',
     'generate-keys': 'backend/keyvault/src/generate-keys.ts',
+    user: 'backend/api/src/user-cli.ts',
   },
   outdir: 'dist/tools',
   outExtension: { '.js': '.mjs' },

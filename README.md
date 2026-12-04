@@ -28,7 +28,7 @@ A team can also use real models with its own key. The browser-facing API seals e
 - **Scheduled workflows.** A schedule node starts a run from a cron expression in a time zone.
 - **Human approval.** A run stops at an approval node and saves a snapshot. It continues when a person with the Approver role makes a decision.
 - **Reject and revise.** A loop edge from an approval node, on the rejected branch, sends the work back to an earlier node. The node runs again and the approval waits for a fresh decision, up to a revision cap.
-- **Sign-in** with GitHub, with Google or with a code that the user gets by email. A new user gets a personal workspace.
+- **Sign-in** with GitHub, with Google, with a code that the user gets by email, with a local account and a password, or with your OpenID Connect identity provider. A new user gets a personal workspace.
 - **Demo** at `/demo`. A visitor opens a shared demo workspace and does not need an account.
 - **Workspaces** with the owner, editor, approver and viewer roles. Postgres row-level security keeps the tenants apart. The code does not depend on `where` clauses for this.
 - **Flow state and variables.** Agents write to `$state`. Templates read `{{ $vars.company_name }}` and `{{ nodes.triage.output }}`.
@@ -147,6 +147,8 @@ To see a scheduled workflow, click **Use template** on **Daily incident digest**
 | `AUTH_RESEND_KEY` | Web | No | Sign-in with an email code through Resend |
 | `EMAIL_FROM` | Web | No | The from address of the sign-in email |
 | `AUTH_ALLOWED_EMAILS` | Web | No | A list of the emails that can sign in |
+| `AUTH_LOCAL`, `AUTH_LOCAL_SIGNUP` | Web | No | Sign-in with a local account and a password |
+| `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID`, `AUTH_OIDC_SECRET`, `AUTH_OIDC_NAME` | Web | No | Sign-in with an OpenID Connect identity provider |
 | `SWITCHYARD_DEMO_AUTH` | Web | No | Makes the demo available at `/demo` |
 | `DEMO_USER_EMAIL` | Web | No | The user of the demo workspace |
 | `SWITCHYARD_DEMO_EXTERNAL` | Web, worker | No | Lets the demo workspace use the connectors. For local development only. |
@@ -174,6 +176,8 @@ Switchyard signs in users with Auth.js. You can turn on more than one method at 
 
 - **GitHub or Google.** Set `AUTH_SECRET`. Then set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`, or `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`, or both.
 - **Email code.** Set `AUTH_SECRET` and `AUTH_RESEND_KEY`. The user gets a 6-digit code by email and types it on the sign-in page. Set `EMAIL_FROM` to an address that Resend verified.
+- **Local accounts.** Set `AUTH_SECRET` and `AUTH_LOCAL=1`. Users sign in with an email and a password. This method needs no outside service. Set `AUTH_LOCAL_SIGNUP=1` to let a person make an account on the sign-in page.
+- **OpenID Connect.** Set `AUTH_SECRET`, `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID` and `AUTH_OIDC_SECRET`. Users sign in with your identity provider, for example Keycloak, Entra ID or Okta.
 - **Demo.** Set `SWITCHYARD_DEMO_AUTH=1`. Visitors open the shared demo workspace at `/demo`. The demo runs next to real sign-in. Leave the variable empty to turn the demo off.
 
 A new user gets a personal workspace with the owner role. Set `AUTH_ALLOWED_EMAILS` to a comma list to limit who can sign in.
@@ -304,13 +308,14 @@ You can run the full stack with Docker on your own computer or server. The stack
 ```
 
 ```bash
-docker compose -f infra/selfhost/docker-compose.yml --profile demo up -d
+docker compose -f infra/selfhost/docker-compose.yml up -d
 ```
 
-Then open http://localhost:3000/demo.
+Then open http://localhost:3000 and select **Create an account**.
 
 - `setup.sh` builds the two images and writes `infra/selfhost/.env` with new secrets.
 - `bundle.sh` makes one archive with the images for a computer with no internet.
+- Local accounts and OpenID Connect sign-in work with no internet connection.
 - The `ollama` profile adds a local model server. The worker also reaches each OpenAI-compatible server on your network.
 
 For the full procedure, see [docs/self-hosting.md](docs/self-hosting.md).

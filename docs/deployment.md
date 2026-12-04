@@ -29,6 +29,10 @@ For local development, copy `.env.example` to `.env`. Do not commit `.env`.
 | `AUTH_RESEND_KEY` | The Resend API key. For email code sign-in. | Yes | No |
 | `EMAIL_FROM` | The from address for the sign-in email, such as `Switchyard <login@your-domain>`. Needs `AUTH_RESEND_KEY`. Default `onboarding@resend.dev`. | No | No |
 | `AUTH_ALLOWED_EMAILS` | A comma list of the emails that can sign in. Optional. | Yes | No |
+| `AUTH_LOCAL` | `1` turns on sign-in with an email and a password. | Yes | No |
+| `AUTH_LOCAL_SIGNUP` | `1` lets a person make a local account on the sign-in page. Needs `AUTH_LOCAL=1`. | Yes | No |
+| `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID`, `AUTH_OIDC_SECRET` | The values of an OpenID Connect client. For sign-in with your identity provider. | Yes | No |
+| `AUTH_OIDC_NAME` | The name on the OIDC sign-in button. Optional. | Yes | No |
 
 Set these variables in the settings of each service. Do not write them in `netlify.toml` or `render.yaml`.
 
@@ -38,9 +42,11 @@ The web tier gives users these ways to sign in. You can turn on more than one at
 
 - **OAuth.** Set `AUTH_SECRET`. Then set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`, or `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`, or both. In the OAuth app, set the callback URL to `https://<your-site>.netlify.app/api/auth/callback/github` or `.../callback/google`. The app reads the site host, so you do not set a URL variable.
 - **Email code.** Set `AUTH_SECRET` and `AUTH_RESEND_KEY`. The sign-in page shows an email field. The user gets a 6-digit code by email and types it in. Set `EMAIL_FROM` to a verified Resend address. Resend sends only to your own address until you verify a domain.
+- **Local accounts.** Set `AUTH_SECRET` and `AUTH_LOCAL=1`. Users sign in with an email and a password. Set `AUTH_LOCAL_SIGNUP=1` to let a person make an account on the sign-in page. To make an account or set a new password yourself, run `npm run user -- set-password <email>`. See [Self-hosting](self-hosting.md#local-accounts).
+- **OpenID Connect.** Set `AUTH_SECRET`, `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID` and `AUTH_OIDC_SECRET`. In the identity provider, set the redirect URI to `https://<your-site>/api/auth/callback/oidc`. See [Self-hosting](self-hosting.md#openid-connect).
 - **Demo.** Set `SWITCHYARD_DEMO_AUTH=1` and `DEMO_USER_EMAIL`. Visitors open the shared demo workspace at `/demo`. They do not need an account. The demo runs next to real sign-in.
 
-Use `AUTH_ALLOWED_EMAILS` to limit who can sign in with OAuth or email.
+Use `AUTH_ALLOWED_EMAILS` to limit who can sign in with OAuth, OIDC, an email code or a local account.
 
 ## 1. Keys
 
