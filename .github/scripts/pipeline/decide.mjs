@@ -12,6 +12,11 @@ export function ciState(run, gate = null) {
   return "other";
 }
 
+export function isStaleRun(jobs, staleJob) {
+  if (!staleJob) return false;
+  return jobs.some((job) => job.name === staleJob && job.conclusion === "failure");
+}
+
 export function isProtected(files, protectedPaths) {
   return files.some((file) =>
     protectedPaths.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path)),

@@ -22,3 +22,14 @@ export function selectLanes(files, ci) {
   }
   return selected;
 }
+
+export function noLanes(ci) {
+  return Object.fromEntries(Object.keys(ci.lanes).map((name) => [name, false]));
+}
+
+export function staleCheckApplies({ event, baseRef, baseBranch, sameRepo, draft, labels, holdLabel }) {
+  if (event !== "pull_request") return false;
+  if (baseRef !== baseBranch) return false;
+  if (!sameRepo || draft) return false;
+  return !labels.includes(holdLabel);
+}
