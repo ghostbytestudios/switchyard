@@ -19,7 +19,7 @@ For local development, copy `.env.example` to `.env`. Do not commit `.env`.
 | `WORKER_CONCURRENCY` | The number of runs the worker does at the same time. Optional, default 4. | No | Yes |
 | `WORKER_URL` | The URL that the web tier uses to start the worker. Production: the Render URL. Set it after the worker deploys. | Yes | No |
 | `SWITCHYARD_DEMO_AUTH` | `1` to make the demo available at `/demo`. Real sign-in still works next to it. Leave it empty to turn the demo off. | Yes | No |
-| `DEMO_USER_EMAIL` | The demo user, `demo@switchyard.dev`. Needs `SWITCHYARD_DEMO_AUTH=1`. See [ADR 0004](decisions/0004-demo-auth.md). | Yes | No |
+| `DEMO_USER_EMAIL` | The demo user, `demo@switchyard.dev`. Needs `SWITCHYARD_DEMO_AUTH=1`. | Yes | No |
 | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | The GitHub OAuth app values. For OAuth sign-in. | Yes | No |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | The Google OAuth client values. For OAuth sign-in. | Yes | No |
 | `AUTH_RESEND_KEY` | The Resend API key. For email code sign-in. | Yes | No |
@@ -106,7 +106,7 @@ The **changes** job reads the files that the branch changes and selects the lane
 
 These rules also apply:
 
-- A change in `docs/`, in `.claude/` or in a `.md` file starts no lane.
+- A change in `docs/` or in a `.md` file starts no lane.
 - A change in `.github/` starts all the lanes.
 - A file that no lane knows starts all the lanes.
 - A run on `main` starts all the lanes.
