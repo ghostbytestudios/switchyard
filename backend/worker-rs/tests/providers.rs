@@ -1,0 +1,223 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use serde_json::{json, Value};
+use switchyard_engine::{
+    ChaosSettings, ChatMessage, GenerateRequest, Provider, StreamEvent, ToolSpec,
+};
+use switchyard_worker::providers::{build, ByokOptions};
+
+struct Seen {
+    head: String,
+    body: Value,
+}
+
+struct FakeServer {
+    url: String,
+    seen: Arc<Mutex<Vec<Seen>>>,
+}
+
+fn serve(replies: Vec<(u16, String)>) -> FakeServer {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    thread::spawn(move || {
+        for (status, reply) in replies {
+            let Ok((stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut head = String::new();
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+                head.push_str(&line);
+            }
+            let mut raw = vec![0u8; length];
+            reader.read_exact(&mut raw).unwrap();
+            record.lock().unwrap().push(Seen {
+                head,
+                body: serde_json::from_slice(&raw).unwrap_or(Value::Null),
+            });
+            let kind = if status == 200 {
+                "text/event-stream"
+            } else {
+                "application/json"
+            };
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    FakeServer { url, seen }
+}
+
+fn sse(chunks: &[Value]) -> String {
+    let mut out = String::new();
+    for chunk in chunks {
+        out.push_str(&format!("data: {chunk}\n\n"));
+    }
+    out
+}
+
+fn chaos() -> ChaosSettings {
+    serde_json::from_str(r#"{"failureRate":0,"malformedRate":0,"latencyMs":[0,0]}"#).unwrap()
+}
+
+fn generate(provider: &dyn Provider, tools: &[ToolSpec]) -> Vec<StreamEvent> {
+    let messages = vec![ChatMessage::User {
+        content: "hello".into(),
+    }];
+    provider
+        .generate(
+            &GenerateRequest {
+                persona: "generic",
+                system: "be short".into(),
+                messages: &messages,
+                tools,
+                seed: 1,
+            },
+            &chaos(),
+        )
+        .map_err(|e| e.message)
+        .unwrap()
+}
+
+fn text_of(events: &[StreamEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            StreamEvent::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn usage_of(events: &[StreamEvent]) -> Option<(i64, i64)> {
+    events.iter().find_map(|e| match e {
+        StreamEvent::Usage {
+            input_tokens,
+            output_tokens,
+        } => Some((*input_tokens, *output_tokens)),
+        _ => None,
+    })
+}
+
+fn openai_stream() -> String {
+    let mut body = sse(&[
+        json!({ "choices": [{ "delta": { "content": "Hel" } }] }),
+        json!({ "choices": [{ "delta": { "content": "lo" } }] }),
+        json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_1", "function": { "name": "kb.search", "arguments": "{\"query\":" } }] } }] }),
+        json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "function": { "arguments": "\"login\"}" } }] } }] }),
+        json!({ "choices": [], "usage": { "prompt_tokens": 12, "completion_tokens": 5 } }),
+    ]);
+    body.push_str("data: [DONE]\n\n");
+    body
+}
+
+#[test]
+fn a_compatible_provider_sends_the_openai_wire_format() {
+    let server = serve(vec![(200, openai_stream())]);
+    let provider = build(
+        "groq",
+        "gsk_test_key".into(),
+        "llama-3.3-70b-versatile",
+        ByokOptions {
+            base_url: Some(format!("{}/openai/v1/", server.url)),
+        },
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    let tools = vec![ToolSpec {
+        name: "kb.search".into(),
+        description: "Search".into(),
+    }];
+    let events = generate(provider.as_ref(), &tools);
+
+    assert_eq!(text_of(&events), "Hello");
+    assert_eq!(usage_of(&events), Some((12, 5)));
+    let call = events
+        .iter()
+        .find_map(|e| match e {
+            StreamEvent::ToolCall(c) => Some(c.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(call.name, "kb.search");
+    assert_eq!(call.args, json!({ "query": "login" }));
+
+    let seen = server.seen.lock().unwrap();
+    assert!(seen[0]
+        .head
+        .starts_with("POST /openai/v1/chat/completions "));
+    assert!(seen[0]
+        .head
+        .to_lowercase()
+        .contains("authorization: bearer gsk_test_key"));
+    assert_eq!(seen[0].body["model"], "llama-3.3-70b-versatile");
+    assert_eq!(seen[0].body["messages"][0]["role"], "system");
+    assert_eq!(seen[0].body["tools"][0]["function"]["name"], "kb.search");
+}
+
+#[test]
+fn a_server_that_refuses_stream_options_gets_a_second_request_without_it() {
+    let refusal = json!({ "detail": "extra field stream_options is not permitted" }).to_string();
+    let server = serve(vec![(422, refusal), (200, openai_stream())]);
+    let provider = build(
+        "custom",
+        "any".into(),
+        "local-model",
+        ByokOptions {
+            base_url: Some(server.url.clone()),
+        },
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    let events = generate(provider.as_ref(), &[]);
+
+    assert_eq!(text_of(&events), "Hello");
+    let seen = server.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[0].body.get("stream_options").is_some());
+    assert!(seen[1].body.get("stream_options").is_none());
+}
+
+#[test]
+fn a_compatible_provider_needs_a_base_url_and_a_model() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let no_url = build(
+        "mistral",
+        "k".into(),
+        "mistral-large-latest",
+        ByokOptions { base_url: None },
+        cancel.clone(),
+    );
+    assert!(no_url.err().unwrap().to_string().contains("no base URL"));
+    let no_model = build(
+        "mistral",
+        "k".into(),
+        " ",
+        ByokOptions {
+            base_url: Some("https://api.mistral.ai/v1".into()),
+        },
+        cancel,
+    );
+    assert!(no_model
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("no model name"));
+}

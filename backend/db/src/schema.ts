@@ -121,7 +121,7 @@ export const variables = pgTable(
 export const providerKeys = pgTable('provider_keys', {
   id: uuid('id').primaryKey().defaultRandom(),
   tenantId: uuid('tenant_id').notNull(),
-  provider: text('provider').$type<'anthropic' | 'openai'>().notNull(),
+  provider: text('provider').notNull(),
   label: text('label').notNull(),
   model: text('model'),
   baseUrl: text('base_url'),

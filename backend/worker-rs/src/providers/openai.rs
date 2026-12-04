@@ -18,6 +18,7 @@ pub struct OpenaiProvider {
     api_key: String,
     model: String,
     base_url: String,
+    label: String,
     cancel: Arc<AtomicBool>,
 }
 
@@ -27,8 +28,34 @@ impl OpenaiProvider {
             api_key,
             model: pick_model(model, DEFAULT_MODEL),
             base_url: base_url_of(&opts, DEFAULT_BASE_URL),
+            label: "OpenAI".into(),
             cancel,
         }
+    }
+
+    pub fn compatible(
+        label: &str,
+        api_key: String,
+        model: &str,
+        base_url: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Self {
+        OpenaiProvider {
+            api_key,
+            model: model.trim().to_string(),
+            base_url: base_url.trim().trim_end_matches('/').to_string(),
+            label: label.to_string(),
+            cancel,
+        }
+    }
+
+    fn post(&self, body: &Value) -> Result<ureq::Response, RetryableErr> {
+        let payload = serde_json::to_vec(body).unwrap();
+        let request = agent()
+            .post(&format!("{}/chat/completions", self.base_url))
+            .set("content-type", "application/json")
+            .set("authorization", &format!("Bearer {}", self.api_key));
+        send(request, &payload, &self.label)
     }
 }
 
@@ -101,13 +128,13 @@ impl Provider for OpenaiProvider {
         if !tools.is_empty() {
             body["tools"] = json!(tools);
         }
-        let payload = serde_json::to_vec(&body).unwrap();
-
-        let request = agent()
-            .post(&format!("{}/chat/completions", self.base_url))
-            .set("content-type", "application/json")
-            .set("authorization", &format!("Bearer {}", self.api_key));
-        let res = send(request, &payload, "OpenAI")?;
+        let res = match self.post(&body) {
+            Err(err) if !err.retryable && err.message.contains("stream_options") => {
+                body.as_object_mut().unwrap().remove("stream_options");
+                self.post(&body)?
+            }
+            other => other?,
+        };
 
         let mut reader = SseReader::new(res, self.cancel.clone());
         let mut calls: BTreeMap<i64, (String, String, String)> = BTreeMap::new();

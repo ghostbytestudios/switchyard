@@ -24,7 +24,7 @@ pub fn merge_tokens(events: Vec<Value>) -> Vec<Value> {
     out
 }
 
-pub fn redact_event(event: &Value) -> Value {
-    let text = redact(&event.to_string());
+pub fn redact_event(event: &Value, secrets: &[String]) -> Value {
+    let text = redact(&event.to_string(), secrets);
     serde_json::from_str(&text).unwrap_or_else(|_| event.clone())
 }

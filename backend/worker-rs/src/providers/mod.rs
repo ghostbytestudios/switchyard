@@ -25,6 +25,17 @@ pub fn build(
         "openai" => Ok(Box::new(openai::OpenaiProvider::new(
             api_key, model, opts, cancel,
         ))),
-        other => bail!("No provider adapter for \"{other}\"."),
+        other => {
+            let base_url = opts.base_url.as_deref().map(str::trim).unwrap_or("");
+            if base_url.is_empty() {
+                bail!("The key for the provider \"{other}\" has no base URL.");
+            }
+            if model.trim().is_empty() {
+                bail!("The key for the provider \"{other}\" has no model name.");
+            }
+            Ok(Box::new(openai::OpenaiProvider::compatible(
+                other, api_key, model, base_url, cancel,
+            )))
+        }
     }
 }

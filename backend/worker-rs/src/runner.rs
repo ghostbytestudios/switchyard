@@ -48,13 +48,16 @@ pub async fn process_run(
         })
         .map_err(|e| anyhow!("run chaos settings do not parse: {e}"))?;
     let snapshot = loaded.snapshot.as_ref().and_then(snapshot::from_json);
-    let providers = build_providers(db, private_key, tenant_id, &graph, cancel.clone()).await?;
+    let (providers, secrets) =
+        build_providers(db, private_key, tenant_id, &graph, cancel.clone()).await?;
+    let secrets = Arc::new(secrets);
 
     let (event_tx, event_rx) = mpsc::unbounded_channel::<Value>();
     let flusher = {
         let db = db.clone();
         let tenant_id = tenant_id.to_string();
         let run_id = run_id.to_string();
+        let secrets = secrets.clone();
         tokio::spawn(async move {
             flush_events(
                 &db,
@@ -62,6 +65,7 @@ pub async fn process_run(
                 &run_id,
                 loaded.last_seq,
                 flush_ms,
+                &secrets,
                 event_rx,
             )
             .await
@@ -103,7 +107,7 @@ pub async fn process_run(
 
     if result.status == "cancelled" {
         let event = json!({ "type": "run.completed", "status": "cancelled", "t": 0 });
-        write_events(db, tenant_id, run_id, next_seq, &[event]).await?;
+        write_events(db, tenant_id, run_id, next_seq, &secrets, &[event]).await?;
         return Ok(Some("cancelled".to_string()));
     }
 
@@ -206,7 +210,7 @@ async fn build_providers(
     tenant_id: &str,
     graph: &WorkflowGraph,
     cancel: Arc<AtomicBool>,
-) -> Result<ProviderMap> {
+) -> Result<(ProviderMap, Vec<String>)> {
     let graph_value = serde_json::to_value(graph)?;
     let mut wanted = std::collections::HashSet::new();
     if let Some(nodes) = graph_value.get("nodes").and_then(Value::as_array) {
@@ -221,8 +225,9 @@ async fn build_providers(
         }
     }
     let mut providers = ProviderMap::new();
+    let mut secrets: Vec<String> = Vec::new();
     if wanted.is_empty() {
-        return Ok(providers);
+        return Ok((providers, secrets));
     }
     let private_key =
         private_key.ok_or_else(|| anyhow!("KEYVAULT_PRIVATE_KEY is not set on the worker."))?;
@@ -252,6 +257,7 @@ async fn build_providers(
             .map_err(|e| anyhow!("a stored key is not in the sealed format: {e}"))?;
         let api_key = open(&sealed, &key, tenant_id)
             .map_err(|e| anyhow!("a stored key did not open: {e}"))?;
+        secrets.push(api_key.clone());
         let adapter = build(
             &provider,
             api_key,
@@ -261,7 +267,7 @@ async fn build_providers(
         )?;
         providers.insert(id, adapter);
     }
-    Ok(providers)
+    Ok((providers, secrets))
 }
 
 async fn flush_events(
@@ -270,6 +276,7 @@ async fn flush_events(
     run_id: &str,
     start_seq: i32,
     flush_ms: u64,
+    secrets: &[String],
     mut rx: mpsc::UnboundedReceiver<Value>,
 ) -> Result<i32> {
     let mut seq = start_seq;
@@ -283,11 +290,11 @@ async fn flush_events(
                 None => break,
             },
             _ = ticker.tick() => {
-                seq = flush_buffer(db, tenant_id, run_id, seq, &mut buffer).await?;
+                seq = flush_buffer(db, tenant_id, run_id, seq, secrets, &mut buffer).await?;
             }
         }
     }
-    flush_buffer(db, tenant_id, run_id, seq, &mut buffer).await
+    flush_buffer(db, tenant_id, run_id, seq, secrets, &mut buffer).await
 }
 
 async fn flush_buffer(
@@ -295,13 +302,14 @@ async fn flush_buffer(
     tenant_id: &str,
     run_id: &str,
     seq: i32,
+    secrets: &[String],
     buffer: &mut Vec<Value>,
 ) -> Result<i32> {
     if buffer.is_empty() {
         return Ok(seq);
     }
     let batch = merge_tokens(std::mem::take(buffer));
-    write_events(db, tenant_id, run_id, seq, &batch).await
+    write_events(db, tenant_id, run_id, seq, secrets, &batch).await
 }
 
 async fn write_events(
@@ -309,6 +317,7 @@ async fn write_events(
     tenant_id: &str,
     run_id: &str,
     start_seq: i32,
+    secrets: &[String],
     batch: &[Value],
 ) -> Result<i32> {
     if batch.is_empty() {
@@ -319,7 +328,7 @@ async fn write_events(
     let tx = begin_tenant(&mut client, tenant_id).await?;
     for event in batch {
         seq += 1;
-        let body = redact_event(event);
+        let body = redact_event(event, secrets);
         let kind = body
             .get("type")
             .and_then(Value::as_str)
