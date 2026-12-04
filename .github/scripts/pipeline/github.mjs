@@ -51,6 +51,11 @@ export function createApi({ token, repo, config, fetchImpl = fetch }) {
       return runs[0] ?? null;
     },
 
+    async gateJob(runId) {
+      const jobs = await paged(`/actions/runs/${runId}/jobs?filter=latest`, (data) => data.jobs);
+      return jobs.find((job) => job.name === config.gateJob) ?? null;
+    },
+
     async failedJobs(runId) {
       const jobs = await paged(`/actions/runs/${runId}/jobs?filter=latest`, (data) => data.jobs);
       return jobs.filter((job) => ["failure", "timed_out"].includes(job.conclusion));

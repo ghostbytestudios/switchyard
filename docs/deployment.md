@@ -21,7 +21,7 @@ For local development, copy `.env.example` to `.env`. Do not commit `.env`.
 | `WORKER_CONCURRENCY` | The number of runs the worker does at the same time. Optional, default 4. | No | Yes |
 | `WORKER_URL` | The URL that the web tier uses to start the worker. Production: the Render URL. Set it after the worker deploys. | Yes | No |
 | `SWITCHYARD_DEMO_AUTH` | `1` to make the demo available at `/demo`. Real sign-in still works next to it. Leave it empty to turn the demo off. | Yes | No |
-| `DEMO_USER_EMAIL` | The demo user, `demo@switchyard.dev`. Needs `SWITCHYARD_DEMO_AUTH=1`. See [ADR 0004](decisions/0004-demo-auth.md). | Yes | No |
+| `DEMO_USER_EMAIL` | The demo user, `demo@switchyard.dev`. Needs `SWITCHYARD_DEMO_AUTH=1`. | Yes | No |
 | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | The GitHub OAuth app values. For OAuth sign-in. | Yes | No |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | The Google OAuth client values. For OAuth sign-in. | Yes | No |
 | `AUTH_RESEND_KEY` | The Resend API key. For email code sign-in. | Yes | No |
@@ -108,7 +108,7 @@ The **changes** job reads the files that the branch changes and selects the lane
 
 These rules also apply:
 
-- A change in `docs/`, in `.claude/` or in a `.md` file starts no lane.
+- A change in `docs/` or in a `.md` file starts no lane.
 - A change in `.github/` starts all the lanes.
 - A file that no lane knows starts all the lanes.
 - A run on `main` starts all the lanes.
@@ -125,6 +125,7 @@ These rules also apply:
 6. **e2e.** Builds the worker and the web app, starts them with a Postgres service container and runs the browser tests in `e2e/` with Playwright. If a test fails, the job keeps the Playwright report and the traces as the `e2e-report` artifact for 7 days.
 7. **pipeline.** Runs the tests of the pipeline scripts in `.github/scripts/pipeline/`.
 8. **gate.** Passes only when the **changes** job passes and each other job passes or does not run. The branch protection for `main` uses this job as the one required check.
+9. **notify.** Runs only when the merge workflow or a person started the CI run. Starts the merge workflow after the **gate** job.
 
 A new push to a branch stops the CI run that is in progress for that branch.
 
@@ -168,7 +169,7 @@ Set these rules for `main` in the repository settings:
 1. Require status checks to pass before merging, with `gate` as the required check.
 2. Require branches to be up to date before merging.
 
-The merge workflow uses the token that GitHub Actions supplies. GitHub does not start workflows for events that this token causes. Thus the workflow starts CI and the deploy pipeline itself after it merges a pull request, and starts CI after it updates a branch.
+The merge workflow uses the token that GitHub Actions supplies. GitHub does not start workflows for events that this token causes. Thus the workflow starts CI and the deploy pipeline itself after it merges a pull request, and starts CI after it updates a branch. For the same reason, a CI run that the merge workflow starts has a last job, **notify**, that starts the merge workflow again. The merge workflow reads the result of the **gate** job, so it does not wait for the **notify** job.
 
 To run the pipeline by hand, open **Actions**, select **Merge**, then select **Run workflow**.
 

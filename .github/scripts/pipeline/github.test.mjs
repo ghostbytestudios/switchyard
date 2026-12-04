@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApi } from "./github.mjs";
 
-const config = { baseBranch: "main", ciWorkflow: "ci.yml", deployWorkflow: "deploy.yml", mergeMethod: "squash" };
+const config = { baseBranch: "main", ciWorkflow: "ci.yml", deployWorkflow: "deploy.yml", gateJob: "gate", mergeMethod: "squash" };
 
 function fakeFetch(handler) {
   const requests = [];
@@ -65,6 +65,16 @@ test("keeps only the failed jobs of a run", async () => {
     },
   }));
   assert.deepEqual((await client.failedJobs(5)).map((job) => job.name), ["rust", "worker-rs"]);
+});
+
+test("finds the gate job of a run", async () => {
+  const { client, requests } = api(() => ({
+    data: { jobs: [{ name: "check", status: "completed" }, { name: "gate", status: "completed", conclusion: "success" }] },
+  }));
+  assert.equal((await client.gateJob(5)).conclusion, "success");
+  assert.equal(requests[0].path, "/actions/runs/5/jobs?filter=latest&per_page=100&page=1");
+  const none = api(() => ({ data: { jobs: [{ name: "check", status: "completed" }] } }));
+  assert.equal(await none.client.gateJob(5), null);
 });
 
 test("merge sends the method and the commit, and reports a refusal", async () => {

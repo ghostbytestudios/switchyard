@@ -11,3 +11,11 @@ target/
 .DS_Store
 test-results/
 playwright-report/
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+docs/decisions/
+docs/adr/
+PLAN.md
+HANDOFF.md
