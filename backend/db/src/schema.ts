@@ -27,6 +27,15 @@ export const users = pgTable('users', {
   createdAt: created(),
 });
 
+export const localCredentials = pgTable('local_credentials', {
+  userId: uuid('user_id').primaryKey(),
+  passwordHash: text('password_hash').notNull(),
+  failedAttempts: integer('failed_attempts').notNull().default(0),
+  lockedUntil: timestamp('locked_until', { withTimezone: true }),
+  createdAt: created(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type Role = 'owner' | 'editor' | 'approver' | 'viewer';
 
 export const memberships = pgTable(

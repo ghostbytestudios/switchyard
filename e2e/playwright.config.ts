@@ -15,6 +15,8 @@ const stackEnv = {
   AUTH_SECRET: process.env.AUTH_SECRET || 'switchyard-e2e-only-auth-secret-value',
   AUTH_TRUST_HOST: 'true',
   SWITCHYARD_DEMO_AUTH: '1',
+  AUTH_LOCAL: '1',
+  AUTH_LOCAL_SIGNUP: '1',
   DEMO_USER_EMAIL: process.env.DEMO_USER_EMAIL || 'demo@switchyard.dev',
   WORKER_URL: workerURL,
 };

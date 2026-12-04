@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { parseExpression } from 'cron-parser';
+import cronParser from 'cron-parser';
 import type { TenantTx } from './client';
 import * as schema from './schema';
 
@@ -29,7 +29,7 @@ export async function syncSchedule(tx: TenantTx, job: ScheduleJob, spec: Schedul
 }
 
 export async function nextOccurrences(spec: ScheduleSpec, count = 3): Promise<Date[]> {
-  const interval = parseExpression(spec.cron, { tz: spec.timezone });
+  const interval = cronParser.parseExpression(spec.cron, { tz: spec.timezone });
   const out: Date[] = [];
   for (let i = 0; i < count; i++) out.push(interval.next().toDate());
   return out;
