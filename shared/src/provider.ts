@@ -13,6 +13,8 @@ export type GenerateRequest = {
   messages: ChatMessage[];
   tools: ToolSpec[];
   model?: string;
+  temperature?: number;
+  maxOutputTokens?: number;
   seed?: number;
   signal?: AbortSignal;
 };

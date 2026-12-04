@@ -631,7 +631,8 @@ impl Engine<'_> {
             content: resolve_string(&config.prompt, &scope),
         }];
         let mut text = String::new();
-        for turn in 0..4i64 {
+        let max_turns = config.max_turns.map(|n| n.get() as i64).unwrap_or(4);
+        for turn in 0..max_turns {
             let mut calls = Vec::new();
             text.clear();
             let mut parts = vec![SeedPart::from(id), attempt.into(), turn.into()];
@@ -645,6 +646,8 @@ impl Engine<'_> {
                 messages: &messages,
                 tools: &specs,
                 model: config.model_name.as_ref().map(|m| m.as_str()).unwrap_or(""),
+                temperature: config.temperature,
+                max_output_tokens: config.max_output_tokens.map(|n| n.get() as i64),
                 seed: gen_seed,
             };
             let events = {

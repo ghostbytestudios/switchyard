@@ -202,7 +202,7 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
     const tools = opts.tools.specs(config.tools);
     const revision = Object.values(snap.revisions).reduce((sum, n) => sum + n, 0);
     let text = '';
-    for (let turn = 0; turn < 4; turn++) {
+    for (let turn = 0; turn < (config.maxTurns ?? 4); turn++) {
       const calls: { id: string; name: string; args: Record<string, unknown> }[] = [];
       text = '';
       for await (const ev of provider.generate({
@@ -211,6 +211,8 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
         messages,
         tools,
         model: config.modelName || undefined,
+        temperature: config.temperature,
+        maxOutputTokens: config.maxOutputTokens,
         seed: deriveSeed(opts.seed, node.id, attempt, turn, ...(revision > 0 ? [revision] : [])),
         signal,
       })) {

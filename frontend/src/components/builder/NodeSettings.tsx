@@ -99,6 +99,64 @@ function RetryFields({ config, onChange }: { config: { retries: number; timeoutM
   );
 }
 
+type AgentTuning = { temperature?: number; maxOutputTokens?: number; maxTurns?: number };
+
+function optionalNumber(text: string): number | undefined {
+  if (text.trim() === '') return undefined;
+  const n = Number(text);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function TuningFields({ config, real, onChange }: { config: AgentTuning; real: boolean; onChange: (c: AgentTuning) => void }) {
+  return (
+    <>
+      {real && (
+        <div className="field-row">
+          <Field label="Temperature" hint="Empty uses the default of the provider.">
+            {(id) => (
+              <input
+                id={id}
+                type="number"
+                min={0}
+                max={2}
+                step={0.1}
+                value={config.temperature ?? ''}
+                onChange={(e) => onChange({ ...config, temperature: optionalNumber(e.target.value) })}
+              />
+            )}
+          </Field>
+          <Field label="Output token limit" hint="Empty uses the default.">
+            {(id) => (
+              <input
+                id={id}
+                type="number"
+                min={1}
+                max={64000}
+                step={256}
+                value={config.maxOutputTokens ?? ''}
+                onChange={(e) => onChange({ ...config, maxOutputTokens: optionalNumber(e.target.value) })}
+              />
+            )}
+          </Field>
+        </div>
+      )}
+      <Field label="Tool turns" hint="The maximum number of model calls in one attempt. The default is 4.">
+        {(id) => (
+          <input
+            id={id}
+            type="number"
+            min={1}
+            max={25}
+            value={config.maxTurns ?? ''}
+            placeholder="4"
+            onChange={(e) => onChange({ ...config, maxTurns: optionalNumber(e.target.value) })}
+          />
+        )}
+      </Field>
+    </>
+  );
+}
+
 function timeZones(): string[] {
   try {
     return Intl.supportedValuesOf('timeZone');
@@ -279,6 +337,7 @@ function AgentFields({ node, tools, models, set }: { node: NodeOf<'agent'>; tool
           </label>
         ))}
       </fieldset>
+      <TuningFields config={c} real={c.model !== 'simulated'} onChange={(t) => set({ ...c, ...t })} />
       <RetryFields config={c} onChange={(r) => set({ ...c, ...r })} />
       <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />
     </>

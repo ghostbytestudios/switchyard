@@ -97,6 +97,8 @@ fn generate_with(
                 messages,
                 tools,
                 model: "",
+                temperature: None,
+                max_output_tokens: None,
                 seed: 1,
             },
             &chaos(),
@@ -394,6 +396,8 @@ fn the_model_name_of_the_request_replaces_the_model_of_the_key() {
                 messages: &messages,
                 tools: &[],
                 model: " node-model ",
+                temperature: None,
+                max_output_tokens: None,
                 seed: 1,
             },
             &chaos(),
@@ -402,4 +406,79 @@ fn the_model_name_of_the_request_replaces_the_model_of_the_key() {
         .unwrap();
     let seen = server.seen.lock().unwrap();
     assert_eq!(seen[0].body["model"], "node-model");
+}
+
+fn settings_body(provider: &str, key_model: &str, reply: String) -> Value {
+    let server = serve(vec![(200, reply)]);
+    let provider = build(
+        provider,
+        "key-for-test".into(),
+        key_model,
+        ByokOptions {
+            base_url: Some(server.url.clone()),
+        },
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    let messages = vec![ChatMessage::User {
+        content: "hello".into(),
+    }];
+    provider
+        .generate(
+            &GenerateRequest {
+                persona: "generic",
+                system: String::new(),
+                messages: &messages,
+                tools: &[],
+                model: "",
+                temperature: Some(1.5),
+                max_output_tokens: Some(256),
+                seed: 1,
+            },
+            &chaos(),
+        )
+        .map_err(|e| e.message)
+        .unwrap();
+    let seen = server.seen.lock().unwrap();
+    seen[0].body.clone()
+}
+
+#[test]
+fn each_adapter_sends_the_temperature_and_the_output_token_limit() {
+    let openai = settings_body("openai", "", openai_stream());
+    assert_eq!(openai["temperature"], 1.5);
+    assert_eq!(openai["max_completion_tokens"], 256);
+    assert!(openai.get("max_tokens").is_none());
+
+    let compatible = settings_body("groq", "llama", openai_stream());
+    assert_eq!(compatible["temperature"], 1.5);
+    assert_eq!(compatible["max_tokens"], 256);
+
+    let anthropic = settings_body("anthropic", "", anthropic_stream());
+    assert_eq!(anthropic["temperature"], 1.0);
+    assert_eq!(anthropic["max_tokens"], 256);
+
+    let gemini = settings_body("gemini", "gemini-3.8-flash", String::new());
+    assert_eq!(gemini["generationConfig"]["temperature"], 1.5);
+    assert_eq!(gemini["generationConfig"]["maxOutputTokens"], 256);
+}
+
+#[test]
+fn an_adapter_sends_no_setting_that_the_node_does_not_have() {
+    let server = serve(vec![(200, openai_stream())]);
+    let provider = build(
+        "openai",
+        "sk-test".into(),
+        "",
+        ByokOptions {
+            base_url: Some(server.url.clone()),
+        },
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    generate(provider.as_ref(), &[]);
+    let seen = server.seen.lock().unwrap();
+    assert!(seen[0].body.get("temperature").is_none());
+    assert!(seen[0].body.get("max_completion_tokens").is_none());
+    assert_eq!(seen[0].body["model"], "gpt-4o");
 }

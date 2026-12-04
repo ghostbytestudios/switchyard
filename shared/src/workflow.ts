@@ -34,6 +34,9 @@ export const agentNode = z.object({
     tools: z.array(z.string()).default([]),
     model: z.string().default('simulated'),
     modelName: z.string().trim().max(200).optional(),
+    temperature: z.number().min(0).max(2).optional(),
+    maxOutputTokens: z.number().int().min(1).max(64_000).optional(),
+    maxTurns: z.number().int().min(1).max(25).optional(),
     writeState: stateWrites,
   }),
 });

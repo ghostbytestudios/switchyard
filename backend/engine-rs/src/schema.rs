@@ -8,6 +8,16 @@
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     pub instructions: ::std::string::String,
+    #[serde(
+        rename = "maxOutputTokens",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub max_output_tokens: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(
+        rename = "maxTurns",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub max_turns: ::std::option::Option<::std::num::NonZeroU64>,
     pub model: ::std::string::String,
     #[serde(
         rename = "modelName",
@@ -17,6 +27,8 @@ pub struct AgentConfig {
     pub persona: AgentConfigPersona,
     pub prompt: ::std::string::String,
     pub retries: i64,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub temperature: ::std::option::Option<f64>,
     #[serde(rename = "timeoutMs")]
     pub timeout_ms: i64,
     pub tools: ::std::vec::Vec<::std::string::String>,

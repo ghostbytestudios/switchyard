@@ -180,6 +180,22 @@ scenarios.push(
   }),
 );
 
+const oneToolTurn = structuredClone(incidentSummary.graph);
+for (const node of oneToolTurn.nodes) {
+  if (node.type === 'agent' && node.config.tools.length > 0) node.config.maxTurns = 1;
+}
+
+scenarios.push(
+  await scenario({
+    name: 'incident_summary_one_tool_turn',
+    graph: oneToolTurn,
+    input: incidentSummary.sampleInput,
+    seed: 4812,
+    parallel: true,
+    steps: [{}],
+  }),
+);
+
 scenarios.push(
   await scenario({
     name: 'daily_incident_digest',

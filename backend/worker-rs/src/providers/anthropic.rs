@@ -76,7 +76,7 @@ impl Provider for AnthropicProvider {
             .collect();
         let mut body = json!({
             "model": model_of(req.model, &self.model),
-            "max_tokens": MAX_TOKENS,
+            "max_tokens": req.max_output_tokens.unwrap_or(MAX_TOKENS),
             "messages": to_messages(req.messages),
             "stream": true,
         });
@@ -85,6 +85,9 @@ impl Provider for AnthropicProvider {
         }
         if !tools.is_empty() {
             body["tools"] = json!(tools);
+        }
+        if let Some(temperature) = req.temperature {
+            body["temperature"] = json!(temperature.min(1.0));
         }
         let payload = serde_json::to_vec(&body).unwrap();
 

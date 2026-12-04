@@ -21672,6 +21672,458 @@
       ]
     },
     {
+      "name": "incident_summary_one_tool_turn",
+      "graph": {
+        "nodes": [
+          {
+            "id": "alert",
+            "name": "Alert received",
+            "position": {
+              "x": 160,
+              "y": 0
+            },
+            "type": "trigger",
+            "config": {
+              "kind": "webhook"
+            }
+          },
+          {
+            "id": "deploys",
+            "name": "Recent deploys",
+            "position": {
+              "x": 30,
+              "y": 110
+            },
+            "type": "tool",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 10000,
+              "tool": "deploys.recent",
+              "args": {
+                "service": "api"
+              },
+              "writeState": {}
+            }
+          },
+          {
+            "id": "research",
+            "name": "Known issues",
+            "position": {
+              "x": 290,
+              "y": 110
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "researcher",
+              "instructions": "Find help articles that match the alert.",
+              "prompt": "{{ $input.text }}",
+              "tools": [
+                "kb.search"
+              ],
+              "model": "simulated",
+              "maxTurns": 1,
+              "writeState": {}
+            }
+          },
+          {
+            "id": "summary",
+            "name": "Write summary",
+            "position": {
+              "x": 160,
+              "y": 220
+            },
+            "type": "agent",
+            "config": {
+              "retries": 2,
+              "timeoutMs": 20000,
+              "persona": "generic",
+              "instructions": "Summarise for on-call engineers in three lines.",
+              "prompt": "Alert: {{ $input.text }} Deploys: {{ nodes.deploys.output }} Research: {{ nodes.research.output.text }}",
+              "tools": [],
+              "model": "simulated",
+              "writeState": {}
+            }
+          },
+          {
+            "id": "post",
+            "name": "Post to on-call",
+            "position": {
+              "x": 160,
+              "y": 330
+            },
+            "type": "output",
+            "config": {
+              "template": "{{ nodes.summary.output.text }}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "alert",
+            "target": "deploys"
+          },
+          {
+            "id": "e2",
+            "source": "alert",
+            "target": "research"
+          },
+          {
+            "id": "e3",
+            "source": "deploys",
+            "target": "summary"
+          },
+          {
+            "id": "e4",
+            "source": "research",
+            "target": "summary"
+          },
+          {
+            "id": "e5",
+            "source": "summary",
+            "target": "post"
+          }
+        ],
+        "state": {}
+      },
+      "input": {
+        "text": "Alert: api error rate above 5% for 10 minutes, users see 502 errors."
+      },
+      "seed": 4812,
+      "chaos": {
+        "failureRate": 0,
+        "malformedRate": 0,
+        "latencyMs": [
+          0,
+          0
+        ]
+      },
+      "limits": null,
+      "parallel": true,
+      "steps": [
+        {
+          "approvals": null,
+          "expected": {
+            "status": "succeeded",
+            "output": "Noted: Alert: Alert: api error rate above 5% for 10 minutes, users see 502 errors. Deploys: {\"deploys\":[{\"id\":\"dep-881\",\"service\":\"api\",\"at\":\"2026-11-28T14:02:00Z\",\"author\":\"ci\",\"change\":\"Bump connection poo",
+            "error": null,
+            "tokens": 159,
+            "costUsd": 0.001245,
+            "snapshot": {
+              "nodes": {
+                "alert": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Alert: api error rate above 5% for 10 minutes, users see 502 errors."
+                  }
+                },
+                "deploys": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "deploys": [
+                      {
+                        "id": "dep-881",
+                        "service": "api",
+                        "at": "2026-11-28T14:02:00Z",
+                        "author": "ci",
+                        "change": "Bump connection pool to 50"
+                      }
+                    ]
+                  }
+                },
+                "research": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": ""
+                  }
+                },
+                "summary": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": {
+                    "text": "Noted: Alert: Alert: api error rate above 5% for 10 minutes, users see 502 errors. Deploys: {\"deploys\":[{\"id\":\"dep-881\",\"service\":\"api\",\"at\":\"2026-11-28T14:02:00Z\",\"author\":\"ci\",\"change\":\"Bump connection poo"
+                  }
+                },
+                "post": {
+                  "status": "done",
+                  "attempts": 1,
+                  "output": "Noted: Alert: Alert: api error rate above 5% for 10 minutes, users see 502 errors. Deploys: {\"deploys\":[{\"id\":\"dep-881\",\"service\":\"api\",\"at\":\"2026-11-28T14:02:00Z\",\"author\":\"ci\",\"change\":\"Bump connection poo"
+                }
+              },
+              "edges": {
+                "e1": "taken",
+                "e2": "taken",
+                "e3": "taken",
+                "e4": "taken",
+                "e5": "taken"
+              },
+              "state": {},
+              "tokens": {
+                "input": 95,
+                "output": 64
+              },
+              "steps": 5,
+              "revisions": {}
+            },
+            "events": [
+              {
+                "type": "run.started",
+                "resumed": false,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "alert",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "alert",
+                "output": {
+                  "text": "Alert: api error rate above 5% for 10 minutes, users see 502 errors."
+                },
+                "tokens": 0,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "deploys",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "research",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "deploys",
+                "tool": "deploys.recent",
+                "args": {
+                  "service": "api"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "deploys",
+                "tool": "deploys.recent",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.tool_call",
+                "nodeId": "research",
+                "tool": "kb.search",
+                "args": {
+                  "query": "Alert: api error rate above 5% for 10"
+                },
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "deploys",
+                "output": {
+                  "deploys": [
+                    {
+                      "id": "dep-881",
+                      "service": "api",
+                      "at": "2026-11-28T14:02:00Z",
+                      "author": "ci",
+                      "change": "Bump connection pool to 50"
+                    }
+                  ]
+                },
+                "tokens": 39,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.tool_result",
+                "nodeId": "research",
+                "tool": "kb.search",
+                "ok": true,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "research",
+                "output": {
+                  "text": ""
+                },
+                "tokens": 39,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "summary",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "Noted: ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "Alert: ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "Alert: ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "api ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "error ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "rate ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "above ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "5% ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "for ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "10 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "minutes, ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "users ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "see ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "502 ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "errors. ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "Deploys: ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "{\"deploys\":[{\"id\":\"dep-881\",\"service\":\"api\",\"at\":\"2026-11-28T14:02:00Z\",\"author\":\"ci\",\"change\":\"Bump ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "connection ",
+                "t": 0
+              },
+              {
+                "type": "node.token",
+                "nodeId": "summary",
+                "text": "poo",
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "summary",
+                "output": {
+                  "text": "Noted: Alert: Alert: api error rate above 5% for 10 minutes, users see 502 errors. Deploys: {\"deploys\":[{\"id\":\"dep-881\",\"service\":\"api\",\"at\":\"2026-11-28T14:02:00Z\",\"author\":\"ci\",\"change\":\"Bump connection poo"
+                },
+                "tokens": 159,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "node.started",
+                "nodeId": "post",
+                "attempt": 1,
+                "t": 0
+              },
+              {
+                "type": "node.completed",
+                "nodeId": "post",
+                "output": "Noted: Alert: Alert: api error rate above 5% for 10 minutes, users see 502 errors. Deploys: {\"deploys\":[{\"id\":\"dep-881\",\"service\":\"api\",\"at\":\"2026-11-28T14:02:00Z\",\"author\":\"ci\",\"change\":\"Bump connection poo",
+                "tokens": 159,
+                "ms": 0,
+                "t": 0
+              },
+              {
+                "type": "run.completed",
+                "status": "succeeded",
+                "output": "Noted: Alert: Alert: api error rate above 5% for 10 minutes, users see 502 errors. Deploys: {\"deploys\":[{\"id\":\"dep-881\",\"service\":\"api\",\"at\":\"2026-11-28T14:02:00Z\",\"author\":\"ci\",\"change\":\"Bump connection poo",
+                "tokens": 159,
+                "costUsd": 0.001245,
+                "t": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "daily_incident_digest",
       "graph": {
         "nodes": [

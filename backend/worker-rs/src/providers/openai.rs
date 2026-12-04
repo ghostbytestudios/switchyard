@@ -20,6 +20,7 @@ pub struct OpenaiProvider {
     model: String,
     base_url: String,
     label: String,
+    token_limit_field: &'static str,
     cancel: Arc<AtomicBool>,
 }
 
@@ -30,6 +31,7 @@ impl OpenaiProvider {
             model: pick_model(model, DEFAULT_MODEL),
             base_url: base_url_of(&opts, DEFAULT_BASE_URL),
             label: "OpenAI".into(),
+            token_limit_field: "max_completion_tokens",
             cancel,
         }
     }
@@ -46,6 +48,7 @@ impl OpenaiProvider {
             model: model.trim().to_string(),
             base_url: base_url.trim().trim_end_matches('/').to_string(),
             label: label.to_string(),
+            token_limit_field: "max_tokens",
             cancel,
         }
     }
@@ -128,6 +131,12 @@ impl Provider for OpenaiProvider {
         });
         if !tools.is_empty() {
             body["tools"] = json!(tools);
+        }
+        if let Some(temperature) = req.temperature {
+            body["temperature"] = json!(temperature);
+        }
+        if let Some(limit) = req.max_output_tokens {
+            body[self.token_limit_field] = json!(limit);
         }
         let res = match self.post(&body) {
             Err(err) if !err.retryable && err.message.contains("stream_options") => {

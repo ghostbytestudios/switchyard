@@ -114,6 +114,16 @@ impl Provider for GeminiProvider {
                 .collect();
             body["tools"] = json!([{ "functionDeclarations": declarations }]);
         }
+        let mut generation = serde_json::Map::new();
+        if let Some(temperature) = req.temperature {
+            generation.insert("temperature".into(), json!(temperature));
+        }
+        if let Some(limit) = req.max_output_tokens {
+            generation.insert("maxOutputTokens".into(), json!(limit));
+        }
+        if !generation.is_empty() {
+            body["generationConfig"] = Value::Object(generation);
+        }
         let payload = serde_json::to_vec(&body).unwrap();
 
         let request = agent()
