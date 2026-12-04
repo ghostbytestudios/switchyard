@@ -200,7 +200,7 @@ Set these secrets in the repository settings, in **Secrets and variables**, then
 
 With the default settings, Netlify and Render start to deploy at the same time as the pipeline starts the migrations. To make the deploys wait for the pipeline, do these two steps after the secrets are set and one deploy run passed:
 
-1. In Netlify, open **Deploys** and select **Lock to stop auto publishing**. Netlify continues to build each commit, and the pipeline publishes the deploy after the migrations and the worker deploy.
-2. In Render, open the worker service, then **Settings**, and set **Auto-Deploy** to **Off**. The pipeline starts the worker deploy after the migrations.
+1. In Netlify, open **Deploys**. In the box that shows the published deploy, select **Lock to stop auto publishing**. Netlify continues to build each commit, and the pipeline publishes the deploy after the migrations and the worker deploy.
+2. In Render, open the worker service, then **Settings**. In the **Build & Deploy** section, set **Auto-Deploy** to **Off**. The pipeline starts the worker deploy after the migrations. `infra/render/render.yaml` has `autoDeploy: false`, so a Blueprint sync keeps this setting.
 
 When these two settings are on, a deploy occurs only when the pipeline passes its steps.
