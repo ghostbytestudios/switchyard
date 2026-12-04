@@ -18,6 +18,7 @@
     "db:down": "docker compose -p switchyard -f infra/docker/docker-compose.yml down",
     "db:migrate": "npm run migrate --workspace @switchyard/db",
     "db:seed": "npm run seed --workspace @switchyard/db",
+    "user": "npm run user --workspace @switchyard/api --",
     "keys:generate": "npm run generate --workspace @switchyard/keyvault",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
