@@ -110,6 +110,7 @@ The **changes** job reads the files that the branch changes and selects the lane
 | `worker` | **worker-rs** | The Rust crates, `backend/db/`, `infra/db/`, the root package files |
 | `schema` | **engine-rs-schema** | `shared/`, `backend/engine/`, `backend/engine-rs/`, the root package files |
 | `e2e` | **e2e** | `shared/`, `backend/`, `frontend/`, `e2e/`, `infra/db/`, the root package files |
+| `selfhost` | **selfhost** | `infra/selfhost/`, `.dockerignore` |
 | `pipeline` | **pipeline** | `.github/` |
 
 These rules also apply:
@@ -146,9 +147,10 @@ If the **stale** job fails and the pipeline does not update the branch, select *
 5. **worker-rs.** Runs the migrations and the seed on a Postgres service container, then runs the worker tests against that database.
 6. **engine-rs-schema.** Checks that the generated Rust engine types, the schema and the test vectors are up to date.
 7. **e2e.** Builds the worker and the web app, starts them with a Postgres service container and runs the browser tests in `e2e/` with Playwright. If a test fails, the job keeps the Playwright report and the traces as the `e2e-report` artifact for 7 days.
-8. **pipeline.** Runs the tests of the pipeline scripts in `.github/scripts/pipeline/`.
-9. **gate.** Passes only when the **changes** job passes and each other job passes or does not run. The branch protection for `main` uses this job as the one required check.
-10. **notify.** Runs only when the merge workflow or a person started the CI run. Starts the merge workflow after the **gate** job.
+8. **selfhost.** Builds the two self-host images, starts the Compose stack and makes sure that the web app and the worker answer.
+9. **pipeline.** Runs the tests of the pipeline scripts in `.github/scripts/pipeline/`.
+10. **gate.** Passes only when the **changes** job passes and each other job passes or does not run. The branch protection for `main` uses this job as the one required check.
+11. **notify.** Runs only when the merge workflow or a person started the CI run. Starts the merge workflow after the **gate** job.
 
 A new push to a branch stops the CI run that is in progress for that branch.
 
@@ -196,6 +198,30 @@ Set these rules for `main` in the repository settings:
 The merge workflow uses the token that GitHub Actions supplies. GitHub does not start workflows for events that this token causes. Thus the workflow starts CI and the deploy pipeline itself after it merges a pull request, and starts CI after it updates a branch. For the same reason, a CI run that the merge workflow starts has a last job, **notify**, that starts the merge workflow again. The merge workflow reads the result of the **gate** job, so it does not wait for the **notify** job.
 
 To run the pipeline by hand, open **Actions**, select **Merge**, then select **Run workflow**.
+
+## Release
+
+`.github/workflows/release.yml` publishes the self-host images. It runs when you push a tag that starts with `v`:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The workflow does these steps in sequence:
+
+1. Builds the web image and the worker image with `infra/selfhost/build.sh`.
+2. Starts the Compose stack with the new images and runs `infra/selfhost/smoke.sh`. If the stack does not answer, the workflow stops and publishes nothing.
+3. Makes the bundle for a computer with no internet.
+4. Pushes the images to the GitHub Container Registry as `ghcr.io/<owner>/switchyard-web` and `ghcr.io/<owner>/switchyard-worker`, with the tag as the version and with `latest`.
+5. Makes a GitHub release for the tag, if it is not there, and attaches the bundle.
+
+The workflow uses the token that GitHub Actions supplies. You do not set a secret.
+
+GitHub makes a new package private. After the first release, open each of the two packages on GitHub, select **Package settings** and change the visibility to public. Then people can get the images without a sign-in.
+
+To test the workflow without a release, open **Actions**, select **Release**, then select **Run workflow**. This run builds the images, does the smoke test and keeps the bundle as an artifact for 7 days. It pushes no images.
+
+For the install procedure, see [Self-hosting](self-hosting.md).
 
 ## Deploy pipeline
 

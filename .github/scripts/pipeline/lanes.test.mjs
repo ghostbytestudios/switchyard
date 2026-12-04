@@ -44,6 +44,10 @@ test("a migration runs the Node lane, the worker tests and the browser tests", (
   assert.deepEqual(on(selectLanes(["infra/db/migrations/0006_new.sql"], ci)), ["e2e", "node", "worker"]);
 });
 
+test("a change to the self-host package runs only the self-host lane", () => {
+  assert.deepEqual(on(selectLanes(["infra/selfhost/docker-compose.yml", ".dockerignore"], ci)), ["selfhost"]);
+});
+
 test("a change to the pipeline runs all lanes", () => {
   assert.deepEqual(on(selectLanes(["docs/a.md", ".github/workflows/ci.yml"], ci)), all);
 });

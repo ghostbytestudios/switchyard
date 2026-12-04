@@ -40,7 +40,7 @@ for image in "$@"; do
   fi
 done
 
-version="$(git -C "$root" describe --tags --always 2>/dev/null || date +%Y%m%d)"
+version="${SWITCHYARD_VERSION:-$(git -C "$root" describe --tags --always 2>/dev/null || date +%Y%m%d)}"
 name="switchyard-selfhost-$version"
 out="${out:-$root/dist/$name.tar.gz}"
 work="$(mktemp -d)"
@@ -49,7 +49,15 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/$name" "$(dirname "$out")"
 docker save -o "$work/$name/images.tar" "$@"
 chmod 644 "$work/$name/images.tar"
-cp "$dir/docker-compose.yml" "$dir/.env.example" "$dir/setup.sh" "$work/$name/"
+cp "$dir/docker-compose.yml" "$dir/setup.sh" "$work/$name/"
+while IFS= read -r line; do
+  case "$line" in
+    SWITCHYARD_WEB_IMAGE=*) echo "SWITCHYARD_WEB_IMAGE=$web_image" ;;
+    SWITCHYARD_WORKER_IMAGE=*) echo "SWITCHYARD_WORKER_IMAGE=$worker_image" ;;
+    OLLAMA_IMAGE=*) echo "OLLAMA_IMAGE=$ollama_image" ;;
+    *) echo "$line" ;;
+  esac
+done < "$dir/.env.example" > "$work/$name/.env.example"
 cp "$root/docs/self-hosting.md" "$work/$name/README.md"
 tar -C "$work" -czf "$out" "$name"
 
