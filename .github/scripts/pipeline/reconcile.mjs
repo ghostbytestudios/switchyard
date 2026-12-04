@@ -86,7 +86,10 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
     }
   }
 
-  if (summary.merged.length > 0) await api.dispatchCi(config.baseBranch);
+  if (summary.merged.length > 0) {
+    await api.dispatchCi(config.baseBranch);
+    if (config.deployWorkflow) await api.dispatchDeploy(config.baseBranch);
+  }
 
   if (!inFlight) {
     for (const { pull, comments } of behind) {

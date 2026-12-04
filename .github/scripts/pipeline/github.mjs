@@ -107,6 +107,9 @@ export function createApi({ token, repo, config, fetchImpl = fetch }) {
 
     dispatchCi: (ref) =>
       expect("POST", `/actions/workflows/${config.ciWorkflow}/dispatches`, { ref }),
+
+    dispatchDeploy: (ref) =>
+      expect("POST", `/actions/workflows/${config.deployWorkflow}/dispatches`, { ref }),
   };
 }
 

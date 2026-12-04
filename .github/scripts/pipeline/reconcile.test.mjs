@@ -56,6 +56,7 @@ function fakeApi({ pulls, runs = {}, files = {}, behind = {}, comments = {}, upd
       return result;
     },
     dispatchCi: async (ref) => record("dispatchCi", ref),
+    dispatchDeploy: async (ref) => record("dispatchDeploy", ref),
   };
   return api;
 }
@@ -75,6 +76,7 @@ test("merges a pull request that passed and is up to date, then starts CI on mai
   assert.deepEqual(names(api), [
     ["merge", 1, "sha-1"],
     ["dispatchCi", "main"],
+    ["dispatchDeploy", "main"],
   ]);
 });
 
@@ -169,6 +171,7 @@ test("merges the first pull request and updates only the next one", async () => 
   assert.deepEqual(names(api), [
     ["merge", 1, "sha-1"],
     ["dispatchCi", "main"],
+    ["dispatchDeploy", "main"],
     ["updateBranch", 2, "sha-2"],
     ["dispatchCi", "branch-2"],
   ]);
