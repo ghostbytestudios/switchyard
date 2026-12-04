@@ -1,10 +1,12 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use serde_json::{json, Map, Number, Value};
 
 use crate::graph::{is_loop_edge, validate_graph, GraphError};
-use crate::provider::{generate, ChatMessage, GenerateRequest};
+use crate::provider::{ChatMessage, GenerateRequest, Provider, ProviderMap, Simulated};
 use crate::rng::{between, derive_seed, mulberry32, SeedPart};
 use crate::schema::{ChaosSettings, WorkflowEdge, WorkflowGraph, WorkflowNode};
 use crate::template::{resolve_string, resolve_template};
@@ -87,6 +89,13 @@ pub struct ExecuteOptions<'a> {
     pub limits: Limits,
 }
 
+#[derive(Default)]
+pub struct Hooks<'a> {
+    pub providers: ProviderMap,
+    pub on_event: Option<&'a mut dyn FnMut(&Value)>,
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
 #[derive(Clone, Debug)]
 pub struct RunResult {
     pub status: String,
@@ -157,9 +166,20 @@ struct Engine<'a> {
     events: Vec<Value>,
     failure: Option<String>,
     waiting: bool,
+    cancelled: bool,
+    providers: ProviderMap,
+    on_event: Option<&'a mut dyn FnMut(&Value)>,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 pub fn execute_run(opts: ExecuteOptions) -> Result<RunResult, GraphError> {
+    execute_run_with(opts, Hooks::default())
+}
+
+pub fn execute_run_with<'a>(
+    opts: ExecuteOptions<'a>,
+    hooks: Hooks<'a>,
+) -> Result<RunResult, GraphError> {
     let order = validate_graph(opts.graph)?;
 
     let live: Vec<&WorkflowNode> = opts
@@ -241,6 +261,10 @@ pub fn execute_run(opts: ExecuteOptions) -> Result<RunResult, GraphError> {
         events: Vec::new(),
         failure: None,
         waiting: false,
+        cancelled: false,
+        providers: hooks.providers,
+        on_event: hooks.on_event,
+        cancel: hooks.cancel,
     };
     Ok(engine.run(resumed))
 }
@@ -261,7 +285,18 @@ impl Engine<'_> {
             m.insert(k.into(), v);
         }
         m.insert("t".into(), json!(0));
-        self.events.push(Value::Object(m));
+        let event = Value::Object(m);
+        if let Some(sink) = self.on_event.as_mut() {
+            sink(&event);
+        }
+        self.events.push(event);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .map(|flag| flag.load(Ordering::Relaxed))
+            .unwrap_or(false)
     }
 
     fn total_tokens(&self) -> i64 {
@@ -294,7 +329,11 @@ impl Engine<'_> {
     fn run(&mut self, resumed: bool) -> RunResult {
         self.emit("run.started", vec![("resumed", json!(resumed))]);
 
-        while self.failure.is_none() {
+        while self.failure.is_none() && !self.cancelled {
+            if self.is_cancelled() {
+                self.cancelled = true;
+                break;
+            }
             let mut batch: Vec<String> = Vec::new();
             let mut progressed = true;
             while progressed {
@@ -335,12 +374,28 @@ impl Engine<'_> {
                 break;
             }
             for id in batch {
+                if self.is_cancelled() {
+                    self.cancelled = true;
+                    break;
+                }
                 self.run_body(&id);
             }
         }
 
         let tokens = self.total_tokens();
         let cost_usd = round6(self.cost());
+
+        if self.cancelled {
+            return RunResult {
+                status: "cancelled".to_string(),
+                snapshot: self.snap.clone(),
+                output: None,
+                error: None,
+                tokens,
+                cost_usd,
+                events: self.events.clone(),
+            };
+        }
 
         let (status, output, error) = if let Some(f) = self.failure.clone() {
             self.emit(
@@ -559,6 +614,14 @@ impl Engine<'_> {
         let WorkflowNode::Agent { config, .. } = &node else {
             unreachable!()
         };
+        let model = config.model.clone();
+        if model != "simulated" && !self.providers.contains_key(&model) {
+            return Err(RunErr {
+                message: format!("No provider is configured for \"{model}\"."),
+                retryable: false,
+            });
+        }
+        let simulated = Simulated;
         let scope = self.scope();
         let persona = persona_str(&node);
         let system = resolve_string(&config.instructions, &scope);
@@ -583,10 +646,17 @@ impl Engine<'_> {
                 tools: &specs,
                 seed: gen_seed,
             };
-            let events = generate(&req, &self.chaos).map_err(|e| RunErr {
-                message: e.message,
-                retryable: true,
-            })?;
+            let events = {
+                let provider: &dyn Provider = if model == "simulated" {
+                    &simulated
+                } else {
+                    self.providers.get(&model).unwrap().as_ref()
+                };
+                provider.generate(&req, &self.chaos).map_err(|e| RunErr {
+                    message: e.message,
+                    retryable: e.retryable,
+                })?
+            };
             for ev in events {
                 match ev {
                     crate::provider::StreamEvent::Text(t) => {
@@ -618,6 +688,7 @@ impl Engine<'_> {
             }
             messages.push(ChatMessage::Assistant {
                 content: text.clone(),
+                tool_calls: calls.clone(),
             });
             for (i, call) in calls.iter().enumerate() {
                 let tseed = derive_seed(
@@ -627,6 +698,7 @@ impl Engine<'_> {
                 let result = self.call_tool(id, &call.name, &call.args, tseed)?;
                 messages.push(ChatMessage::Tool {
                     content: serde_json::to_string(&result).unwrap(),
+                    tool_call_id: call.id.clone(),
                 });
             }
         }

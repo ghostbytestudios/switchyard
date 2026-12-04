@@ -1,20 +1,10 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { createBoss, ensureQueues } from './queue';
 
 const dir = fileURLToPath(new URL('../../../infra/db/migrations/', import.meta.url));
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is not set.');
-
-const boss = createBoss('migrator', url);
-await boss.start();
-try {
-  await ensureQueues(boss);
-  console.log('pg-boss schema and queues up to date');
-} finally {
-  await boss.stop({ graceful: false, close: true });
-}
 
 const client = new pg.Client({ connectionString: url, ssl: /sslmode=require/.test(url) ? { rejectUnauthorized: true } : undefined });
 await client.connect();

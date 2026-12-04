@@ -1,0 +1,328 @@
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use switchyard_worker::db::{begin_tenant, Db};
+use switchyard_worker::{queue, runner, schedules};
+
+struct Fixture {
+    db: Db,
+    tenant: String,
+}
+
+async fn fixture() -> Option<Fixture> {
+    let url = std::env::var("DATABASE_URL").ok()?;
+    let db = Db::connect(&url, 6).ok()?;
+    let client = db.client().await.ok()?;
+    let row = client
+        .query_opt("select id::text from tenants where slug = 'acme'", &[])
+        .await
+        .ok()??;
+    Some(Fixture {
+        db,
+        tenant: row.get(0),
+    })
+}
+
+async fn workflow(db: &Db, tenant: &str, name: &str) -> (String, String) {
+    let client = db.client().await.unwrap();
+    let row = client
+        .query_one(
+            "select w.id::text as wf, v.id::text as version from workflows w \
+             join workflow_versions v on v.workflow_id = w.id and v.version = w.current_version \
+             where w.tenant_id = $1::text::uuid and w.name = $2 order by w.created_at limit 1",
+            &[&tenant, &name],
+        )
+        .await
+        .unwrap();
+    (row.get("wf"), row.get("version"))
+}
+
+async fn enqueue(db: &Db, tenant: &str, wf: &str, version: &str, input: Value) -> String {
+    let mut client = db.client().await.unwrap();
+    let tx = begin_tenant(&mut client, tenant).await.unwrap();
+    let run = tx
+        .query_one(
+            "insert into runs (tenant_id, workflow_id, version_id, input, seed, chaos, created_by) \
+             values ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4, 4812, $5, null) returning id::text",
+            &[&tenant, &wf, &version, &input, &json!({"failureRate":0,"malformedRate":0,"latencyMs":[0,0]})],
+        )
+        .await
+        .unwrap();
+    let run_id: String = run.get(0);
+    tx.execute(
+        "insert into jobs (tenant_id, kind, payload) values ($1::text::uuid, 'run.execute', $2)",
+        &[&tenant, &json!({ "runId": run_id })],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    run_id
+}
+
+async fn drain(fx: &Fixture) {
+    loop {
+        let client = fx.db.client().await.unwrap();
+        let jobs = queue::claim(&client, 4).await.unwrap();
+        drop(client);
+        if jobs.is_empty() {
+            break;
+        }
+        for job in jobs {
+            let cancel = Arc::new(AtomicBool::new(false));
+            runner::process_run(&fx.db, None, 50, &job.tenant_id, &job.run_id, cancel)
+                .await
+                .unwrap();
+            let client = fx.db.client().await.unwrap();
+            queue::complete(&client, job.id).await.unwrap();
+        }
+    }
+}
+
+async fn run_status(db: &Db, run_id: &str) -> String {
+    let client = db.client().await.unwrap();
+    let row = client
+        .query_one(
+            "select status from runs where id = $1::text::uuid",
+            &[&run_id],
+        )
+        .await
+        .unwrap();
+    row.get(0)
+}
+
+async fn events(db: &Db, run_id: &str) -> Vec<Value> {
+    let client = db.client().await.unwrap();
+    let rows = client
+        .query(
+            "select seq, type, body from run_events where run_id = $1::text::uuid order by seq",
+            &[&run_id],
+        )
+        .await
+        .unwrap();
+    rows.iter().map(|r| r.get::<_, Value>("body")).collect()
+}
+
+#[tokio::test]
+async fn pauses_for_approval_then_resumes_and_records_events() {
+    let Some(fx) = fixture().await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let (wf, version) = workflow(&fx.db, &fx.tenant, "Support ticket triage").await;
+    let run_id = enqueue(
+        &fx.db,
+        &fx.tenant,
+        &wf,
+        &version,
+        json!({ "text": "I was charged twice for invoice INV-2291, please refund it. dana@example.com" }),
+    )
+    .await;
+
+    drain(&fx).await;
+    assert_eq!(run_status(&fx.db, &run_id).await, "waiting");
+
+    let mut client = fx.db.client().await.unwrap();
+    let tx = begin_tenant(&mut client, &fx.tenant).await.unwrap();
+    tx.execute(
+        "insert into approvals (run_id, tenant_id, node_id, iteration, decision, comment) \
+         values ($1::text::uuid, $2::text::uuid, 'approve', 0, 'approved', 'ok')",
+        &[&run_id, &fx.tenant],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "update runs set status = 'queued' where id = $1::text::uuid",
+        &[&run_id],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "insert into jobs (tenant_id, kind, payload) values ($1::text::uuid, 'run.execute', $2)",
+        &[&fx.tenant, &json!({"runId": run_id})],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    drain(&fx).await;
+    assert_eq!(run_status(&fx.db, &run_id).await, "succeeded");
+
+    let events = events(&fx.db, &run_id).await;
+    let types: Vec<&str> = events
+        .iter()
+        .filter_map(|e| e.get("type").and_then(Value::as_str))
+        .collect();
+    assert_eq!(types.iter().filter(|t| **t == "run.started").count(), 2);
+    assert!(types.contains(&"node.waiting"));
+    let last = events.last().unwrap();
+    assert_eq!(
+        last.get("type").and_then(Value::as_str),
+        Some("run.completed")
+    );
+    assert_eq!(
+        last.get("status").and_then(Value::as_str),
+        Some("succeeded")
+    );
+}
+
+#[tokio::test]
+async fn a_preset_cancel_stops_the_run() {
+    let Some(fx) = fixture().await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let (wf, version) = workflow(&fx.db, &fx.tenant, "Support ticket triage").await;
+    let run_id = enqueue(
+        &fx.db,
+        &fx.tenant,
+        &wf,
+        &version,
+        json!({ "text": "cancel me" }),
+    )
+    .await;
+
+    let cancel = Arc::new(AtomicBool::new(true));
+    let status = runner::process_run(&fx.db, None, 50, &fx.tenant, &run_id, cancel.clone())
+        .await
+        .unwrap();
+    assert_eq!(status.as_deref(), Some("cancelled"));
+    let events = events(&fx.db, &run_id).await;
+    let last = events.last().unwrap();
+    assert_eq!(
+        last.get("type").and_then(Value::as_str),
+        Some("run.completed")
+    );
+    assert_eq!(
+        last.get("status").and_then(Value::as_str),
+        Some("cancelled")
+    );
+}
+
+#[tokio::test]
+async fn a_due_schedule_starts_a_run_and_audits_it() {
+    let Some(fx) = fixture().await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let wf = create_scheduled_workflow(&fx.db, &fx.tenant).await;
+    let client = fx.db.client().await.unwrap();
+    client
+        .execute(
+            "insert into workflow_schedules (workflow_id, tenant_id, cron, timezone, next_run_at) \
+             values ($1::text::uuid, $2::text::uuid, '0 9 * * 1-5', 'UTC', now() - interval '1 minute') \
+             on conflict (workflow_id) do update set next_run_at = now() - interval '1 minute'",
+            &[&wf, &fx.tenant],
+        )
+        .await
+        .unwrap();
+
+    let before = run_count(&fx.db, &wf).await;
+    let fired = schedules::tick(&fx.db).await.unwrap();
+    assert!(fired >= 1);
+    assert!(run_count(&fx.db, &wf).await > before);
+
+    let client = fx.db.client().await.unwrap();
+    let audit = client
+        .query_one(
+            "select count(*)::int as n from audit_log \
+             where action = 'run.started' and data->>'via' = 'schedule' and data->>'workflowId' = $1",
+            &[&wf],
+        )
+        .await
+        .unwrap();
+    assert!(audit.get::<_, i32>("n") >= 1);
+    client
+        .execute(
+            "delete from workflow_schedules where workflow_id = $1::text::uuid",
+            &[&wf],
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn retry_then_dead_letter_moves_the_job() {
+    let Some(fx) = fixture().await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let (wf, version) = workflow(&fx.db, &fx.tenant, "Support ticket triage").await;
+    let run_id = enqueue(&fx.db, &fx.tenant, &wf, &version, json!({ "text": "x" })).await;
+
+    let client = fx.db.client().await.unwrap();
+    let jobs = queue::claim(&client, 4).await.unwrap();
+    let job = jobs.into_iter().find(|j| j.run_id == run_id).unwrap();
+    assert_eq!(job.attempts, 1);
+    queue::retry(&client, job.id, job.attempts, "boom")
+        .await
+        .unwrap();
+    let row = client
+        .query_one(
+            "select status, last_error from jobs where id = $1",
+            &[&job.id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>("status"), "queued");
+    assert_eq!(
+        row.get::<_, Option<String>>("last_error").as_deref(),
+        Some("boom")
+    );
+
+    queue::dead_letter(&client, job.id, "dead").await.unwrap();
+    let dead = client
+        .query_one("select status from jobs where id = $1", &[&job.id])
+        .await
+        .unwrap();
+    assert_eq!(dead.get::<_, String>("status"), "dead");
+    client
+        .execute("delete from jobs where id = $1", &[&job.id])
+        .await
+        .unwrap();
+}
+
+async fn create_scheduled_workflow(db: &Db, tenant: &str) -> String {
+    let graph = json!({
+        "nodes": [
+            { "type": "schedule", "id": "schedule", "name": "Every weekday", "position": { "x": 0, "y": 0 },
+              "config": { "cron": "0 9 * * 1-5", "timezone": "UTC", "input": { "text": "Daily digest" } } },
+            { "type": "output", "id": "out", "name": "Out", "position": { "x": 200, "y": 0 },
+              "config": { "template": "{{ $input.text }}" } }
+        ],
+        "edges": [{ "id": "e1", "source": "schedule", "target": "out" }],
+        "state": {}
+    });
+    let mut client = db.client().await.unwrap();
+    let tx = begin_tenant(&mut client, tenant).await.unwrap();
+    let wf = tx
+        .query_one(
+            "insert into workflows (tenant_id, name, sample_input, current_version) \
+             values ($1::text::uuid, 'Scheduled test', '{\"text\":\"\"}', 1) returning id::text",
+            &[&tenant],
+        )
+        .await
+        .unwrap();
+    let wf_id: String = wf.get(0);
+    tx.execute(
+        "insert into workflow_versions (tenant_id, workflow_id, version, graph) \
+         values ($1::text::uuid, $2::text::uuid, 1, $3)",
+        &[&tenant, &wf_id, &graph],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    wf_id
+}
+
+async fn run_count(db: &Db, wf: &str) -> i64 {
+    let client = db.client().await.unwrap();
+    let row = client
+        .query_one(
+            "select count(*)::bigint as n from runs where workflow_id = $1::text::uuid",
+            &[&wf],
+        )
+        .await
+        .unwrap();
+    row.get("n")
+}

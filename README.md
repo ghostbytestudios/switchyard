@@ -15,7 +15,7 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 - **Workspaces** with the owner, editor, approver and viewer roles. Postgres row-level security keeps the tenants apart. The code does not depend on `where` clauses for this.
 - **Flow state and variables.** Agents write to `$state`. Templates read `{{ $vars.company_name }}` and `{{ nodes.triage.output }}`.
 - **Templates gallery, JSON export and a webhook trigger.** The webhook uses a workspace API key.
-- **A durable queue** with retries, a dead-letter queue and schedules, from pg-boss in Postgres.
+- **A durable queue** with retries, a dead-letter queue and schedules. The queue is native in Postgres. The Rust worker drives it.
 - **Fault injection and seeds** that you can repeat.
 - **Real models with your own key.** Anthropic and OpenAI adapters. Set a model on the key. For OpenAI, set a base URL to reach a local OpenAI-compatible server, for example Ollama.
 
@@ -26,17 +26,20 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 | `frontend/` | Next.js app: pages, route handlers (the thin API), React Flow canvas |
 | `backend/engine/` | Graph executor, simulated provider, templates, tool fixtures. No I/O. |
 | `backend/api/` | Use cases for the route handlers: workflows, runs, approvals, keys, audit |
-| `backend/db/` | Drizzle schema, tenant transactions, pg-boss queue, migrate and seed |
+| `backend/db/` | Drizzle schema, tenant transactions, the Postgres job queue, migrate and seed |
+| `backend/engine-rs/` | Rust port of the engine. The worker runs it. |
 | `backend/keyvault/` | Sealed-box encryption for model keys that teams supply |
-| `backend/providers/` | Real model adapters (Anthropic, OpenAI) that the worker registers |
-| `backend/worker/` | Long-running process: pg-boss handlers that execute runs and start scheduled runs |
+| `backend/keyvault-rs/` | Rust port of the key vault. The worker opens sealed keys with it. |
+| `backend/providers/` | Reference model adapters (Anthropic, OpenAI). The Rust worker ports these. |
+| `backend/worker-rs/` | Long-running Rust service: polls the queue, runs the engine, starts scheduled runs |
+| `backend/integration/` | Integration tests for the API, the queue and row-level security against Postgres |
 | `shared/` | Zod schemas and event types for the frontend and the backend |
 | `infra/` | SQL migrations, Docker Compose for local Postgres, Render blueprint |
 | `docs/` | Architecture, deployment, design and decision records |
 
 ## Run it on your computer
 
-You must have Node 22.12 or later, and Docker.
+You must have Node 22.12 or later, Docker, and the Rust toolchain (`rustup`).
 
 ```bash
 npm install
@@ -52,12 +55,12 @@ Put the two keys from the output into `.env`. Then run:
 npm run db:up && npm run db:migrate && npm run db:seed
 ```
 
-`db:migrate` installs the pg-boss schema and its queues first. Then it applies the SQL migrations.
+`db:migrate` applies the SQL migrations. The migrations make the job queue and the schedules table.
 
-Start the worker and the web app in two terminals:
+Start the worker and the web app in two terminals. The worker reads `DATABASE_URL` and `KEYVAULT_PRIVATE_KEY` from the environment, so load `.env` first:
 
 ```bash
-npm run dev:worker
+env $(grep -v '^#' .env | xargs) cargo run --manifest-path backend/worker-rs/Cargo.toml
 ```
 
 ```bash
@@ -78,7 +81,13 @@ To see a scheduled workflow, click **Use template** on **Daily incident digest**
 npm run typecheck && npm test
 ```
 
-The engine tests and the keyvault tests do not use a database. The integration tests in the worker use the local Postgres. They test row-level security, roles, a full run with approval and resume, sealed keys, the webhook, schedule sync, scheduled runs and the dead-letter queue. They do not run when `DATABASE_URL` is not set.
+The engine tests and the keyvault tests do not use a database. The integration tests in `backend/integration/` use the local Postgres. They test row-level security, roles, the queue contract, sealed keys, the webhook and schedule sync. They do not run when `DATABASE_URL` is not set.
+
+The Rust crates have their own tests. Run them with `cargo test` in each crate. The worker tests use the local Postgres (a full run with approval and resume, cancellation, scheduled runs and the dead-letter queue). Run them one at a time:
+
+```bash
+DATABASE_URL=... cargo test --manifest-path backend/worker-rs/Cargo.toml -- --test-threads=1
+```
 
 ## Free hosting
 

@@ -1,6 +1,6 @@
 # 0003. Use pg-boss
 
-**Status:** accepted. This record replaces "A small Postgres job queue instead of pg-boss".
+**Status:** superseded by [ADR 0012](0012-native-postgres-queue.md). The worker is now a Rust service, and pg-boss is Node-only, so the queue returned to a native Postgres design.
 
 ## Context
 

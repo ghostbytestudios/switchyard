@@ -1,45 +1,47 @@
 # Architecture
 
 ```
- browser ──HTTP/SSE──▶ Next.js on Netlify ──SQL──▶ Neon Postgres ◀──SQL── worker on Render
-   (canvas)             route handlers               tables + RLS            pg-boss workers,
-                        call backend/api             pgboss schema           cron pass, engine
-                        send-only pg-boss                                         ▲
+ browser ──HTTP/SSE──▶ Next.js on Netlify ──SQL──▶ Neon Postgres ◀──SQL── Rust worker on Render
+   (canvas)             route handlers               tables + RLS            claims jobs, runs
+                        call backend/api             jobs + schedules        the engine, cron pass
+                        insert job rows                                           ▲
                               │                                                   │
                               └──────── GET /health (wake) ───────────────────────┘
 ```
 
 ## Request path
 
-1. **Start a run.** `POST /api/workflows/:id/runs` calls `startRun` in `backend/api`. One tenant transaction adds the `runs` row and sends a `run.execute` job. The serverless function does not execute the run.
-2. **Get the job.** The worker calls `work('run.execute')` at concurrency 4. pg-boss gives each job to one worker only.
-3. **Execute.** `processRun` loads the workflow version and opens the sealed provider keys. Then it calls `executeRun` from `backend/engine`. It writes the events to `run_events` in batches and merges token chunks.
+1. **Start a run.** `POST /api/workflows/:id/runs` calls `startRun` in `backend/api`. One tenant transaction adds the `runs` row and inserts a `run.execute` job into the `jobs` table. The serverless function does not execute the run.
+2. **Get the job.** The Rust worker claims `run.execute` jobs with `for update skip locked`, at concurrency 4. Each job goes to one worker only.
+3. **Execute.** The worker loads the workflow version and opens the sealed provider keys with the Rust key vault. Then it runs the Rust engine. It writes the events to `run_events` in batches and merges token chunks.
 4. **Stream.** `GET /api/runs/:id/events` is a server-sent events endpoint. It reads `run_events` for approximately 20 seconds, then it stops. `EventSource` connects again with `Last-Event-ID`, so no event is lost.
 5. **Pause and resume.** An approval node stops the run with the status `waiting` and a snapshot. `POST /api/runs/:id/approvals` records the decision and sends a new `run.execute` job. The engine does not run the completed nodes again.
 
 ## Queue
 
-The queue is pg-boss in the `pgboss` schema. [ADR 0003](decisions/0003-use-pg-boss.md) gives the reasons.
+The queue is native in Postgres. The `jobs` table holds the `run.execute` jobs. [ADR 0012](decisions/0012-native-postgres-queue.md) gives the reasons and replaces [ADR 0003](decisions/0003-use-pg-boss.md).
 
-| Queue | Sent by | Handler |
+| Part | Written by | Read by |
 | --- | --- | --- |
-| `run.execute` | `startRun`, `decideApproval` | Executes or resumes the run |
-| `run.execute.dead` | pg-boss, after the last retry | Sets the run to `failed` |
-| `workflow.schedule` | The pg-boss cron pass | Starts a run of the workflow |
+| A `run.execute` row in `jobs` | `startRun`, `decideApproval`, the cron pass | The worker, which executes or resumes the run |
+| The `workflow_schedules` table | `saveVersion`, `createFromTemplate` | The worker cron pass |
 
-- **Retries.** A `run.execute` job has 2 retries with exponential backoff. A job expires after 15 minutes. After the last retry, pg-boss moves the job to `run.execute.dead`.
-- **Errors.** When a job fails, the worker writes the error to the run row. The dead-letter handler keeps this error.
-- **Health.** `GET /health` on the worker shows the queued, active and failed counts of `run.execute`.
-- **Shutdown.** On `SIGTERM`, the worker stops its HTTP server. Then `boss.stop` waits for the active jobs to finish.
+- **Claim.** The worker claims queued jobs whose `run_at` is due with `for update skip locked`, and sets them to `running` with a lock time. Each job goes to one worker only.
+- **Retries.** A `run.execute` job has 2 retries with exponential backoff. After the last retry, the worker marks the job `dead` and sets the run to `failed`.
+- **Expiry.** A job that stays `running` for more than 15 minutes returns to `queued`. Thus a stopped worker does not hold a job.
+- **Errors.** When a job fails, the worker writes the error to the run row.
+- **Health.** `GET /health` on the worker shows the queued, active and dead counts of `run.execute`.
+- **Shutdown.** On `SIGTERM`, the worker stops its loop and waits for the active jobs to finish.
+- **Isolation.** The `jobs` and `workflow_schedules` tables have row-level security, like the other tenant tables. The web tier, as `switchyard_app`, can only insert a job or change a schedule for its own tenant. The worker connects as the owner role, so it reads jobs across tenants.
 
 ## Scheduled workflows
 
 A `schedule` node is an entry node, as a `trigger` node is. It has a cron expression, a time zone and the input for the run.
 
-1. `saveVersion` and `createFromTemplate` read the graph. If the graph has a `schedule` node, they call `schedule('workflow.schedule', cron, data, { tz, key: workflowId })`. If not, they call `unschedule`. This occurs in the tenant transaction.
-2. `saveVersion` checks the cron expression first. An incorrect expression gives a 400 error, and no version is saved.
-3. The cron pass in the worker sends a `workflow.schedule` job at each time in the schedule.
-4. The handler calls `startScheduledRun`. It starts a run with the input from the `schedule` node. The run has no user. The audit row has `via: "schedule"` in its data.
+1. `saveVersion` and `createFromTemplate` read the graph. If the graph has a `schedule` node, they upsert a `workflow_schedules` row in the tenant transaction. If not, they delete the row.
+2. `saveVersion` checks the cron expression first with `cron-parser`. An incorrect expression gives a 400 error, and no version is saved.
+3. The worker cron pass runs every 15 seconds. For each schedule it computes the next run time from the cron and the time zone. When that time is due, it starts a run.
+4. The worker starts a run with the input from the `schedule` node. The run has no user. The audit row has `via: "schedule"` in its data. On a restart, the worker fires one run for the last missed time, not one for each missed time.
 
 ## Engine
 
@@ -81,7 +83,7 @@ The migration `infra/db/migrations/0002_rls.sql` defines these rules:
 | `tenants` | Read and update only the current tenant |
 | `users` | Read only the users that are members of the current tenant |
 
-The same policy method protects `pgboss.job_common` and `pgboss.schedule`. A tenant transaction can only add jobs and schedules for its own tenant.
+The same policy method protects `jobs` and `workflow_schedules`. A tenant transaction can only add a job or change a schedule for its own tenant.
 
 The `memberships` table holds the roles: owner, editor, approver and viewer. `requireRole` in `backend/api/src/context.ts` checks the role before each write. Each write adds an `audit_log` row.
 
@@ -89,9 +91,9 @@ The `memberships` table holds the roles: owner, editor, approver and viewer. `re
 
 The API seals bring-your-own keys with the public X25519 key of the worker (HKDF-SHA256, AES-256-GCM, tenant id as associated data). Only the worker has the private key. The web tier can store a key, but it cannot read the key. The UI shows only the last characters. A sealed key in a row of a different tenant does not open.
 
-A `provider_keys` row has an optional `model` and an optional `base_url`. The agent node's `model` field holds the key id. The worker opens the key and builds an adapter from `@switchyard/providers`. The adapter uses the key's `model`, or a default model for the provider. [ADR 0010](decisions/0010-real-provider-adapters.md) gives the reasons.
+A `provider_keys` row has an optional `model` and an optional `base_url`. The agent node's `model` field holds the key id. The worker opens the key with the Rust key vault and builds a Rust adapter. The adapter uses the key's `model`, or a default model for the provider. [ADR 0010](decisions/0010-real-provider-adapters.md) gives the reasons.
 
-The adapters are Anthropic and OpenAI. They live in `@switchyard/providers`, not the engine, so the engine keeps no network code. The worker calls `registerByokProviders` at start, which writes the adapters into the engine registry. The OpenAI adapter uses `base_url` to reach a local OpenAI-compatible server. Each adapter raises a retryable error on HTTP 429, 529 and 5xx.
+The adapters are Anthropic and OpenAI. They live in the worker, not the engine, so the engine keeps no network code. Before a run, the worker builds an adapter for each non-simulated model the graph uses and passes the set to the engine. An agent node with the model `simulated` uses the deterministic provider in the engine. The OpenAI adapter uses `base_url` to reach a local OpenAI-compatible server. Each adapter raises a retryable error on HTTP 429, 529 and 5xx. The reference TypeScript adapters in `@switchyard/providers` define the wire behavior that the Rust adapters match.
 
 ## Events
 

@@ -151,3 +151,27 @@ export const auditLog = pgTable('audit_log', {
   data: jsonb('data').notNull().default({}),
   at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'dead';
+
+export const jobs = pgTable('jobs', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  kind: text('kind').notNull(),
+  payload: jsonb('payload').$type<{ runId: string }>().notNull(),
+  status: text('status').$type<JobStatus>().notNull().default('queued'),
+  runAt: timestamp('run_at', { withTimezone: true }).notNull().defaultNow(),
+  attempts: integer('attempts').notNull().default(0),
+  lockedAt: timestamp('locked_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  createdAt: created(),
+});
+
+export const workflowSchedules = pgTable('workflow_schedules', {
+  workflowId: uuid('workflow_id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  cron: text('cron').notNull(),
+  timezone: text('timezone').notNull().default('UTC'),
+  nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

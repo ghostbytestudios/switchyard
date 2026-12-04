@@ -16,12 +16,12 @@
 | **Export and import** of flows as JSON | `GET /api/workflows/:id/export`. Import uses the same shape through `PUT`. |
 | **API endpoint for each flow** with API keys | `POST /api/hooks/:workflowId` with a hashed workspace API key |
 | **Execution trace** for each node | Event stream, Events tab and the timeline lane |
-| **Scheduled triggers** | `schedule` node with a cron expression and a time zone. pg-boss sends the jobs. |
+| **Scheduled triggers** | `schedule` node with a cron expression and a time zone. The worker cron pass starts the runs. |
 
 ## Ideas we changed
 
 - **Multi-tenant from the start**, with Postgres row-level security. Flowise is mostly for one tenant on a self-hosted server.
-- **A separate worker and a durable queue (pg-boss).** Runs continue after the serverless time limit, and after a free-tier worker stops for some time.
+- **A separate worker and a durable queue (native in Postgres).** Runs continue after the serverless time limit, and after a free-tier worker stops for some time.
 - **Deterministic simulated models with fault injection.** You do not need provider credentials.
 - **Keys sealed for the worker only.** The web tier cannot decrypt the credentials.
 

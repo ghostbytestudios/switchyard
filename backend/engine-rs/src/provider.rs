@@ -18,17 +18,25 @@ pub struct ToolCall {
 
 #[derive(Clone, Debug)]
 pub enum ChatMessage {
-    User { content: String },
-    Assistant { content: String },
-    Tool { content: String },
+    User {
+        content: String,
+    },
+    Assistant {
+        content: String,
+        tool_calls: Vec<ToolCall>,
+    },
+    Tool {
+        content: String,
+        tool_call_id: String,
+    },
 }
 
 impl ChatMessage {
     fn content(&self) -> &str {
         match self {
             ChatMessage::User { content }
-            | ChatMessage::Assistant { content }
-            | ChatMessage::Tool { content } => content,
+            | ChatMessage::Assistant { content, .. }
+            | ChatMessage::Tool { content, .. } => content,
         }
     }
 }
@@ -56,6 +64,29 @@ pub enum StreamEvent {
 pub struct RetryableErr {
     pub message: String,
     pub code: String,
+    pub retryable: bool,
+}
+
+pub trait Provider: Send + Sync {
+    fn generate(
+        &self,
+        req: &GenerateRequest,
+        chaos: &ChaosSettings,
+    ) -> Result<Vec<StreamEvent>, RetryableErr>;
+}
+
+pub type ProviderMap = std::collections::HashMap<String, Box<dyn Provider>>;
+
+pub struct Simulated;
+
+impl Provider for Simulated {
+    fn generate(
+        &self,
+        req: &GenerateRequest,
+        chaos: &ChaosSettings,
+    ) -> Result<Vec<StreamEvent>, RetryableErr> {
+        generate(req, chaos)
+    }
 }
 
 fn is_ws(c: char) -> bool {
@@ -83,7 +114,7 @@ fn last_user_text(req: &GenerateRequest) -> String {
 fn tool_results(req: &GenerateRequest) -> Vec<Value> {
     let mut out = Vec::new();
     for m in req.messages {
-        if let ChatMessage::Tool { content } = m {
+        if let ChatMessage::Tool { content, .. } = m {
             match serde_json::from_str::<Value>(content) {
                 Ok(v) => out.push(v),
                 Err(_) => out.push(Value::String(content.clone())),
@@ -359,11 +390,13 @@ pub fn generate(
             RetryableErr {
                 message: "Simulated rate limit (429)".into(),
                 code: "rate_limited".into(),
+                retryable: true,
             }
         } else {
             RetryableErr {
                 message: "Simulated provider error (503)".into(),
                 code: "unavailable".into(),
+                retryable: true,
             }
         });
     }
