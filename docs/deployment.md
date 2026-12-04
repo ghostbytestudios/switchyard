@@ -18,20 +18,25 @@ For local development, copy `.env.example` to `.env`. Do not commit `.env`.
 | `KEYVAULT_PRIVATE_KEY` | The private key from `npm run keys:generate`. Only the worker opens sealed keys. | **No** | Yes |
 | `WORKER_CONCURRENCY` | The number of runs the worker does at the same time. Optional, default 4. | No | Yes |
 | `WORKER_URL` | The URL that the web tier uses to start the worker. Production: the Render URL. Set it after the worker deploys. | Yes | No |
-| `SWITCHYARD_DEMO_AUTH` | `1` to show the demo sign-in. Leave it empty for OAuth sign-in only. | Yes | No |
+| `SWITCHYARD_DEMO_AUTH` | `1` to make the demo available at `/demo`. Real sign-in still works next to it. Leave it empty to turn the demo off. | Yes | No |
 | `DEMO_USER_EMAIL` | The demo user, `demo@switchyard.dev`. Needs `SWITCHYARD_DEMO_AUTH=1`. See [ADR 0004](decisions/0004-demo-auth.md). | Yes | No |
 | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | The GitHub OAuth app values. For OAuth sign-in. | Yes | No |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | The Google OAuth client values. For OAuth sign-in. | Yes | No |
+| `AUTH_RESEND_KEY` | The Resend API key. For email code sign-in. | Yes | No |
+| `EMAIL_FROM` | The from address for the sign-in email, such as `Switchyard <login@your-domain>`. Needs `AUTH_RESEND_KEY`. Default `onboarding@resend.dev`. | No | No |
 | `AUTH_ALLOWED_EMAILS` | A comma list of the emails that can sign in. Optional. | Yes | No |
 
 Set these variables in the settings of each service. Do not write them in `netlify.toml` or `render.yaml`.
 
 ### Sign-in
 
-Choose one way for the web tier to sign in users.
+The web tier gives users these ways to sign in. You can turn on more than one at the same time.
 
-- **Demo.** Set `SWITCHYARD_DEMO_AUTH=1` and `DEMO_USER_EMAIL`. The sign-in page shows a demo button. You do not need OAuth values. Use this to make the site live quickly.
 - **OAuth.** Set `AUTH_SECRET`. Then set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`, or `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`, or both. In the OAuth app, set the callback URL to `https://<your-site>.netlify.app/api/auth/callback/github` or `.../callback/google`. The app reads the site host, so you do not set a URL variable.
+- **Email code.** Set `AUTH_SECRET` and `AUTH_RESEND_KEY`. The sign-in page shows an email field. The user gets a 6-digit code by email and types it in. Set `EMAIL_FROM` to a verified Resend address. Resend sends only to your own address until you verify a domain.
+- **Demo.** Set `SWITCHYARD_DEMO_AUTH=1` and `DEMO_USER_EMAIL`. Visitors open the shared demo workspace at `/demo`. They do not need an account. The demo runs next to real sign-in.
+
+Use `AUTH_ALLOWED_EMAILS` to limit who can sign in with OAuth or email.
 
 ## 1. Keys
 
