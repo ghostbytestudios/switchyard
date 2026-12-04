@@ -1,0 +1,63 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+    steps:
+      - name: Find the configured parts
+        id: config
+        run: |
+          migrate=false
+          services=false
+          if [ -n "$NEON_DATABASE_URL" ]; then migrate=true; fi
+          if [ -n "$NETLIFY_AUTH_TOKEN" ] && [ -n "$NETLIFY_SITE_ID" ]; then services=true; fi
+          if [ -n "$RENDER_API_KEY" ] && [ -n "$RENDER_SERVICE_ID" ]; then services=true; fi
+          echo "migrate=$migrate" >> "$GITHUB_OUTPUT"
+          echo "services=$services" >> "$GITHUB_OUTPUT"
+          if [ "$migrate" = false ] && [ "$services" = false ]; then
+            echo "::notice::The deploy pipeline has no secrets. Netlify and Render deploy without it."
+          fi
+      - uses: actions/checkout@v5
+        if: steps.config.outputs.migrate == 'true' || steps.config.outputs.services == 'true'
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        if: steps.config.outputs.migrate == 'true' || steps.config.outputs.services == 'true'
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install the packages for the migrations
+        if: steps.config.outputs.migrate == 'true'
+        run: npm ci
+      - name: Apply the database migrations
+        if: steps.config.outputs.migrate == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: npm run db:migrate
+      - name: Wait for the deploys, test the live site and roll back on a failure
+        if: steps.config.outputs.services == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node .github/scripts/pipeline/deploy/main.mjs

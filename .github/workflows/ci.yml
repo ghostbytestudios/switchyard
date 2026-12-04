@@ -202,7 +202,7 @@ jobs:
         with:
           node-version: 24
       - name: Merge pipeline tests
-        run: node --test '.github/scripts/pipeline/*.test.mjs'
+        run: node --test '.github/scripts/pipeline/**/*.test.mjs'
 
   gate:
     if: always()
