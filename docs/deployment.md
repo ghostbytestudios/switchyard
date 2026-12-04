@@ -1,5 +1,7 @@
 # Deployment on free tiers
 
+To run Switchyard on your own computer or server with Docker, see [Self-hosting](self-hosting.md).
+
 | Part | Service | Notes |
 | --- | --- | --- |
 | Web and API | Netlify | Next.js runtime. The configuration is in `netlify.toml` at the repository root. |

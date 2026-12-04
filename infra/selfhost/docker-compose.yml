@@ -1,0 +1,89 @@
+name: switchyard-selfhost
+
+x-database-url: &database-url postgres://switchyard:${POSTGRES_PASSWORD:?Run infra/selfhost/setup.sh first}@postgres:5432/switchyard
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: switchyard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run infra/selfhost/setup.sh first}
+      POSTGRES_DB: switchyard
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U switchyard -d switchyard"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: ${SWITCHYARD_WEB_IMAGE:-switchyard-web:local}
+    restart: "no"
+    command: ["node", "tools/migrate.mjs"]
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  seed:
+    image: ${SWITCHYARD_WEB_IMAGE:-switchyard-web:local}
+    profiles: ["demo"]
+    restart: "no"
+    command: ["node", "tools/seed.mjs"]
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    image: ${SWITCHYARD_WORKER_IMAGE:-switchyard-worker:local}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: *database-url
+      KEYVAULT_PRIVATE_KEY: ${KEYVAULT_PRIVATE_KEY:?Run infra/selfhost/setup.sh first}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    image: ${SWITCHYARD_WEB_IMAGE:-switchyard-web:local}
+    restart: unless-stopped
+    ports:
+      - "${SWITCHYARD_BIND:-0.0.0.0}:${SWITCHYARD_PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: *database-url
+      KEYVAULT_PUBLIC_KEY: ${KEYVAULT_PUBLIC_KEY:?Run infra/selfhost/setup.sh first}
+      AUTH_SECRET: ${AUTH_SECRET:?Run infra/selfhost/setup.sh first}
+      WORKER_URL: http://worker:8787
+      SWITCHYARD_DEMO_AUTH: ${SWITCHYARD_DEMO_AUTH:-}
+      DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-demo@switchyard.dev}
+      AUTH_ALLOWED_EMAILS: ${AUTH_ALLOWED_EMAILS:-}
+      AUTH_GITHUB_ID: ${AUTH_GITHUB_ID:-}
+      AUTH_GITHUB_SECRET: ${AUTH_GITHUB_SECRET:-}
+      AUTH_GOOGLE_ID: ${AUTH_GOOGLE_ID:-}
+      AUTH_GOOGLE_SECRET: ${AUTH_GOOGLE_SECRET:-}
+      AUTH_RESEND_KEY: ${AUTH_RESEND_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      worker:
+        condition: service_started
+
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    profiles: ["ollama"]
+    restart: unless-stopped
+    volumes:
+      - ollama-data:/root/.ollama
+
+volumes:
+  postgres-data:
+  ollama-data:

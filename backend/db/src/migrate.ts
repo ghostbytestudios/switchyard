@@ -1,8 +1,9 @@
 import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
-const dir = fileURLToPath(new URL('../../../infra/db/migrations/', import.meta.url));
+const dir = process.env.MIGRATIONS_DIR || fileURLToPath(new URL('../../../infra/db/migrations/', import.meta.url));
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is not set.');
 
@@ -14,7 +15,7 @@ try {
   const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
   for (const file of files) {
     if (done.has(file)) continue;
-    const body = await readFile(dir + file, 'utf8');
+    const body = await readFile(join(dir, file), 'utf8');
     await client.query('begin');
     try {
       await client.query(body);

@@ -70,7 +70,7 @@ For the full description, see [docs/architecture.md](docs/architecture.md).
 | `backend/integration/` | Integration tests for the API, the queue and row-level security against Postgres |
 | `shared/` | Zod schemas, event types and the model provider catalog for the frontend and the backend |
 | `e2e/` | Browser tests with Playwright against the web app, the worker and Postgres |
-| `infra/` | SQL migrations, Docker Compose for local Postgres, Render blueprint |
+| `infra/` | SQL migrations, Docker Compose for local Postgres, Render blueprint, the self-host package in `infra/selfhost/` |
 | `.github/` | The CI, merge and deploy workflows, the pipeline configuration and the pipeline scripts |
 | `docs/` | Architecture, deployment and design |
 
@@ -294,11 +294,28 @@ For the procedure, see [docs/deployment.md](docs/deployment.md).
 
 ## Self-hosting and on-premises
 
-A guide for self-hosted and on-premises installation is in work. Until it is available, use [Setup on your computer](#setup-on-your-computer) as the start point. The web app, the worker and Postgres do not depend on Netlify, Render or Neon.
+You can run the full stack with Docker on your own computer or server. The stack is Postgres, the migrations, the Rust worker and the web app. It needs no internet connection after the images are on the computer.
+
+```bash
+./infra/selfhost/setup.sh
+```
+
+```bash
+docker compose -f infra/selfhost/docker-compose.yml --profile demo up -d
+```
+
+Then open http://localhost:3000/demo.
+
+- `setup.sh` builds the two images and writes `infra/selfhost/.env` with new secrets.
+- `bundle.sh` makes one archive with the images for a computer with no internet.
+- The `ollama` profile adds a local model server. The worker also reaches each OpenAI-compatible server on your network.
+
+For the full procedure, see [docs/self-hosting.md](docs/self-hosting.md).
 
 ## More information
 
 - [Architecture](docs/architecture.md)
 - [Deployment](docs/deployment.md)
+- [Self-hosting](docs/self-hosting.md)
 - [Design direction](docs/design.md)
 - [What we took from Flowise](docs/flowise-inspiration.md)
