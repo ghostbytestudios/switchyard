@@ -2,8 +2,10 @@
 
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { signIn, signOut } from '@/auth';
-import { DEMO_COOKIE } from '@/lib/server';
+import { AuthError } from 'next-auth';
+import { registerLocalUser } from '@switchyard/api';
+import { localSignupEnabled, signIn, signOut } from '@/auth';
+import { DEMO_COOKIE, getDb } from '@/lib/server';
 import { issueEmailCode } from '@/lib/email-code';
 
 export async function loginWithGitHub(): Promise<void> {
@@ -12,6 +14,35 @@ export async function loginWithGitHub(): Promise<void> {
 
 export async function loginWithGoogle(): Promise<void> {
   await signIn('google', { redirectTo: '/workflows' });
+}
+
+export async function loginWithOidc(): Promise<void> {
+  await signIn('oidc', { redirectTo: '/workflows' });
+}
+
+async function passwordSignIn(email: string, password: string): Promise<void> {
+  try {
+    await signIn('password', { email, password, redirectTo: '/workflows' });
+  } catch (err) {
+    if (err instanceof AuthError) redirect('/login?error=credentials');
+    throw err;
+  }
+}
+
+export async function loginWithPassword(formData: FormData): Promise<void> {
+  const email = String(formData.get('email') ?? '').trim();
+  const password = String(formData.get('password') ?? '');
+  await passwordSignIn(email, password);
+}
+
+export async function registerWithPassword(formData: FormData): Promise<void> {
+  if (!localSignupEnabled) redirect('/login');
+  const email = String(formData.get('email') ?? '').trim();
+  const name = String(formData.get('name') ?? '').trim();
+  const password = String(formData.get('password') ?? '');
+  const result = await registerLocalUser(getDb(), { email, name, password });
+  if (!result.ok) redirect(`/login?mode=signup&error=${result.reason}`);
+  await passwordSignIn(email, password);
 }
 
 export async function requestEmailCode(formData: FormData): Promise<void> {

@@ -41,15 +41,13 @@ Do this procedure on a computer with an internet connection.
 
    The first build takes some minutes. The script writes `infra/selfhost/.env` with a database password, an `AUTH_SECRET` and a key vault key pair. It does not change a `.env` file that is already there.
 
-3. Start the stack with the demo workspaces:
+3. Start the stack:
 
    ```bash
-   docker compose -f infra/selfhost/docker-compose.yml --profile demo up -d
+   docker compose -f infra/selfhost/docker-compose.yml up -d
    ```
 
-4. Open http://localhost:3000/demo and select **Enter the demo**.
-
-To start the stack without the demo workspaces, remove `--profile demo` from the command.
+4. Open http://localhost:3000 and select **Create an account**. You get a workspace of your own.
 
 ## Install on a computer with no internet
 
@@ -77,8 +75,10 @@ To start the stack without the demo workspaces, remove `--profile demo` from the
 5. Start the stack:
 
    ```bash
-   docker compose --profile demo up -d
+   docker compose up -d
    ```
+
+6. Open http://localhost:3000 and select **Create an account**.
 
 In the bundle folder, you do not use `-f infra/selfhost/docker-compose.yml` in the commands of this guide.
 
@@ -97,9 +97,13 @@ The settings are in `infra/selfhost/.env`. After a change, run the `up -d` comma
 | `WORKER_CONCURRENCY` | The number of runs that the worker does at the same time. Default `4`. |
 | `SWITCHYARD_WEB_IMAGE`, `SWITCHYARD_WORKER_IMAGE` | The image names. Change them when you get the images from your own registry. |
 | `OLLAMA_IMAGE` | The image of the optional model server. |
-| `SWITCHYARD_DEMO_AUTH` | `1` makes the shared demo account available at `/demo`. Leave it empty to turn the demo off. |
+| `AUTH_LOCAL` | `1` turns on sign-in with an email and a password. Default `1`. |
+| `AUTH_LOCAL_SIGNUP` | `1` lets a person make an account on the sign-in page. Default `1`. |
+| `AUTH_ALLOWED_EMAILS` | A comma list of the emails that can sign in or make an account. Optional. |
+| `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID`, `AUTH_OIDC_SECRET` | Sign-in with your OpenID Connect identity provider. |
+| `AUTH_OIDC_NAME` | The name on the sign-in button. Default `single sign-on`. |
+| `SWITCHYARD_DEMO_AUTH` | `1` makes the shared demo account available at `/demo`. Default empty. |
 | `DEMO_USER_EMAIL` | The demo user. The `seed` service makes `demo@switchyard.dev`. |
-| `AUTH_ALLOWED_EMAILS` | A comma list of the emails that can sign in. Optional. |
 | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | OAuth sign-in. These providers need an internet connection. |
 | `AUTH_RESEND_KEY`, `EMAIL_FROM` | Email code sign-in. Resend needs an internet connection. |
 
@@ -107,9 +111,83 @@ Keep a copy of `.env` in a safe location. If you lose `KEYVAULT_PRIVATE_KEY`, th
 
 ## Sign-in
 
-With no internet connection, the demo account is the only sign-in that works. All the users then share one account. Set `SWITCHYARD_DEMO_AUTH=1` and start the stack with `--profile demo`.
+Two sign-in methods work with no internet connection: local accounts, and OpenID Connect (OIDC) with an identity provider on your network. You can use the two methods at the same time.
 
-With an internet connection, you can also use GitHub, Google or an email code. See [Sign-in](deployment.md#sign-in). In the OAuth app, set the callback URL to `http://<your-host>:3000/api/auth/callback/github` or `.../callback/google`.
+### Local accounts
+
+Set `AUTH_LOCAL=1`. The sign-in page then shows an email field and a password field. Switchyard keeps the accounts in its own database.
+
+- A password must have 12 characters or more.
+- The database holds a salted scrypt hash of each password, not the password.
+- After 5 incorrect passwords one after the other, the account is locked for 15 minutes.
+
+**Let people make their own accounts.** Set `AUTH_LOCAL_SIGNUP=1`. The sign-in page shows **Create an account**. Each new person gets a personal workspace. Switchyard does not send an email to verify the address. Thus use one or more of these controls:
+
+- Set `AUTH_ALLOWED_EMAILS` to the list of the emails that can make an account.
+- Set `AUTH_LOCAL_SIGNUP` to empty after your team has accounts.
+
+The sign-in page does not show **Create an account** when OIDC, GitHub, Google or the email code is on. Those methods trust the email that the provider sends. A person must not be able to make a local account with the email of a different person first.
+
+**Make an account as the administrator.** This command makes the account if it is not there, sets a new password and shows the password one time:
+
+```bash
+docker compose -f infra/selfhost/docker-compose.yml run --rm migrate node tools/user.mjs set-password ada@example.com "Ada Example"
+```
+
+Use the same command when a person forgets a password or when an account is locked. To supply the password yourself, add `-e SWITCHYARD_PASSWORD=<password>` after `run`.
+
+Show the accounts:
+
+```bash
+docker compose -f infra/selfhost/docker-compose.yml run --rm migrate node tools/user.mjs list
+```
+
+A person cannot change a password in the web app at this time. Use the administrator command.
+
+### OpenID Connect
+
+Use OIDC to sign in with Keycloak, Authentik, Dex, Microsoft Entra ID, Okta or a different provider that has OIDC discovery.
+
+1. In the identity provider, make a client (application) of the confidential type with the authorization code flow.
+2. Set the redirect URI to `<your Switchyard URL>/api/auth/callback/oidc`, for example `https://switchyard.example.com/api/auth/callback/oidc`.
+3. Make sure that the client gets the `openid`, `email` and `profile` scopes.
+4. Put these values in `.env`:
+
+   | Variable | Value |
+   | --- | --- |
+   | `AUTH_OIDC_ISSUER` | The issuer URL. `<issuer>/.well-known/openid-configuration` must give the discovery document. |
+   | `AUTH_OIDC_ID` | The client ID |
+   | `AUTH_OIDC_SECRET` | The client secret |
+   | `AUTH_OIDC_NAME` | The name on the button, for example `Keycloak` |
+
+5. Start the stack again. The sign-in page shows **Continue with** and the name.
+
+These rules apply:
+
+- The web container and the browser of each user must be able to reach the issuer URL.
+- Switchyard finds the account by the email claim. A person with no email claim cannot sign in. If the provider sends `email_verified: false`, Switchyard refuses the sign-in.
+- `AUTH_ALLOWED_EMAILS` also limits OIDC sign-in.
+- Use only an identity provider that you control. Switchyard trusts the email claim that the provider sends.
+- If the identity provider has a certificate from your own certificate authority, give the certificate file to the web container. Make the file `infra/selfhost/ca.override.yml`:
+
+  ```yaml
+  services:
+    web:
+      environment:
+        NODE_EXTRA_CA_CERTS: /etc/switchyard/ca.crt
+      volumes:
+        - /path/to/ca.crt:/etc/switchyard/ca.crt:ro
+  ```
+
+  Then add `-f infra/selfhost/ca.override.yml` after the first `-f` option in each `docker compose` command.
+
+### Demo account
+
+Set `SWITCHYARD_DEMO_AUTH=1` and start the stack with `--profile demo`. The `seed` service adds two demo workspaces. Each visitor who opens `/demo` uses the same demo account. Do not use the demo account for real work.
+
+### Methods that need the internet
+
+GitHub, Google and the email code also work when the web container has an internet connection. See [Sign-in](deployment.md#sign-in). In the OAuth app, set the callback URL to `<your Switchyard URL>/api/auth/callback/github` or `.../callback/google`.
 
 ## Models
 
@@ -157,7 +235,7 @@ Anthropic, OpenAI, Google Gemini and the other cloud providers work when the wor
 | The canvas, runs, approvals, schedules, webhooks | No |
 | The simulated provider | No |
 | Ollama and other local model servers | No, after the model is on the computer |
-| Demo sign-in | No |
+| Local accounts, OIDC with a provider on your network, demo sign-in | No |
 | GitHub, Google and email code sign-in | Yes |
 | Cloud model providers | Yes |
 
