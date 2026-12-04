@@ -1,6 +1,7 @@
 import type { Connection, Edge, Node, XYPosition } from '@xyflow/react';
 import {
   GraphError,
+  canFail,
   validateGraph,
   workflowGraph,
   type NodeOf,
@@ -15,7 +16,7 @@ export type FlowNodeData = { node: WorkflowNode; view?: NodeView };
 export type SyNode = Node<FlowNodeData, 'sy'>;
 export type NoteNode = Node<FlowNodeData, 'note'>;
 export type EditorNode = SyNode | NoteNode;
-export type EdgeData = { route?: string; when?: 'approved' | 'rejected'; loop?: boolean };
+export type EdgeData = { route?: string; when?: 'approved' | 'rejected' | 'error'; loop?: boolean };
 export type EditorEdge = Edge<EdgeData>;
 export type ToolOption = { name: string; description: string };
 export type ConnectionOption = { id: string; name: string; host: string };
@@ -47,7 +48,11 @@ export function toFlowNodes(graph: WorkflowGraph): EditorNode[] {
   return graph.nodes.map(toFlowNode);
 }
 
+const ERROR_HANDLE = 'error';
+const errorHandle: SourceHandle = { id: ERROR_HANDLE, label: 'on error' };
+
 function handleOf(source: WorkflowNode | undefined, edge: WorkflowEdge): string | null {
+  if (edge.when === 'error') return ERROR_HANDLE;
   if (source && isRouted(source)) return edge.route === undefined ? null : `${ROUTE_PREFIX}${edge.route}`;
   if (source?.type === 'approval') return edge.when ?? 'approved';
   return null;
@@ -92,8 +97,10 @@ export function routeNames(node: RoutedNode): string[] {
 export function sourceHandles(node: WorkflowNode): SourceHandle[] {
   switch (node.type) {
     case 'router':
-    case 'model_router':
-      return routeNames(node).map((r) => ({ id: `${ROUTE_PREFIX}${r}`, label: r === node.config.defaultRoute ? `${r} (default)` : r }));
+    case 'model_router': {
+      const routes = routeNames(node).map((r) => ({ id: `${ROUTE_PREFIX}${r}`, label: r === node.config.defaultRoute ? `${r} (default)` : r }));
+      return canFail(node.type) ? [...routes, errorHandle] : routes;
+    }
     case 'approval':
       return [
         { id: 'approved', label: 'approved' },
@@ -103,7 +110,7 @@ export function sourceHandles(node: WorkflowNode): SourceHandle[] {
     case 'note':
       return [];
     default:
-      return [{ id: null }];
+      return canFail(node.type) ? [{ id: null }, errorHandle] : [{ id: null }];
   }
 }
 
@@ -112,6 +119,7 @@ export function hasTarget(type: NodeType): boolean {
 }
 
 function edgeData(source: WorkflowNode, handle: string | null | undefined, loop = false): EdgeData {
+  if (handle === ERROR_HANDLE && canFail(source.type)) return { when: 'error' };
   if (isRouted(source) && handle?.startsWith(ROUTE_PREFIX)) return { route: handle.slice(ROUTE_PREFIX.length) };
   if (source.type === 'approval') {
     const when = handle === 'rejected' ? 'rejected' : 'approved';

@@ -10,7 +10,7 @@ export type RunEventBody =
   | { type: 'node.retrying'; nodeId: string; attempt: number; error: string; delayMs: number }
   | { type: 'node.fallback'; nodeId: string; index: number; error: string }
   | { type: 'node.completed'; nodeId: string; output: unknown; tokens: number; ms: number }
-  | { type: 'node.failed'; nodeId: string; error: string }
+  | { type: 'node.failed'; nodeId: string; error: string; handled?: boolean }
   | { type: 'node.skipped'; nodeId: string; reason: string }
   | { type: 'node.waiting'; nodeId: string; message: string }
   | { type: 'loop.revise'; approvalId: string; targetId: string; revision: number }

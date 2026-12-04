@@ -121,6 +121,7 @@ textarea { padding: 8px 10px; resize: vertical; line-height: 1.5; }
 .react-flow__handle-bottom { width: 10px; height: 10px; bottom: -5px; background: var(--muted-2); border: 2px solid var(--bg-sunk); }
 .react-flow__handle-bottom:hover, .react-flow__handle.connectingfrom { background: var(--accent); }
 .react-flow__handle.connectingto.valid { background: var(--ok); }
+.react-flow__handle-bottom[data-handleid='error'] { background: var(--danger-text); }
 .handle-label {
   position: absolute; top: 10px; left: 50%; translate: -50% 0; pointer-events: none;
   font-family: var(--font-mono); font-size: 10px; line-height: 1; color: var(--muted); white-space: nowrap;

@@ -133,3 +133,33 @@ describe('graph editor model', () => {
     expect(nextNodeId('tool', nodes)).toBe('tool_1');
   });
 });
+
+describe('error branch', () => {
+  const nodes = toFlowNodes({
+    state: {},
+    nodes: [defaultNode('trigger', 'start', at, tools), defaultNode('tool', 'call', at, tools), defaultNode('output', 'fine', at, tools), defaultNode('output', 'rescue', at, tools)],
+    edges: [],
+  });
+
+  it('gives an error output to a node that can fail', () => {
+    expect(sourceHandles(defaultNode('tool', 'call', at, tools)).map((h) => h.id)).toEqual([null, 'error']);
+    expect(sourceHandles(defaultNode('trigger', 'start', at, tools)).map((h) => h.id)).toEqual([null]);
+  });
+
+  it('makes an error edge from the error output and keeps it through a save', () => {
+    const edge = edgeFromConnection({ source: 'call', target: 'rescue', sourceHandle: 'error', targetHandle: null }, nodes, []);
+    expect(edge?.data).toEqual({ when: 'error' });
+    const saved = toGraph(nodes, [edge!], {});
+    expect(saved.edges[0]).toMatchObject({ source: 'call', target: 'rescue', when: 'error' });
+    expect(toFlowEdges(saved)[0]?.sourceHandle).toBe('error');
+  });
+
+  it('reports an error edge from a node that cannot fail', () => {
+    const graph = toGraph(nodes, [], {});
+    graph.edges = [
+      { id: 'e1', source: 'start', target: 'call' },
+      { id: 'e2', source: 'start', target: 'rescue', when: 'error' },
+    ];
+    expect(graphProblems(graph)).toEqual(['Edge e2 is an error branch, but its source node has no error output.']);
+  });
+});

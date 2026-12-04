@@ -149,15 +149,17 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
       links.map((e) => {
         const src = view.nodes[e.source]?.status;
         const tgt = view.nodes[e.target]?.status;
-        const skipped = src === 'skipped' || tgt === 'skipped';
-        const flowing = src === 'done' && tgt === 'running';
-        const done = src === 'done' && (tgt === 'done' || tgt === 'waiting' || tgt === 'failed');
+        const onError = e.data?.when === 'error';
+        const from = onError ? 'failed' : 'done';
+        const skipped = src === 'skipped' || tgt === 'skipped' || (onError && src === 'done');
+        const flowing = src === from && tgt === 'running';
+        const done = src === from && (tgt === 'done' || tgt === 'waiting' || tgt === 'failed');
         const loop = e.data?.loop === true;
         const base = skipped ? 'var(--line-muted)' : flowing ? 'var(--accent)' : done ? 'var(--ok)' : 'var(--line-muted)';
         const stroke = loop && !skipped && !flowing && !done ? 'var(--warn)' : base;
         return {
           ...e,
-          label: loop ? 'revise' : (e.data?.route ?? e.data?.when),
+          label: loop ? 'revise' : onError ? 'on error' : (e.data?.route ?? e.data?.when),
           className: flowing ? 'flowing' : undefined,
           style: { stroke, strokeDasharray: skipped ? '2 5' : loop ? '4 4' : undefined },
           labelStyle: { fill: loop ? 'var(--warn)' : done ? 'var(--ok)' : 'var(--muted)', fontSize: 11 },

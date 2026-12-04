@@ -991,7 +991,8 @@
             "type": "string",
             "enum": [
               "approved",
-              "rejected"
+              "rejected",
+              "error"
             ]
           },
           "loop": {

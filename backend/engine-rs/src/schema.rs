@@ -2640,12 +2640,15 @@ pub enum WorkflowEdgeWhen {
     Approved,
     #[serde(rename = "rejected")]
     Rejected,
+    #[serde(rename = "error")]
+    Error,
 }
 impl ::std::fmt::Display for WorkflowEdgeWhen {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Approved => f.write_str("approved"),
             Self::Rejected => f.write_str("rejected"),
+            Self::Error => f.write_str("error"),
         }
     }
 }
@@ -2655,6 +2658,7 @@ impl ::std::str::FromStr for WorkflowEdgeWhen {
         match value {
             "approved" => Ok(Self::Approved),
             "rejected" => Ok(Self::Rejected),
+            "error" => Ok(Self::Error),
             _ => Err("invalid value".into()),
         }
     }

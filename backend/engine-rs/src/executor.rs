@@ -6,7 +6,7 @@ use indexmap::IndexMap;
 use serde_json::{json, Map, Number, Value};
 
 use crate::conditions::{conditions_of, test_group};
-use crate::graph::{is_loop_edge, validate_graph, GraphError};
+use crate::graph::{is_error_edge, is_loop_edge, validate_graph, GraphError};
 use crate::provider::{
     approx_tokens, ChatMessage, GenerateRequest, Provider, ProviderMap, RetryableErr, Simulated,
 };
@@ -120,6 +120,7 @@ struct RunErr {
 enum Taken {
     All,
     None,
+    Error,
     Router(String),
     Approval(String),
 }
@@ -529,11 +530,39 @@ impl Engine<'_> {
                     );
                 }
                 Err(e) => {
-                    self.fail_node(id, e.message);
+                    if self.has_error_branch(id) && self.total_tokens() <= self.max_tokens {
+                        self.handle_failure(id, e.message);
+                    } else {
+                        self.fail_node(id, e.message);
+                    }
                     return;
                 }
             }
         }
+    }
+
+    fn has_error_branch(&self, id: &str) -> bool {
+        self.forward
+            .iter()
+            .any(|e| e.source == id && is_error_edge(e))
+    }
+
+    fn handle_failure(&mut self, id: &str, message: String) {
+        let output = json!({ "error": message });
+        if let Some(rec) = self.snap.nodes.get_mut(id) {
+            rec.status = "failed".into();
+            rec.error = Some(message.clone());
+            rec.output = Some(output);
+        }
+        self.resolve_outgoing(id, &Taken::Error);
+        self.emit(
+            "node.failed",
+            vec![
+                ("nodeId", json!(id)),
+                ("error", json!(message)),
+                ("handled", json!(true)),
+            ],
+        );
     }
 
     fn fail_node(&mut self, id: &str, message: String) {
@@ -1263,9 +1292,12 @@ fn seed_parts(id: &str, rest: &[SeedPart]) -> Vec<SeedPart> {
 }
 
 fn taken_matches(taken: &Taken, edge: &WorkflowEdge) -> bool {
+    if is_error_edge(edge) {
+        return matches!(taken, Taken::Error);
+    }
     match taken {
         Taken::All => true,
-        Taken::None => false,
+        Taken::None | Taken::Error => false,
         Taken::Router(route) => edge.route.is_none() || edge.route.as_deref() == Some(route),
         Taken::Approval(decision) => {
             let when = edge

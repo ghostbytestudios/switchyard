@@ -96,6 +96,7 @@ export function rustOnlyFeature(graph: WorkflowGraph): string | undefined {
     if (node.type === 'router' && node.config.routes.some((r) => (r.conditions?.length ?? 0) > 0)) return 'a router with conditions';
     if (node.type === 'model_router') return 'a model router node';
   }
+  if (graph.edges.some((e) => e.when === 'error')) return 'an error branch';
   return undefined;
 }
 

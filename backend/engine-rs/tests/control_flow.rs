@@ -385,3 +385,82 @@ fn a_model_router_tries_again_after_a_provider_error() {
         Some("Pick a team: HTTP 503 from the provider")
     );
 }
+
+fn tool(id: &str, name: &str) -> Value {
+    json!({ "type": "tool", "id": id, "name": id, "position": at(), "config": {
+        "tool": name, "args": { "query": "{{ $input.text }}" }, "retries": 0, "timeoutMs": 1000, "writeState": {} } })
+}
+
+fn error_edge(id: &str, source: &str, target: &str) -> Value {
+    json!({ "id": id, "source": source, "target": target, "when": "error" })
+}
+
+fn error_graph(tool_name: &str) -> WorkflowGraph {
+    graph(
+        vec![
+            trigger(),
+            tool("call", tool_name),
+            output("fine", "fine"),
+            output("rescue", "Problem: {{ nodes.call.output.error }}"),
+        ],
+        vec![
+            edge("e0", "start", "call"),
+            edge("e1", "call", "fine"),
+            error_edge("e2", "call", "rescue"),
+        ],
+    )
+}
+
+#[test]
+fn a_failed_node_with_an_error_branch_does_not_fail_the_run() {
+    let result = run(&error_graph("missing.tool"), json!({ "text": "x" }));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(
+        result.output,
+        Some(json!("Problem: Unknown tool \"missing.tool\"."))
+    );
+    assert_eq!(status(&result, "call"), "failed");
+    assert_eq!(status(&result, "fine"), "skipped");
+    assert_eq!(status(&result, "rescue"), "done");
+    let failed = result
+        .events
+        .iter()
+        .find(|e| e["type"] == "node.failed")
+        .unwrap();
+    assert_eq!(failed["handled"], json!(true));
+}
+
+#[test]
+fn a_node_that_succeeds_does_not_take_its_error_branch() {
+    let result = run(&error_graph("kb.search"), json!({ "text": "login" }));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(result.output, Some(json!("fine")));
+    assert_eq!(status(&result, "rescue"), "skipped");
+}
+
+#[test]
+fn a_failed_node_without_an_error_branch_fails_the_run() {
+    let g = graph(
+        vec![
+            trigger(),
+            tool("call", "missing.tool"),
+            output("fine", "fine"),
+        ],
+        vec![edge("e0", "start", "call"), edge("e1", "call", "fine")],
+    );
+    let result = run(&g, json!({ "text": "x" }));
+    assert_eq!(result.status, "failed");
+}
+
+#[test]
+fn an_error_branch_must_start_at_a_node_that_can_fail() {
+    let g = graph(
+        vec![trigger(), output("a", "a"), output("b", "b")],
+        vec![edge("e0", "start", "a"), error_edge("e1", "start", "b")],
+    );
+    let err = switchyard_engine::validate_graph(&g).unwrap_err();
+    assert_eq!(
+        err.0,
+        "Edge e1 is an error branch, but its source node has no error output."
+    );
+}

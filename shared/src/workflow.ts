@@ -176,7 +176,7 @@ export const workflowEdge = z.object({
   source: z.string(),
   target: z.string(),
   route: z.string().optional(),
-  when: z.enum(['approved', 'rejected']).optional(),
+  when: z.enum(['approved', 'rejected', 'error']).optional(),
   loop: z.boolean().optional(),
 });
 

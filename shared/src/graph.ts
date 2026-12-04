@@ -1,4 +1,4 @@
-import type { WorkflowEdge, WorkflowGraph } from './workflow';
+import type { NodeType, WorkflowEdge, WorkflowGraph } from './workflow';
 
 export class GraphError extends Error {
   constructor(message: string) {
@@ -9,6 +9,16 @@ export class GraphError extends Error {
 
 export function isLoopEdge(edge: WorkflowEdge): boolean {
   return edge.loop === true;
+}
+
+export function isErrorEdge(edge: Pick<WorkflowEdge, 'when'>): boolean {
+  return edge.when === 'error';
+}
+
+const failable: NodeType[] = ['agent', 'tool', 'http', 'model_router'];
+
+export function canFail(type: NodeType): boolean {
+  return failable.includes(type);
 }
 
 export function validateGraph(graph: WorkflowGraph): string[] {
@@ -22,6 +32,10 @@ export function validateGraph(graph: WorkflowGraph): string[] {
   for (const e of graph.edges) {
     if (!ids.has(e.source) || !ids.has(e.target)) throw new GraphError(`Edge ${e.id} points at a missing node.`);
     if (e.target === entries[0]!.id) throw new GraphError(`Edge ${e.id} points into the ${entries[0]!.type} node.`);
+    if (isErrorEdge(e)) {
+      if (!canFail(typeOf.get(e.source)!)) throw new GraphError(`Edge ${e.id} is an error branch, but its source node has no error output.`);
+      if (isLoopEdge(e)) throw new GraphError(`Edge ${e.id} is an error branch. An error branch cannot be a loop edge.`);
+    }
   }
 
   const forward = graph.edges.filter((e) => !isLoopEdge(e));

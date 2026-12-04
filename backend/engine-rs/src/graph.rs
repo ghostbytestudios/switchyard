@@ -64,6 +64,14 @@ pub fn is_loop_edge(edge: &WorkflowEdge) -> bool {
     edge.loop_ == Some(true)
 }
 
+pub fn is_error_edge(edge: &WorkflowEdge) -> bool {
+    edge.when.as_ref().map(|w| w.to_string()).as_deref() == Some("error")
+}
+
+pub fn can_fail(kind: &str) -> bool {
+    matches!(kind, "agent" | "tool" | "http" | "model_router")
+}
+
 pub fn validate_graph(graph: &WorkflowGraph) -> Result<Vec<String>, GraphError> {
     let nodes: Vec<&WorkflowNode> = graph.nodes.iter().filter(|n| n.kind() != "note").collect();
     let mut ids: Vec<String> = Vec::new();
@@ -102,6 +110,20 @@ pub fn validate_graph(graph: &WorkflowGraph) -> Result<Vec<String>, GraphError> 
                 e.id,
                 entry.kind()
             )));
+        }
+        if is_error_edge(e) {
+            if !can_fail(type_of.get(e.source.as_str()).copied().unwrap_or("")) {
+                return Err(GraphError(format!(
+                    "Edge {} is an error branch, but its source node has no error output.",
+                    e.id
+                )));
+            }
+            if is_loop_edge(e) {
+                return Err(GraphError(format!(
+                    "Edge {} is an error branch. An error branch cannot be a loop edge.",
+                    e.id
+                )));
+            }
         }
     }
 
