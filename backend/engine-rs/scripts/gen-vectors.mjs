@@ -180,6 +180,36 @@ scenarios.push(
   }),
 );
 
+const triageSchema = (required) => {
+  const graph = structuredClone(supportTriage.graph);
+  graph.nodes.find((n) => n.id === 'triage').config.outputSchema = {
+    type: 'object',
+    required,
+    properties: { category: { type: 'string', enum: ['billing', 'technical', 'general'] }, urgency: { type: 'string' } },
+  };
+  return graph;
+};
+
+scenarios.push(
+  await scenario({
+    name: 'support_triage_output_schema_match',
+    graph: triageSchema(['category', 'urgency']),
+    input: supportTriage.sampleInput,
+    seed: 4812,
+    steps: [{}],
+  }),
+);
+
+scenarios.push(
+  await scenario({
+    name: 'support_triage_output_schema_mismatch',
+    graph: triageSchema(['category', 'owner']),
+    input: supportTriage.sampleInput,
+    seed: 4812,
+    steps: [{}],
+  }),
+);
+
 const oneToolTurn = structuredClone(incidentSummary.graph);
 for (const node of oneToolTurn.nodes) {
   if (node.type === 'agent' && node.config.tools.length > 0) node.config.maxTurns = 1;

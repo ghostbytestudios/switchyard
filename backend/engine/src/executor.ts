@@ -16,6 +16,7 @@ import {
   type WorkflowNode,
 } from '@switchyard/shared';
 import { between, deriveSeed, mulberry32 } from './rng';
+import { checkSchema, schemaInstruction, stripCodeFence } from './schema-check';
 import { resolveString, resolveTemplate, type TemplateScope } from './template';
 import type { ToolRegistry } from './tools';
 
@@ -201,18 +202,22 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
     const messages: ChatMessage[] = [{ role: 'user', content: resolveString(config.prompt, scope()) }];
     const tools = opts.tools.specs(config.tools);
     const revision = Object.values(snap.revisions).reduce((sum, n) => sum + n, 0);
+    const outputSchema = config.outputSchema && Object.keys(config.outputSchema).length > 0 ? config.outputSchema : undefined;
     let text = '';
     for (let turn = 0; turn < (config.maxTurns ?? 4); turn++) {
       const calls: { id: string; name: string; args: Record<string, unknown> }[] = [];
       text = '';
       for await (const ev of provider.generate({
         persona: config.persona,
-        system: resolveString(config.instructions, scope()),
+        system: [resolveString(config.instructions, scope()), outputSchema ? schemaInstruction(outputSchema) : '']
+          .filter(Boolean)
+          .join('\n\n'),
         messages,
         tools,
         model: config.modelName || undefined,
         temperature: config.temperature,
         maxOutputTokens: config.maxOutputTokens,
+        outputSchema,
         seed: deriveSeed(opts.seed, node.id, attempt, turn, ...(revision > 0 ? [revision] : [])),
         signal,
       })) {
@@ -236,7 +241,15 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
     }
 
     let output: unknown = { text };
-    if (text.trim().startsWith('{')) {
+    if (outputSchema) {
+      try {
+        output = JSON.parse(stripCodeFence(text));
+      } catch {
+        throw new RetryableError('Model returned malformed JSON', 'malformed_output');
+      }
+      const problem = checkSchema(output, outputSchema);
+      if (problem) throw new RetryableError(`The output does not match the schema at ${problem}`, 'schema_mismatch');
+    } else if (text.trim().startsWith('{')) {
       try {
         output = JSON.parse(text);
       } catch {

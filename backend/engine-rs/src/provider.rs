@@ -49,6 +49,7 @@ pub struct GenerateRequest<'a> {
     pub model: &'a str,
     pub temperature: Option<f64>,
     pub max_output_tokens: Option<i64>,
+    pub output_schema: Option<&'a Value>,
     pub seed: u32,
 }
 

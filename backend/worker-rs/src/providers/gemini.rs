@@ -121,6 +121,9 @@ impl Provider for GeminiProvider {
         if let Some(limit) = req.max_output_tokens {
             generation.insert("maxOutputTokens".into(), json!(limit));
         }
+        if req.output_schema.is_some() && req.tools.is_empty() {
+            generation.insert("responseMimeType".into(), json!("application/json"));
+        }
         if !generation.is_empty() {
             body["generationConfig"] = Value::Object(generation);
         }

@@ -9,6 +9,7 @@ use crate::graph::{is_loop_edge, validate_graph, GraphError};
 use crate::provider::{ChatMessage, GenerateRequest, Provider, ProviderMap, Simulated};
 use crate::rng::{between, derive_seed, mulberry32, SeedPart};
 use crate::schema::{ChaosSettings, WorkflowEdge, WorkflowGraph, WorkflowNode};
+use crate::schema_check::{check_schema, schema_instruction, strip_code_fence};
 use crate::template::{resolve_string, resolve_template};
 use crate::tools::{run_tool, tool_specs};
 
@@ -624,7 +625,18 @@ impl Engine<'_> {
         let simulated = Simulated;
         let scope = self.scope();
         let persona = persona_str(&node);
-        let system = resolve_string(&config.instructions, &scope);
+        let output_schema: Option<Value> = if config.output_schema.is_empty() {
+            None
+        } else {
+            Some(Value::Object(config.output_schema.clone()))
+        };
+        let mut system = resolve_string(&config.instructions, &scope);
+        if let Some(schema) = &output_schema {
+            if !system.is_empty() {
+                system.push_str("\n\n");
+            }
+            system.push_str(&schema_instruction(schema));
+        }
         let specs = tool_specs(&config.tools);
         let revision: i64 = self.snap.revisions.values().sum();
         let mut messages = vec![ChatMessage::User {
@@ -648,6 +660,7 @@ impl Engine<'_> {
                 model: config.model_name.as_ref().map(|m| m.as_str()).unwrap_or(""),
                 temperature: config.temperature,
                 max_output_tokens: config.max_output_tokens.map(|n| n.get() as i64),
+                output_schema: output_schema.as_ref(),
                 seed: gen_seed,
             };
             let events = {
@@ -708,7 +721,19 @@ impl Engine<'_> {
         }
 
         let mut output = json!({ "text": text });
-        if text.trim().starts_with('{') {
+        if let Some(schema) = &output_schema {
+            output =
+                serde_json::from_str::<Value>(strip_code_fence(&text)).map_err(|_| RunErr {
+                    message: "Model returned malformed JSON".into(),
+                    retryable: true,
+                })?;
+            if let Some(problem) = check_schema(&output, schema) {
+                return Err(RunErr {
+                    message: format!("The output does not match the schema at {problem}"),
+                    retryable: true,
+                });
+            }
+        } else if text.trim().starts_with('{') {
             match serde_json::from_str::<Value>(&text) {
                 Ok(v) => output = v,
                 Err(_) => {

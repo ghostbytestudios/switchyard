@@ -15,6 +15,7 @@ export type GenerateRequest = {
   model?: string;
   temperature?: number;
   maxOutputTokens?: number;
+  outputSchema?: Record<string, unknown>;
   seed?: number;
   signal?: AbortSignal;
 };

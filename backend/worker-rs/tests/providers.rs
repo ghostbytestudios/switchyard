@@ -99,6 +99,7 @@ fn generate_with(
                 model: "",
                 temperature: None,
                 max_output_tokens: None,
+                output_schema: None,
                 seed: 1,
             },
             &chaos(),
@@ -398,6 +399,7 @@ fn the_model_name_of_the_request_replaces_the_model_of_the_key() {
                 model: " node-model ",
                 temperature: None,
                 max_output_tokens: None,
+                output_schema: None,
                 seed: 1,
             },
             &chaos(),
@@ -433,6 +435,7 @@ fn settings_body(provider: &str, key_model: &str, reply: String) -> Value {
                 model: "",
                 temperature: Some(1.5),
                 max_output_tokens: Some(256),
+                output_schema: None,
                 seed: 1,
             },
             &chaos(),
@@ -481,4 +484,72 @@ fn an_adapter_sends_no_setting_that_the_node_does_not_have() {
     assert!(seen[0].body.get("temperature").is_none());
     assert!(seen[0].body.get("max_completion_tokens").is_none());
     assert_eq!(seen[0].body["model"], "gpt-4o");
+}
+
+fn schema_bodies(provider: &str, key_model: &str, replies: Vec<(u16, String)>) -> Vec<Value> {
+    let server = serve(replies);
+    let provider = build(
+        provider,
+        "key-for-test".into(),
+        key_model,
+        ByokOptions {
+            base_url: Some(server.url.clone()),
+        },
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    let messages = vec![ChatMessage::User {
+        content: "hello".into(),
+    }];
+    let schema = json!({ "type": "object", "required": ["category"] });
+    provider
+        .generate(
+            &GenerateRequest {
+                persona: "generic",
+                system: String::new(),
+                messages: &messages,
+                tools: &[],
+                model: "",
+                temperature: None,
+                max_output_tokens: None,
+                output_schema: Some(&schema),
+                seed: 1,
+            },
+            &chaos(),
+        )
+        .map_err(|e| e.message)
+        .unwrap();
+    let seen = server.seen.lock().unwrap();
+    seen.iter().map(|s| s.body.clone()).collect()
+}
+
+#[test]
+fn an_output_schema_goes_to_the_provider_in_its_format() {
+    let openai = schema_bodies("openai", "", vec![(200, openai_stream())]);
+    assert_eq!(openai[0]["response_format"]["type"], "json_schema");
+    assert_eq!(
+        openai[0]["response_format"]["json_schema"]["schema"]["required"][0],
+        "category"
+    );
+
+    let gemini = schema_bodies("gemini", "gemini-3.8-flash", vec![(200, String::new())]);
+    assert_eq!(
+        gemini[0]["generationConfig"]["responseMimeType"],
+        "application/json"
+    );
+}
+
+#[test]
+fn a_server_that_refuses_response_format_gets_a_request_without_it() {
+    let refusal = json!({ "error": { "message": "response_format json_schema is not supported" } })
+        .to_string();
+    let bodies = schema_bodies(
+        "custom",
+        "local-model",
+        vec![(400, refusal), (200, openai_stream())],
+    );
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies[0].get("response_format").is_some());
+    assert!(bodies[1].get("response_format").is_none());
+    assert!(bodies[1].get("stream_options").is_some());
 }

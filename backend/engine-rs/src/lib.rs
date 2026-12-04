@@ -4,6 +4,7 @@ pub mod provider;
 pub mod rng;
 #[allow(clippy::all)]
 pub mod schema;
+pub mod schema_check;
 pub mod template;
 pub mod tools;
 

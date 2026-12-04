@@ -24,6 +24,12 @@ pub struct AgentConfig {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub model_name: ::std::option::Option<AgentConfigModelName>,
+    #[serde(
+        rename = "outputSchema",
+        default,
+        skip_serializing_if = "::serde_json::Map::is_empty"
+    )]
+    pub output_schema: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     pub persona: AgentConfigPersona,
     pub prompt: ::std::string::String,
     pub retries: i64,

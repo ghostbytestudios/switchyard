@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useMemo, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
 import { describeCron } from '@/lib/cron';
 import { kindLabel, type ModelOption, type ToolOption } from '@/lib/graph-edit';
@@ -154,6 +154,50 @@ function TuningFields({ config, real, onChange }: { config: AgentTuning; real: b
         )}
       </Field>
     </>
+  );
+}
+
+function SchemaField({ value, onChange }: { value: Record<string, unknown> | undefined; onChange: (next: Record<string, unknown> | undefined) => void }) {
+  const [text, setText] = useState(() => (value ? JSON.stringify(value, null, 2) : ''));
+  const [problem, setProblem] = useState<string>();
+
+  function update(next: string) {
+    setText(next);
+    if (next.trim() === '') {
+      setProblem(undefined);
+      onChange(undefined);
+      return;
+    }
+    try {
+      const parsed: unknown = JSON.parse(next);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        setProblem('The schema must be a JSON object.');
+        return;
+      }
+      setProblem(undefined);
+      onChange(parsed as Record<string, unknown>);
+    } catch {
+      setProblem('This text is not correct JSON. The last correct schema stays in use.');
+    }
+  }
+
+  return (
+    <Field
+      label="Output schema"
+      hint={problem ?? 'Optional JSON Schema. The agent must reply with JSON that matches it. An incorrect reply starts a retry.'}
+    >
+      {(id) => (
+        <textarea
+          id={id}
+          rows={5}
+          className="mono-input"
+          value={text}
+          aria-invalid={problem ? true : undefined}
+          placeholder={'{ "type": "object", "required": ["category"], "properties": { "category": { "type": "string" } } }'}
+          onChange={(e) => update(e.target.value)}
+        />
+      )}
+    </Field>
   );
 }
 
@@ -337,6 +381,7 @@ function AgentFields({ node, tools, models, set }: { node: NodeOf<'agent'>; tool
           </label>
         ))}
       </fieldset>
+      <SchemaField value={c.outputSchema} onChange={(outputSchema) => set({ ...c, outputSchema })} />
       <TuningFields config={c} real={c.model !== 'simulated'} onChange={(t) => set({ ...c, ...t })} />
       <RetryFields config={c} onChange={(r) => set({ ...c, ...r })} />
       <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />

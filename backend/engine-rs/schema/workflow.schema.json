@@ -247,6 +247,13 @@
                     "minimum": 1,
                     "maximum": 25
                   },
+                  "outputSchema": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  },
                   "writeState": {
                     "default": {},
                     "type": "object",

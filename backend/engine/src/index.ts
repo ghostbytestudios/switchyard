@@ -4,3 +4,4 @@ export * from './tools';
 export * from './templates';
 export * from './rng';
 export * from './providers';
+export * from './schema-check';

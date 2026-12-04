@@ -14,6 +14,7 @@ use super::names::{real_name, wire_name};
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_MODEL: &str = "gpt-4o";
+const OPTIONAL_FIELDS: [&str; 2] = ["stream_options", "response_format"];
 
 pub struct OpenaiProvider {
     api_key: String,
@@ -138,12 +139,29 @@ impl Provider for OpenaiProvider {
         if let Some(limit) = req.max_output_tokens {
             body[self.token_limit_field] = json!(limit);
         }
-        let res = match self.post(&body) {
-            Err(err) if !err.retryable && err.message.contains("stream_options") => {
-                body.as_object_mut().unwrap().remove("stream_options");
-                self.post(&body)?
+        if let Some(schema) = req.output_schema {
+            body["response_format"] = json!({
+                "type": "json_schema",
+                "json_schema": { "name": "output", "schema": schema },
+            });
+        }
+        let res = loop {
+            match self.post(&body) {
+                Ok(res) => break res,
+                Err(err) => {
+                    let refused = OPTIONAL_FIELDS.iter().find(|field| {
+                        !err.retryable
+                            && err.message.contains(**field)
+                            && body.get(**field).is_some()
+                    });
+                    match refused {
+                        Some(field) => {
+                            body.as_object_mut().unwrap().remove(*field);
+                        }
+                        None => return Err(err),
+                    }
+                }
             }
-            other => other?,
         };
 
         let mut reader = SseReader::new(res, self.cancel.clone());
