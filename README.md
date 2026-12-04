@@ -2,7 +2,7 @@
 
 Switchyard is a multi-tenant builder for multi-agent workflows. You draw a graph of agents, tools, routers and approval steps. Then you run it, and each step shows on a canvas and a timeline as it occurs.
 
-Switchyard does not need an AI API. A deterministic **simulated model provider** does the work of each agent. Thus a demo costs nothing, and the same seed always gives the same run. Fault injection (failure rate, incorrect output, latency) shows how retries, timeouts and budgets work. A team can also use real models with its own key. The browser-facing API seals each key, and only the worker can open it. The real adapters are Anthropic and OpenAI. The OpenAI adapter has a base URL, so a team can reach a local OpenAI-compatible server.
+Switchyard does not need an AI API. A deterministic **simulated model provider** does the work of each agent. Thus a demo costs nothing, and the same seed always gives the same run. Fault injection (failure rate, incorrect output, latency) shows how retries, timeouts and budgets work. A team can also use real models with its own key. The browser-facing API seals each key, and only the worker can open it. The real adapters are Anthropic, Google Gemini and OpenAI. The OpenAI adapter also reaches each OpenAI-compatible provider, for example OpenRouter, Groq, Mistral or a local server.
 
 ## Functions
 
@@ -17,7 +17,8 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 - **Templates gallery, JSON export and a webhook trigger.** The webhook uses a workspace API key.
 - **A durable queue** with retries, a dead-letter queue and schedules. The queue is native in Postgres. The Rust worker drives it.
 - **Fault injection and seeds** that you can repeat.
-- **Real models with your own key.** Anthropic and OpenAI adapters. Set a model on the key. For OpenAI, set a base URL to reach a local OpenAI-compatible server, for example Ollama.
+- **Real models with your own key.** Anthropic, Google Gemini and OpenAI adapters. The OpenAI adapter also reaches OpenRouter, Groq, Mistral, Together AI, DeepSeek, xAI, Ollama and a custom base URL. Select the key on the agent node, and set a model name there if necessary.
+- **Agent control.** An agent node has a temperature, an output token limit, a tool turn limit, a JSON Schema for its output and a list of fallback models.
 
 ## Repository layout
 
@@ -30,7 +31,7 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 | `backend/engine-rs/` | Rust port of the engine. The worker runs it. |
 | `backend/keyvault/` | Sealed-box encryption for model keys that teams supply |
 | `backend/keyvault-rs/` | Rust port of the key vault. The worker opens sealed keys with it. |
-| `backend/providers/` | Reference model adapters (Anthropic, OpenAI). The Rust worker ports these. |
+| `backend/providers/` | Reference model adapters (Anthropic, OpenAI) in TypeScript. The adapters that run are in `backend/worker-rs/src/providers`. |
 | `backend/worker-rs/` | Long-running Rust service: polls the queue, runs the engine, starts scheduled runs |
 | `backend/integration/` | Integration tests for the API, the queue and row-level security against Postgres |
 | `shared/` | Zod schemas and event types for the frontend and the backend |
