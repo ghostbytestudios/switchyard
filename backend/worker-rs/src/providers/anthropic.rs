@@ -10,6 +10,7 @@ use switchyard_engine::{
 
 use super::http::{agent, base_url_of, pick_model, send, ByokOptions, SseReader};
 use super::json::parse_args;
+use super::names::{real_name, wire_name};
 
 const MAX_TOKENS: i64 = 4096;
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
@@ -44,7 +45,7 @@ fn to_messages(messages: &[ChatMessage]) -> Vec<Value> {
                     blocks.push(json!({ "type": "text", "text": content }));
                 }
                 for call in tool_calls {
-                    blocks.push(json!({ "type": "tool_use", "id": call.id, "name": call.name, "input": call.args }));
+                    blocks.push(json!({ "type": "tool_use", "id": call.id, "name": wire_name(&call.name), "input": call.args }));
                 }
                 json!({ "role": "assistant", "content": blocks })
             }
@@ -67,7 +68,7 @@ impl Provider for AnthropicProvider {
             .iter()
             .map(|t| {
                 json!({
-                    "name": t.name,
+                    "name": wire_name(&t.name),
                     "description": t.description,
                     "input_schema": { "type": "object", "additionalProperties": true },
                 })
@@ -163,7 +164,7 @@ impl Provider for AnthropicProvider {
                         if btype == "tool_use" && !id.is_empty() && !name.is_empty() {
                             events.push(StreamEvent::ToolCall(ToolCall {
                                 id: id.clone(),
-                                name: name.clone(),
+                                name: real_name(name, req.tools),
                                 args: parse_args(jsonbuf),
                             }));
                         }

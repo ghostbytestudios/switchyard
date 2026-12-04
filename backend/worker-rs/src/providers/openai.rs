@@ -10,6 +10,7 @@ use switchyard_engine::{
 
 use super::http::{agent, base_url_of, pick_model, send, ByokOptions, SseReader};
 use super::json::parse_args;
+use super::names::{real_name, wire_name};
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_MODEL: &str = "gpt-4o";
@@ -83,7 +84,7 @@ fn to_messages(req: &GenerateRequest) -> Vec<Value> {
                         .map(|c| json!({
                             "id": c.id,
                             "type": "function",
-                            "function": { "name": c.name, "arguments": serde_json::to_string(&c.args).unwrap() },
+                            "function": { "name": wire_name(&c.name), "arguments": serde_json::to_string(&c.args).unwrap() },
                         }))
                         .collect::<Vec<_>>());
                 }
@@ -112,7 +113,7 @@ impl Provider for OpenaiProvider {
                 json!({
                     "type": "function",
                     "function": {
-                        "name": t.name,
+                        "name": wire_name(&t.name),
                         "description": t.description,
                         "parameters": { "type": "object", "properties": {}, "additionalProperties": true },
                     },
@@ -189,7 +190,7 @@ impl Provider for OpenaiProvider {
                 let call_id = if id.is_empty() { name.clone() } else { id };
                 events.push(StreamEvent::ToolCall(ToolCall {
                     id: call_id,
-                    name,
+                    name: real_name(&name, req.tools),
                     args: parse_args(&args),
                 }));
             }

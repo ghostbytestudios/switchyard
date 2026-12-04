@@ -1,6 +1,7 @@
 mod anthropic;
 mod http;
 mod json;
+mod names;
 mod openai;
 
 use std::sync::atomic::AtomicBool;

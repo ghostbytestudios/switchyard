@@ -120,7 +120,7 @@ fn openai_stream() -> String {
     let mut body = sse(&[
         json!({ "choices": [{ "delta": { "content": "Hel" } }] }),
         json!({ "choices": [{ "delta": { "content": "lo" } }] }),
-        json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_1", "function": { "name": "kb.search", "arguments": "{\"query\":" } }] } }] }),
+        json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_1", "function": { "name": "kb_search", "arguments": "{\"query\":" } }] } }] }),
         json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "function": { "arguments": "\"login\"}" } }] } }] }),
         json!({ "choices": [], "usage": { "prompt_tokens": 12, "completion_tokens": 5 } }),
     ]);
@@ -169,7 +169,7 @@ fn a_compatible_provider_sends_the_openai_wire_format() {
         .contains("authorization: bearer gsk_test_key"));
     assert_eq!(seen[0].body["model"], "llama-3.3-70b-versatile");
     assert_eq!(seen[0].body["messages"][0]["role"], "system");
-    assert_eq!(seen[0].body["tools"][0]["function"]["name"], "kb.search");
+    assert_eq!(seen[0].body["tools"][0]["function"]["name"], "kb_search");
 }
 
 #[test]
@@ -220,4 +220,54 @@ fn a_compatible_provider_needs_a_base_url_and_a_model() {
         .unwrap()
         .to_string()
         .contains("no model name"));
+}
+
+fn anthropic_stream() -> String {
+    sse(&[
+        json!({ "type": "message_start", "message": { "usage": { "input_tokens": 9 } } }),
+        json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text" } }),
+        json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Hi" } }),
+        json!({ "type": "content_block_stop", "index": 0 }),
+        json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "tool_use", "id": "toolu_1", "name": "kb_search" } }),
+        json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "input_json_delta", "partial_json": "{\"query\":\"2fa\"}" } }),
+        json!({ "type": "content_block_stop", "index": 1 }),
+        json!({ "type": "message_delta", "usage": { "output_tokens": 4 } }),
+    ])
+}
+
+#[test]
+fn the_anthropic_adapter_sends_safe_tool_names_and_returns_the_real_names() {
+    let server = serve(vec![(200, anthropic_stream())]);
+    let provider = build(
+        "anthropic",
+        "sk-ant-test".into(),
+        "",
+        ByokOptions {
+            base_url: Some(server.url.clone()),
+        },
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    let tools = vec![ToolSpec {
+        name: "kb.search".into(),
+        description: "Search".into(),
+    }];
+    let events = generate(provider.as_ref(), &tools);
+
+    assert_eq!(text_of(&events), "Hi");
+    assert_eq!(usage_of(&events), Some((9, 4)));
+    let call = events
+        .iter()
+        .find_map(|e| match e {
+            StreamEvent::ToolCall(c) => Some(c.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(call.name, "kb.search");
+    assert_eq!(call.args, json!({ "query": "2fa" }));
+
+    let seen = server.seen.lock().unwrap();
+    assert!(seen[0].head.starts_with("POST /v1/messages "));
+    assert_eq!(seen[0].body["tools"][0]["name"], "kb_search");
+    assert_eq!(seen[0].body["system"], "be short");
 }
