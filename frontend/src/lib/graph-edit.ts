@@ -182,7 +182,7 @@ export function nextNodeId(type: NodeType, nodes: Pick<EditorNode, 'id'>[]): str
 }
 
 export function defaultNode(type: NodeType, id: string, position: XYPosition, tools: ToolOption[]): WorkflowNode {
-  const base = { id, name: `New ${kindLabel[type].toLowerCase()}`, position };
+  const base = { id, name: type === 'http' ? 'New HTTP request' : `New ${kindLabel[type].toLowerCase()}`, position };
   switch (type) {
     case 'trigger':
       return { ...base, type, config: { kind: 'manual' } };

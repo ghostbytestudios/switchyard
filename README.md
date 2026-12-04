@@ -18,6 +18,7 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 - **A durable queue** with retries, a dead-letter queue and schedules. The queue is native in Postgres. The Rust worker drives it.
 - **Fault injection and seeds** that you can repeat.
 - **Real models with your own key.** Anthropic, Google Gemini and OpenAI adapters. The OpenAI adapter also reaches OpenRouter, Groq, Mistral, Together AI, DeepSeek, xAI, Ollama and a custom base URL. Select the key on the agent node, and set a model name there if necessary.
+- **Connectors.** A connection holds a sealed secret for one API host. An HTTP request node calls an API. A custom tool lets an agent call your API. An MCP server gives its tools to agents and tool nodes. See the **Connectors** page.
 - **Agent control.** An agent node has a temperature, an output token limit, a tool turn limit, a JSON Schema for its output and a list of fallback models.
 
 ## Repository layout
