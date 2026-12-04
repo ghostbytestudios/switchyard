@@ -77,6 +77,8 @@ Schedules send jobs only while the worker runs. When the worker starts again, it
 
 The run events stream from a function for approximately 20 seconds at a time. This time is less than the Netlify function limits.
 
+Netlify scans the repository and the build output for secrets. The root `netlify.toml` tells the scan to skip the keyvault test vectors and the backend test files. These files hold example API keys and deterministic test keys, not real secrets. It also skips the `DEMO_USER_EMAIL` and `SWITCHYARD_DEMO_AUTH` keys, because their values are example values that the source files also contain. The scan still checks the real secrets, such as `DATABASE_URL`, `AUTH_SECRET` and the key vault keys.
+
 ## CI
 
 `.github/workflows/ci.yml` does these steps:

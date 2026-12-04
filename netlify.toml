@@ -4,6 +4,8 @@
 
 [build.environment]
   NODE_VERSION = "24"
+  SECRETS_SCAN_OMIT_PATHS = "backend/**/test/**,backend/**/tests/**,backend/**/vectors/**,backend/**/examples/**"
+  SECRETS_SCAN_OMIT_KEYS = "DEMO_USER_EMAIL,SWITCHYARD_DEMO_AUTH"
 
 [[plugins]]
   package = "@netlify/plugin-nextjs"
