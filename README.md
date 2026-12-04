@@ -2,7 +2,24 @@
 
 Switchyard is a multi-tenant builder for multi-agent workflows. You draw a graph of agents, tools, routers and approval steps. Then you run it, and each step shows on a canvas and a timeline as it occurs.
 
-Switchyard does not need an AI API. A deterministic **simulated model provider** does the work of each agent. Thus a demo costs nothing, and the same seed always gives the same run. Fault injection (failure rate, incorrect output, latency) shows how retries, timeouts and budgets work. A team can also use real models with its own key. The browser-facing API seals each key, and only the worker can open it. The real adapters are Anthropic, Google Gemini and OpenAI. The OpenAI adapter also reaches each OpenAI-compatible provider, for example OpenRouter, Groq, Mistral or a local server.
+Switchyard does not need an AI API. A deterministic **simulated model provider** does the work of each agent. Thus a demo costs nothing, and the same seed always gives the same run. Fault injection (failure rate, incorrect output, latency) shows how retries, timeouts and budgets work.
+
+A team can also use real models with its own key. The browser-facing API seals each key, and only the worker can open it.
+
+## Contents
+
+- [Functions](#functions)
+- [Architecture](#architecture)
+- [Repository layout](#repository-layout)
+- [Setup on your computer](#setup-on-your-computer)
+- [Environment variables](#environment-variables)
+- [Sign-in](#sign-in)
+- [Model providers](#model-providers)
+- [Tests](#tests)
+- [Pipeline](#pipeline)
+- [Hosting](#hosting)
+- [Self-hosting and on-premises](#self-hosting-and-on-premises)
+- [More information](#more-information)
 
 ## Functions
 
@@ -10,15 +27,32 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 - **Live runs** over server-sent events: node states, streamed tokens, tool calls, retries and a timeline for each node.
 - **Scheduled workflows.** A schedule node starts a run from a cron expression in a time zone.
 - **Human approval.** A run stops at an approval node and saves a snapshot. It continues when a person with the Approver role makes a decision.
-- **Reject and revise.** A loop edge from an approval node, on the rejected branch, sends the work back to an earlier node. The node runs again and the approval waits for a fresh decision, up to a revision cap. You draw the loop edge on the canvas from the rejected output back to the earlier node.
-- **Sign in** with GitHub or Google through OAuth 2. A new user gets a personal workspace. A demo fallback keeps local development simple.
+- **Reject and revise.** A loop edge from an approval node, on the rejected branch, sends the work back to an earlier node. The node runs again and the approval waits for a fresh decision, up to a revision cap.
+- **Sign-in** with GitHub, with Google or with a code that the user gets by email. A new user gets a personal workspace.
+- **Demo** at `/demo`. A visitor opens a shared demo workspace and does not need an account.
 - **Workspaces** with the owner, editor, approver and viewer roles. Postgres row-level security keeps the tenants apart. The code does not depend on `where` clauses for this.
 - **Flow state and variables.** Agents write to `$state`. Templates read `{{ $vars.company_name }}` and `{{ nodes.triage.output }}`.
 - **Templates gallery, JSON export and a webhook trigger.** The webhook uses a workspace API key.
 - **A durable queue** with retries, a dead-letter queue and schedules. The queue is native in Postgres. The Rust worker drives it.
 - **Fault injection and seeds** that you can repeat.
-- **Real models with your own key.** Anthropic, Google Gemini and OpenAI adapters. The OpenAI adapter also reaches OpenRouter, Groq, Mistral, Together AI, DeepSeek, xAI, Ollama and a custom base URL. Select the key on the agent node, and set a model name there if necessary.
+- **Real models with your own key.** Eleven provider entries, a model picker on the agent node and fallback models. See [Model providers](#model-providers).
 - **Agent control.** An agent node has a temperature, an output token limit, a tool turn limit, a JSON Schema for its output and a list of fallback models.
+- **Privacy policy and terms of service** pages at `/privacy` and `/terms`. The sign-in page and the demo page link to them.
+- **A responsive layout** that you can use on a phone.
+
+## Architecture
+
+Switchyard has three parts:
+
+| Part | Technology | Function |
+| --- | --- | --- |
+| Web and API | Next.js | Shows the pages and the canvas. The route handlers are a thin API. The web tier seals model keys with the public key. |
+| Worker | Rust service | Polls the queue, runs the engine, calls the model providers and starts the scheduled runs. Only the worker has the private key. |
+| Database | Postgres | Holds the workspaces, the workflows, the runs, the job queue and the schedules. Row-level security isolates each workspace. |
+
+The engine, the worker and the key vault that run in production are Rust crates. The TypeScript engine in `backend/engine/` is the reference. Test vectors compare the two engines.
+
+For the full description, see [docs/architecture.md](docs/architecture.md).
 
 ## Repository layout
 
@@ -34,48 +68,140 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 | `backend/providers/` | Reference model adapters (Anthropic, OpenAI) in TypeScript. The adapters that run are in `backend/worker-rs/src/providers`. |
 | `backend/worker-rs/` | Long-running Rust service: polls the queue, runs the engine, starts scheduled runs |
 | `backend/integration/` | Integration tests for the API, the queue and row-level security against Postgres |
-| `shared/` | Zod schemas and event types for the frontend and the backend |
+| `shared/` | Zod schemas, event types and the model provider catalog for the frontend and the backend |
 | `e2e/` | Browser tests with Playwright against the web app, the worker and Postgres |
 | `infra/` | SQL migrations, Docker Compose for local Postgres, Render blueprint |
+| `.github/` | The CI, merge and deploy workflows, the pipeline configuration and the pipeline scripts |
 | `docs/` | Architecture, deployment, design and decision records |
 
-## Run it on your computer
+## Setup on your computer
 
 You must have Node 22.12 or later, Docker, and the Rust toolchain (`rustup`).
 
-```bash
-npm install
-```
+1. Install the packages:
 
-```bash
-cp .env.example .env && npm run keys:generate
-```
+   ```bash
+   npm install
+   ```
 
-Put the two keys from the output into `.env`. Then run:
+2. Make the environment file and a key pair:
 
-```bash
-npm run db:up && npm run db:migrate && npm run db:seed
-```
+   ```bash
+   cp .env.example .env && npm run keys:generate
+   ```
 
-`db:migrate` applies the SQL migrations. The migrations make the job queue and the schedules table.
+3. Put the two keys from the output into `.env` as `KEYVAULT_PUBLIC_KEY` and `KEYVAULT_PRIVATE_KEY`.
 
-Start the worker and the web app in two terminals. The worker reads `DATABASE_URL` and `KEYVAULT_PRIVATE_KEY` from the environment, so load `.env` first:
+4. Make a secret for `AUTH_SECRET` and put it into `.env`:
 
-```bash
-env $(grep -v '^#' .env | xargs) cargo run --manifest-path backend/worker-rs/Cargo.toml
-```
+   ```bash
+   openssl rand -base64 32
+   ```
 
-```bash
-npm run dev
-```
+5. Start Postgres, apply the migrations and add the demo data:
 
-1. Open http://localhost:3000.
+   ```bash
+   npm run db:up && npm run db:migrate && npm run db:seed
+   ```
+
+   `db:migrate` applies the SQL migrations in `infra/db/migrations/`. The migrations make the job queue, the schedules table and the other tables.
+
+6. Start the worker in one terminal. The worker reads its variables from the environment, so load `.env` first:
+
+   ```bash
+   env $(grep -v '^#' .env | xargs) cargo run --manifest-path backend/worker-rs/Cargo.toml
+   ```
+
+7. Start the web app in a second terminal:
+
+   ```bash
+   npm run dev
+   ```
+
+### Do a first run
+
+1. Open http://localhost:3000/demo and click **Enter the demo**.
 2. Select **Support ticket triage**.
 3. Click **Run workflow**. The run stops at **Lead approves reply**.
 4. Click **Reject**. The writer revises the draft, and the run stops for approval again.
 5. Click **Approve**. The run finishes.
 
 To see a scheduled workflow, click **Use template** on **Daily incident digest**. The schedule node shows "Weekdays at 09:00, UTC". The worker starts each run.
+
+## Environment variables
+
+`.env.example` has the variables for local development. Do not commit `.env`. For the values and the hosted setup, see [docs/deployment.md](docs/deployment.md).
+
+### Application
+
+| Variable | Used by | Necessary | Purpose |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | Web, worker | Yes | The Postgres connection string |
+| `KEYVAULT_PUBLIC_KEY` | Web | Yes | Seals the model keys |
+| `KEYVAULT_PRIVATE_KEY` | Worker | Yes | Opens the sealed model keys |
+| `WORKER_URL` | Web | Yes | The address of the worker |
+| `AUTH_SECRET` | Web | Yes | The secret for Auth.js sessions |
+| `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | Web | No | Sign-in with GitHub |
+| `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Web | No | Sign-in with Google |
+| `AUTH_RESEND_KEY` | Web | No | Sign-in with an email code through Resend |
+| `EMAIL_FROM` | Web | No | The from address of the sign-in email |
+| `AUTH_ALLOWED_EMAILS` | Web | No | A list of the emails that can sign in |
+| `SWITCHYARD_DEMO_AUTH` | Web | No | Makes the demo available at `/demo` |
+| `DEMO_USER_EMAIL` | Web | No | The user of the demo workspace |
+| `DATABASE_POOL_MAX` | Web | No | The maximum number of database connections |
+| `WORKER_CONCURRENCY` | Worker | No | The number of runs at the same time |
+| `WORKER_FLUSH_MS` | Worker | No | The interval between writes of run events |
+| `PORT` | Worker | No | The port of the worker |
+
+Do not give `KEYVAULT_PRIVATE_KEY` to the web tier.
+
+### Deploy pipeline secrets
+
+Set these secrets in the GitHub repository settings. A deploy step runs only when its secrets are set.
+
+| Secret | Used by |
+| --- | --- |
+| `NEON_DATABASE_URL` | Migrations |
+| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | Web deploy, rollback |
+| `RENDER_API_KEY`, `RENDER_SERVICE_ID` | Worker deploy, rollback |
+
+## Sign-in
+
+Switchyard signs in users with Auth.js. You can turn on more than one method at the same time. The sign-in page shows only the methods that you set.
+
+- **GitHub or Google.** Set `AUTH_SECRET`. Then set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`, or `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`, or both.
+- **Email code.** Set `AUTH_SECRET` and `AUTH_RESEND_KEY`. The user gets a 6-digit code by email and types it on the sign-in page. Set `EMAIL_FROM` to an address that Resend verified.
+- **Demo.** Set `SWITCHYARD_DEMO_AUTH=1`. Visitors open the shared demo workspace at `/demo`. The demo runs next to real sign-in. Leave the variable empty to turn the demo off.
+
+A new user gets a personal workspace with the owner role. Set `AUTH_ALLOWED_EMAILS` to a comma list to limit who can sign in.
+
+Sign-in is for users only. It is separate from the model keys that a team supplies.
+
+See [ADR 0009](docs/decisions/0009-oauth-sign-in.md) and the [sign-in section of the deployment guide](docs/deployment.md#sign-in).
+
+## Model providers
+
+The simulated provider is the default and needs no key. To use a real model, add a key on the **Keys** page. Then select the key on the agent node and select a model in the model picker.
+
+The provider catalog is in `shared/src/model-providers.ts`. It has these entries:
+
+| Provider | Adapter in the worker |
+| --- | --- |
+| Anthropic | Anthropic |
+| Google Gemini | Gemini |
+| OpenAI | OpenAI |
+| OpenRouter | OpenAI |
+| Groq | OpenAI |
+| Mistral | OpenAI |
+| Together AI | OpenAI |
+| DeepSeek | OpenAI |
+| xAI | OpenAI |
+| Ollama | OpenAI |
+| Custom (OpenAI-compatible base URL) | OpenAI |
+
+An agent node can have a list of fallback models. If a model call fails, the engine tries the subsequent model in the list. The retry policy of the node applies to the full list.
+
+A new OpenAI-compatible provider needs one catalog entry. See [ADR 0013](docs/decisions/0013-open-model-providers.md).
 
 ## Tests
 
@@ -105,24 +231,75 @@ npm run build && npm run e2e
 
 Playwright starts the worker and the web app if they do not run. The tests need `DATABASE_URL` and the key vault keys in `.env` or in the environment.
 
-## Free hosting
+## Pipeline
 
-Netlify (web and API), Render free web service (worker), Neon (Postgres). See [docs/deployment.md](docs/deployment.md).
+Three GitHub Actions workflows move a change from a pull request to production. `.github/pipeline.json` has the configuration. `.github/scripts/pipeline/` has the scripts and their tests.
+
+```
+pull request -> CI -> gate -> merge -> deploy -> smoke test
+```
+
+### 1. CI (`ci.yml`)
+
+CI runs on each pull request and on each push to `main`.
+
+- **Path routing.** The **changes** job reads the changed files and selects the lanes to run. The lanes are `node`, `rust`, `worker`, `schema`, `e2e` and `pipeline`. A lane that is not selected does not run.
+- A change in `docs/`, in `.claude/` or in a `.md` file starts no lane.
+- A change in `.github/`, or a file that no lane knows, starts all the lanes. A run on `main` starts all the lanes.
+- **Browser tests.** The `e2e` lane builds the worker and the web app and runs the Playwright tests against a Postgres service container.
+- **Gate.** The **gate** job passes only when each selected job passes. The branch protection for `main` uses `gate` as the one required check.
+
+### 2. Merge (`merge.yml`)
+
+The merge workflow runs after each CI run. It examines each open pull request against `main`.
+
+| Condition | Action |
+| --- | --- |
+| CI failed, or the branch has a merge conflict | Adds the `needs-rework` label and a comment |
+| CI passed and the pull request changes a protected path | Adds the `needs-approval` label. The owner examines the change and merges it. |
+| CI passed and the branch is behind `main` | Merges `main` into the branch and starts CI again |
+| CI passed and the branch is up to date | Merges the pull request with a squash merge |
+
+The protected paths are `.github/`, the database migrations, the key vault packages and the sign-in code.
+
+The pipeline does not merge a draft pull request, a pull request with the `hold` label or a pull request from a fork.
+
+### 3. Deploy (`deploy.yml`)
+
+The deploy workflow runs after each change to `main`. It does these steps in sequence:
+
+1. **Migrations.** Applies the SQL migrations to the production database.
+2. **Worker.** Waits for the Render deploy of the commit, or starts it if a worker path changed.
+3. **Web.** Waits for the Netlify deploy of the commit and publishes it if necessary.
+4. **Smoke test.** Requests `/login` and `/demo` on the live site and `/health` on the worker.
+5. **Rollback.** If a step fails, the pipeline publishes the previous Netlify deploy, rolls the worker back to the previous Render deploy and opens an issue with the `deploy-failed` label.
+
+The pipeline does not roll back migrations. Write each migration so that the previous version of the code can use the new schema.
+
+For the full rules, the branch protection settings and the secrets, see [docs/deployment.md](docs/deployment.md#ci).
+
+## Hosting
+
+The hosted setup uses free tiers:
+
+| Part | Service |
+| --- | --- |
+| Web and API | Netlify. The configuration is in `netlify.toml`. |
+| Worker | Render, free web service. The blueprint is in `infra/render/render.yaml`. |
+| Database | Neon Postgres |
+
+A free Render service stops when it gets no requests. The builder starts the worker again when you open it, and the jobs stay in Postgres until the worker runs.
+
+For the procedure, see [docs/deployment.md](docs/deployment.md).
+
+## Self-hosting and on-premises
+
+A guide for self-hosted and on-premises installation is in work. Until it is available, use [Setup on your computer](#setup-on-your-computer) as the start point. The web app, the worker and Postgres do not depend on Netlify, Render or Neon.
 
 ## More information
 
 - [Architecture](docs/architecture.md)
+- [Deployment](docs/deployment.md)
 - [Design direction](docs/design.md)
 - [What we took from Flowise](docs/flowise-inspiration.md)
 - [Decision records](docs/decisions/)
-
-## Sign in
-
-Switchyard signs in users with Auth.js and OAuth. See [ADR 0009](docs/decisions/0009-oauth-sign-in.md).
-
-- **Production.** Set `AUTH_SECRET`. Then set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`, or `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`, or both. The sign-in page shows a button for each provider you set. A new user gets a personal workspace with the owner role. Set `AUTH_ALLOWED_EMAILS` to a comma list to limit who can sign in.
-- **Local development.** The example environment sets `SWITCHYARD_DEMO_AUTH=1`. The app then acts as `DEMO_USER_EMAIL` and the sign-in page shows a demo button. You do not need provider keys for the demo. OAuth is for user sign-in only. It is separate from the bring-your-own-key for AI providers.
-
-## Not built yet
-
-The roadmap items are built. The canvas, the engine, real model keys and reject-and-revise loops all work.
