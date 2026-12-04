@@ -34,6 +34,7 @@ Switchyard does not need an AI API. A deterministic **simulated model provider**
 | `backend/worker-rs/` | Long-running Rust service: polls the queue, runs the engine, starts scheduled runs |
 | `backend/integration/` | Integration tests for the API, the queue and row-level security against Postgres |
 | `shared/` | Zod schemas and event types for the frontend and the backend |
+| `e2e/` | Browser tests with Playwright against the web app, the worker and Postgres |
 | `infra/` | SQL migrations, Docker Compose for local Postgres, Render blueprint |
 | `docs/` | Architecture, deployment, design and decision records |
 
@@ -88,6 +89,20 @@ The Rust crates have their own tests. Run them with `cargo test` in each crate. 
 ```bash
 DATABASE_URL=... cargo test --manifest-path backend/worker-rs/Cargo.toml -- --test-threads=1
 ```
+
+### Browser tests
+
+The browser tests in `e2e/` use Playwright. They open the demo, run the triage workflow through a rejection and an approval, and save a new version of a workflow. They use the local Postgres, the worker and the web app.
+
+```bash
+npx playwright install chromium
+```
+
+```bash
+npm run build && npm run e2e
+```
+
+Playwright starts the worker and the web app if they do not run. The tests need `DATABASE_URL` and the key vault keys in `.env` or in the environment.
 
 ## Free hosting
 
