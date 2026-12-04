@@ -1,14 +1,15 @@
 'use client';
 
 import { useId, useMemo, type ReactNode } from 'react';
-import type { NodeOf, WorkflowNode } from '@switchyard/shared';
+import { modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
 import { describeCron } from '@/lib/cron';
-import { kindLabel, type ToolOption } from '@/lib/graph-edit';
+import { kindLabel, type ModelOption, type ToolOption } from '@/lib/graph-edit';
 import { NodeIcon } from '../icons';
 
 type Props = {
   node: WorkflowNode;
   tools: ToolOption[];
+  models: ModelOption[];
   canEdit: boolean;
   onChange: (next: WorkflowNode) => void;
   onDelete: () => void;
@@ -185,21 +186,77 @@ function RouterFields({ node, set }: { node: NodeOf<'router'>; set: (c: NodeOf<'
   );
 }
 
-function AgentFields({ node, tools, set }: { node: NodeOf<'agent'>; tools: ToolOption[]; set: (c: NodeOf<'agent'>['config']) => void }) {
-  const c = node.config;
+function modelLabel(m: ModelOption) {
+  return `${m.label} (${modelProvider(m.provider)?.name ?? m.provider})`;
+}
+
+function ModelFields({ model, modelName, models, onChange }: { model: string; modelName: string; models: ModelOption[]; onChange: (next: { model: string; modelName: string }) => void }) {
+  const selected = models.find((m) => m.id === model);
+  const missing = model !== 'simulated' && !selected;
+  const fallbackName = selected?.model ?? modelProvider(selected?.provider ?? '')?.defaultModel ?? '';
   return (
     <>
-      <Field label="Persona" hint="The simulated model answers in the style of this persona.">
+      <Field
+        label="Model"
+        hint={
+          missing ? (
+            'This model key is not in the workspace. Select a different model.'
+          ) : models.length === 0 ? (
+            <>
+              Add a key on the <a href="/keys">Model keys</a> page to use a real model.
+            </>
+          ) : undefined
+        }
+      >
         {(id) => (
-          <select id={id} value={c.persona} onChange={(e) => set({ ...c, persona: e.target.value as typeof c.persona })}>
-            {personas.map((p) => (
-              <option key={p} value={p}>
-                {p}
+          <select id={id} value={model} onChange={(e) => onChange({ model: e.target.value, modelName: '' })}>
+            <option value="simulated">Simulated (no key, no cost)</option>
+            {missing && <option value={model}>Unknown key</option>}
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {modelLabel(m)}
               </option>
             ))}
           </select>
         )}
       </Field>
+      {model !== 'simulated' && (
+        <Field label="Model name" hint={fallbackName ? `Keep this field empty to use ${fallbackName}.` : 'The model id that the provider gives.'}>
+          {(id) => (
+            <input
+              id={id}
+              type="text"
+              className="mono-input"
+              value={modelName}
+              maxLength={200}
+              placeholder={fallbackName || modelProvider(selected?.provider ?? '')?.modelHint}
+              onChange={(e) => onChange({ model, modelName: e.target.value })}
+            />
+          )}
+        </Field>
+      )}
+    </>
+  );
+}
+
+function AgentFields({ node, tools, models, set }: { node: NodeOf<'agent'>; tools: ToolOption[]; models: ModelOption[]; set: (c: NodeOf<'agent'>['config']) => void }) {
+  const c = node.config;
+  return (
+    <>
+      <ModelFields model={c.model} modelName={c.modelName ?? ''} models={models} onChange={(next) => set({ ...c, model: next.model, modelName: next.modelName || undefined })} />
+      {c.model === 'simulated' && (
+        <Field label="Persona" hint="The simulated model answers in the style of this persona.">
+          {(id) => (
+            <select id={id} value={c.persona} onChange={(e) => set({ ...c, persona: e.target.value as typeof c.persona })}>
+              {personas.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      )}
       <Field label="Instructions">
         {(id) => <textarea id={id} rows={3} value={c.instructions} onChange={(e) => set({ ...c, instructions: e.target.value })} />}
       </Field>
@@ -252,7 +309,7 @@ function ToolFields({ node, tools, set }: { node: NodeOf<'tool'>; tools: ToolOpt
   );
 }
 
-function ConfigFields({ node, tools, onChange }: { node: WorkflowNode; tools: ToolOption[]; onChange: (n: WorkflowNode) => void }) {
+function ConfigFields({ node, tools, models, onChange }: { node: WorkflowNode; tools: ToolOption[]; models: ModelOption[]; onChange: (n: WorkflowNode) => void }) {
   switch (node.type) {
     case 'trigger':
       return (
@@ -268,7 +325,7 @@ function ConfigFields({ node, tools, onChange }: { node: WorkflowNode; tools: To
     case 'schedule':
       return <ScheduleFields node={node} set={(config) => onChange({ ...node, config })} />;
     case 'agent':
-      return <AgentFields node={node} tools={tools} set={(config) => onChange({ ...node, config })} />;
+      return <AgentFields node={node} tools={tools} models={models} set={(config) => onChange({ ...node, config })} />;
     case 'tool':
       return <ToolFields node={node} tools={tools} set={(config) => onChange({ ...node, config })} />;
     case 'router':
@@ -320,7 +377,7 @@ function ConfigFields({ node, tools, onChange }: { node: WorkflowNode; tools: To
   }
 }
 
-export function NodeSettings({ node, tools, canEdit, onChange, onDelete }: Props) {
+export function NodeSettings({ node, tools, models, canEdit, onChange, onDelete }: Props) {
   return (
     <form className="node-settings" onSubmit={(e) => e.preventDefault()} aria-label={`${node.name} settings`}>
       <div className="node-settings-head">
@@ -334,7 +391,7 @@ export function NodeSettings({ node, tools, canEdit, onChange, onDelete }: Props
             {(id) => <input id={id} type="text" value={node.name} maxLength={80} onChange={(e) => onChange({ ...node, name: e.target.value })} />}
           </Field>
         )}
-        <ConfigFields node={node} tools={tools} onChange={onChange} />
+        <ConfigFields node={node} tools={tools} models={models} onChange={onChange} />
         <div>
           <button type="button" className="btn btn-sm btn-danger" onClick={onDelete}>
             Delete node

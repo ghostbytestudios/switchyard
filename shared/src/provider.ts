@@ -12,6 +12,7 @@ export type GenerateRequest = {
   system: string;
   messages: ChatMessage[];
   tools: ToolSpec[];
+  model?: string;
   seed?: number;
   signal?: AbortSignal;
 };

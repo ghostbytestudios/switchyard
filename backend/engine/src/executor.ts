@@ -210,6 +210,7 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
         system: resolveString(config.instructions, scope()),
         messages,
         tools,
+        model: config.modelName || undefined,
         seed: deriveSeed(opts.seed, node.id, attempt, turn, ...(revision > 0 ? [revision] : [])),
         signal,
       })) {

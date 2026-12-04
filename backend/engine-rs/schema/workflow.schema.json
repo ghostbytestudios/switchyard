@@ -228,6 +228,10 @@
                     "default": "simulated",
                     "type": "string"
                   },
+                  "modelName": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
                   "writeState": {
                     "default": {},
                     "type": "object",

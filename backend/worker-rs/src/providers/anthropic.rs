@@ -8,7 +8,7 @@ use switchyard_engine::{
     ChatMessage, GenerateRequest, Provider, RetryableErr, StreamEvent, ToolCall,
 };
 
-use super::http::{agent, base_url_of, pick_model, send, ByokOptions, SseReader};
+use super::http::{agent, base_url_of, model_of, pick_model, send, ByokOptions, SseReader};
 use super::json::parse_args;
 use super::names::{real_name, wire_name};
 
@@ -75,7 +75,7 @@ impl Provider for AnthropicProvider {
             })
             .collect();
         let mut body = json!({
-            "model": self.model,
+            "model": model_of(req.model, &self.model),
             "max_tokens": MAX_TOKENS,
             "messages": to_messages(req.messages),
             "stream": true,

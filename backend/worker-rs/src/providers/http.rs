@@ -24,6 +24,15 @@ pub fn pick_model(model: &str, fallback: &str) -> String {
     }
 }
 
+pub fn model_of<'a>(requested: &'a str, fallback: &'a str) -> &'a str {
+    let trimmed = requested.trim();
+    if trimmed.is_empty() {
+        fallback
+    } else {
+        trimmed
+    }
+}
+
 pub fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))

@@ -96,6 +96,7 @@ fn generate_with(
                 system: "be short".into(),
                 messages,
                 tools,
+                model: "",
                 seed: 1,
             },
             &chaos(),
@@ -367,4 +368,38 @@ fn the_gemini_adapter_calls_a_tool_and_returns_the_thought_signature() {
         tool_turn["parts"][0]["functionResponse"]["response"],
         json!({ "results": [] })
     );
+}
+
+#[test]
+fn the_model_name_of_the_request_replaces_the_model_of_the_key() {
+    let server = serve(vec![(200, openai_stream())]);
+    let provider = build(
+        "openrouter",
+        "sk-or-test".into(),
+        "key-model",
+        ByokOptions {
+            base_url: Some(server.url.clone()),
+        },
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    let messages = vec![ChatMessage::User {
+        content: "hello".into(),
+    }];
+    provider
+        .generate(
+            &GenerateRequest {
+                persona: "generic",
+                system: String::new(),
+                messages: &messages,
+                tools: &[],
+                model: " node-model ",
+                seed: 1,
+            },
+            &chaos(),
+        )
+        .map_err(|e| e.message)
+        .unwrap();
+    let seen = server.seen.lock().unwrap();
+    assert_eq!(seen[0].body["model"], "node-model");
 }

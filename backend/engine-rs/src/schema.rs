@@ -9,6 +9,11 @@
 pub struct AgentConfig {
     pub instructions: ::std::string::String,
     pub model: ::std::string::String,
+    #[serde(
+        rename = "modelName",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub model_name: ::std::option::Option<AgentConfigModelName>,
     pub persona: AgentConfigPersona,
     pub prompt: ::std::string::String,
     pub retries: i64,
@@ -17,6 +22,55 @@ pub struct AgentConfig {
     pub tools: ::std::vec::Vec<::std::string::String>,
     #[serde(rename = "writeState")]
     pub write_state: indexmap::IndexMap<::std::string::String, ::std::string::String>,
+}
+#[doc = "`AgentConfigModelName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AgentConfigModelName(::std::string::String);
+impl ::std::ops::Deref for AgentConfigModelName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AgentConfigModelName> for ::std::string::String {
+    fn from(value: AgentConfigModelName) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AgentConfigModelName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for AgentConfigModelName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 200usize {
+            return Err("longer than 200 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for AgentConfigModelName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AgentConfigModelName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`AgentConfigPersona`"]
 #[derive(

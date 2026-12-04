@@ -33,6 +33,7 @@ export const agentNode = z.object({
     prompt: z.string().default('{{ $input.text }}'),
     tools: z.array(z.string()).default([]),
     model: z.string().default('simulated'),
+    modelName: z.string().trim().max(200).optional(),
     writeState: stateWrites,
   }),
 });

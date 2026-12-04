@@ -46,6 +46,7 @@ pub struct GenerateRequest<'a> {
     pub system: String,
     pub messages: &'a [ChatMessage],
     pub tools: &'a [ToolSpec],
+    pub model: &'a str,
     pub seed: u32,
 }
 

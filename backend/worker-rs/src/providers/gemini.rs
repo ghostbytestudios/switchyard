@@ -8,7 +8,7 @@ use switchyard_engine::{
     ChatMessage, GenerateRequest, Provider, RetryableErr, StreamEvent, ToolCall,
 };
 
-use super::http::{agent, base_url_of, send, ByokOptions, SseReader};
+use super::http::{agent, base_url_of, model_of, send, ByokOptions, SseReader};
 use super::names::{real_name, wire_name};
 
 const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
@@ -119,7 +119,8 @@ impl Provider for GeminiProvider {
         let request = agent()
             .post(&format!(
                 "{}/v1beta/models/{}:streamGenerateContent?alt=sse",
-                self.base_url, self.model
+                self.base_url,
+                model_of(req.model, &self.model).trim_start_matches("models/")
             ))
             .set("content-type", "application/json")
             .set("x-goog-api-key", &self.api_key);

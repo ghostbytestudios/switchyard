@@ -644,6 +644,7 @@ impl Engine<'_> {
                 system: system.clone(),
                 messages: &messages,
                 tools: &specs,
+                model: config.model_name.as_ref().map(|m| m.as_str()).unwrap_or(""),
                 seed: gen_seed,
             };
             let events = {
