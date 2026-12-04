@@ -1,28 +1,23 @@
 services:
   - type: web
     name: switchyard-worker
-    runtime: node
+    runtime: rust
     plan: free
     region: oregon
-    buildCommand: npm ci --include=dev
-    startCommand: npm start --workspace @switchyard/worker
+    rootDir: backend/worker-rs
+    buildCommand: cargo build --release --locked
+    startCommand: ./target/release/switchyard-worker
     healthCheckPath: /health
     autoDeploy: true
     buildFilter:
       paths:
-        - backend/**
-        - shared/**
-        - package-lock.json
+        - backend/engine-rs/**
+        - backend/keyvault-rs/**
+        - backend/worker-rs/**
     envVars:
-      - key: NODE_VERSION
-        value: "24"
       - key: WORKER_CONCURRENCY
         value: "4"
-      - key: DATABASE_POOL_MAX
-        value: "5"
       - key: DATABASE_URL
-        sync: false
-      - key: KEYVAULT_PUBLIC_KEY
         sync: false
       - key: KEYVAULT_PRIVATE_KEY
         sync: false

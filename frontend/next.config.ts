@@ -6,7 +6,7 @@ if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 const config: NextConfig = {
   transpilePackages: ['@switchyard/api', '@switchyard/db', '@switchyard/engine', '@switchyard/keyvault', '@switchyard/shared'],
-  serverExternalPackages: ['pg', 'pg-boss'],
+  serverExternalPackages: ['pg', 'cron-parser'],
 };
 
 export default config;

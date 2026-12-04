@@ -1,25 +1,19 @@
 {
-  "name": "@switchyard/worker",
+  "name": "@switchyard/integration",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
-    "start": "tsx src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run",
-    "bench": "tsx --env-file-if-exists=../../.env bench/run-latency.ts"
+    "test": "vitest run"
   },
   "dependencies": {
     "@switchyard/api": "*",
     "@switchyard/db": "*",
     "@switchyard/engine": "*",
     "@switchyard/keyvault": "*",
-    "@switchyard/providers": "*",
     "@switchyard/shared": "*",
-    "drizzle-orm": "^0.45.4",
-    "pg-boss": "^12.40.1",
-    "tsx": "^4.23.15"
+    "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

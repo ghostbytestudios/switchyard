@@ -1,0 +1,369 @@
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Instant;
+
+use anyhow::{anyhow, Result};
+use indexmap::IndexMap;
+use serde_json::{json, Value};
+use switchyard_engine::executor::{ApprovalDecision, Limits};
+use switchyard_engine::{
+    execute_run_with, ExecuteOptions, Hooks, ProviderMap, RunResult, WorkflowGraph,
+};
+use switchyard_keyvault::{load_private_key, open, SealedSecret};
+use tokio::sync::mpsc;
+
+use crate::db::{begin_tenant, Db};
+use crate::events::{merge_tokens, redact_event};
+use crate::providers::{build, ByokOptions};
+use crate::snapshot;
+
+struct Loaded {
+    input: Value,
+    seed: i64,
+    chaos: Value,
+    snapshot: Option<Value>,
+    graph: Value,
+    approvals: IndexMap<String, ApprovalDecision>,
+    vars: Value,
+    last_seq: i32,
+}
+
+pub async fn process_run(
+    db: &Db,
+    private_key: Option<&str>,
+    flush_ms: u64,
+    tenant_id: &str,
+    run_id: &str,
+    cancel: Arc<AtomicBool>,
+) -> Result<Option<String>> {
+    let Some(loaded) = load(db, tenant_id, run_id).await? else {
+        return Ok(None);
+    };
+
+    let graph: WorkflowGraph = serde_json::from_value(loaded.graph.clone())
+        .map_err(|e| anyhow!("the workflow graph does not parse: {e}"))?;
+    let chaos = serde_json::from_value(loaded.chaos.clone())
+        .or_else(|_| {
+            serde_json::from_str(r#"{"failureRate":0,"malformedRate":0,"latencyMs":[0,0]}"#)
+        })
+        .map_err(|e| anyhow!("run chaos settings do not parse: {e}"))?;
+    let snapshot = loaded.snapshot.as_ref().and_then(snapshot::from_json);
+    let providers = build_providers(db, private_key, tenant_id, &graph, cancel.clone()).await?;
+
+    let (event_tx, event_rx) = mpsc::unbounded_channel::<Value>();
+    let flusher = {
+        let db = db.clone();
+        let tenant_id = tenant_id.to_string();
+        let run_id = run_id.to_string();
+        tokio::spawn(async move {
+            flush_events(
+                &db,
+                &tenant_id,
+                &run_id,
+                loaded.last_seq,
+                flush_ms,
+                event_rx,
+            )
+            .await
+        })
+    };
+
+    let input = loaded.input;
+    let vars = loaded.vars;
+    let seed = loaded.seed;
+    let result: RunResult = tokio::task::spawn_blocking(move || {
+        let start = Instant::now();
+        let mut sink = |event: &Value| {
+            let mut copy = event.clone();
+            copy["t"] = json!(start.elapsed().as_millis() as i64);
+            let _ = event_tx.send(copy);
+        };
+        execute_run_with(
+            ExecuteOptions {
+                graph: &graph,
+                input,
+                vars,
+                snapshot,
+                approvals: loaded.approvals,
+                seed,
+                chaos,
+                limits: Limits::default(),
+            },
+            Hooks {
+                providers,
+                on_event: Some(&mut sink),
+                cancel: Some(cancel),
+            },
+        )
+    })
+    .await?
+    .map_err(|e| anyhow!("graph error: {e}"))?;
+
+    let next_seq = flusher.await??;
+
+    if result.status == "cancelled" {
+        let event = json!({ "type": "run.completed", "status": "cancelled", "t": 0 });
+        write_events(db, tenant_id, run_id, next_seq, &[event]).await?;
+        return Ok(Some("cancelled".to_string()));
+    }
+
+    finalize(db, tenant_id, run_id, &result).await?;
+    Ok(Some(result.status))
+}
+
+async fn load(db: &Db, tenant_id: &str, run_id: &str) -> Result<Option<Loaded>> {
+    let mut client = db.client().await?;
+    let tx = begin_tenant(&mut client, tenant_id).await?;
+
+    let Some(run) = tx
+        .query_opt(
+            "select status, input, seed, chaos, snapshot, version_id::text, started_at \
+             from runs where id = $1::text::uuid",
+            &[&run_id],
+        )
+        .await?
+    else {
+        tx.rollback().await.ok();
+        return Ok(None);
+    };
+    let status: String = run.get("status");
+    if status == "cancelled" || status == "succeeded" {
+        tx.rollback().await.ok();
+        return Ok(None);
+    }
+    let version_id: String = run.get("version_id");
+    let graph_row = tx
+        .query_one(
+            "select graph from workflow_versions where id = $1::text::uuid",
+            &[&version_id],
+        )
+        .await?;
+    let approval_rows = tx
+        .query(
+            "select node_id, iteration, decision, comment from approvals where run_id = $1::text::uuid order by iteration",
+            &[&run_id],
+        )
+        .await?;
+    let var_rows = tx.query("select key, value from variables", &[]).await?;
+    let seq_row = tx
+        .query_one(
+            "select coalesce(max(seq), 0)::int as last_seq from run_events where run_id = $1::text::uuid",
+            &[&run_id],
+        )
+        .await?;
+    tx.execute(
+        "update runs set status = 'running', started_at = coalesce(started_at, now()) where id = $1::text::uuid",
+        &[&run_id],
+    )
+    .await?;
+    tx.commit().await?;
+
+    let mut approvals: IndexMap<String, ApprovalDecision> = IndexMap::new();
+    for row in &approval_rows {
+        let node_id: String = row.get("node_id");
+        let iteration: i32 = row.get("iteration");
+        let decision: String = row.get("decision");
+        let comment: Option<String> = row.get("comment");
+        let keep = approvals
+            .get(&node_id)
+            .map(|d| d.iteration.unwrap_or(0) < iteration as i64)
+            .unwrap_or(true);
+        if keep {
+            approvals.insert(
+                node_id,
+                ApprovalDecision {
+                    decision,
+                    comment,
+                    by: None,
+                    iteration: Some(iteration as i64),
+                },
+            );
+        }
+    }
+
+    let mut vars = serde_json::Map::new();
+    for row in &var_rows {
+        let key: String = row.get("key");
+        let value: String = row.get("value");
+        vars.insert(key, Value::String(value));
+    }
+
+    Ok(Some(Loaded {
+        input: run.get("input"),
+        seed: run.get::<_, i32>("seed") as i64,
+        chaos: run.get("chaos"),
+        snapshot: run.get("snapshot"),
+        graph: graph_row.get("graph"),
+        approvals,
+        vars: Value::Object(vars),
+        last_seq: seq_row.get("last_seq"),
+    }))
+}
+
+async fn build_providers(
+    db: &Db,
+    private_key: Option<&str>,
+    tenant_id: &str,
+    graph: &WorkflowGraph,
+    cancel: Arc<AtomicBool>,
+) -> Result<ProviderMap> {
+    let graph_value = serde_json::to_value(graph)?;
+    let mut wanted = std::collections::HashSet::new();
+    if let Some(nodes) = graph_value.get("nodes").and_then(Value::as_array) {
+        for node in nodes {
+            if node.get("type").and_then(Value::as_str) == Some("agent") {
+                if let Some(model) = node.pointer("/config/model").and_then(Value::as_str) {
+                    if model != "simulated" {
+                        wanted.insert(model.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let mut providers = ProviderMap::new();
+    if wanted.is_empty() {
+        return Ok(providers);
+    }
+    let private_key =
+        private_key.ok_or_else(|| anyhow!("KEYVAULT_PRIVATE_KEY is not set on the worker."))?;
+    let key = load_private_key(private_key)
+        .map_err(|e| anyhow!("the worker private key does not load: {e}"))?;
+
+    let mut client = db.client().await?;
+    let tx = begin_tenant(&mut client, tenant_id).await?;
+    let rows = tx
+        .query(
+            "select id::text, provider, model, base_url, sealed from provider_keys",
+            &[],
+        )
+        .await?;
+    tx.rollback().await.ok();
+
+    for row in rows {
+        let id: String = row.get("id");
+        if !wanted.contains(&id) {
+            continue;
+        }
+        let provider: String = row.get("provider");
+        let model: Option<String> = row.get("model");
+        let base_url: Option<String> = row.get("base_url");
+        let sealed_value: Value = row.get("sealed");
+        let sealed: SealedSecret = serde_json::from_value(sealed_value)
+            .map_err(|e| anyhow!("a stored key is not in the sealed format: {e}"))?;
+        let api_key = open(&sealed, &key, tenant_id)
+            .map_err(|e| anyhow!("a stored key did not open: {e}"))?;
+        let adapter = build(
+            &provider,
+            api_key,
+            model.as_deref().unwrap_or(""),
+            ByokOptions { base_url },
+            cancel.clone(),
+        )?;
+        providers.insert(id, adapter);
+    }
+    Ok(providers)
+}
+
+async fn flush_events(
+    db: &Db,
+    tenant_id: &str,
+    run_id: &str,
+    start_seq: i32,
+    flush_ms: u64,
+    mut rx: mpsc::UnboundedReceiver<Value>,
+) -> Result<i32> {
+    let mut seq = start_seq;
+    let mut buffer: Vec<Value> = Vec::new();
+    let mut ticker = tokio::time::interval(std::time::Duration::from_millis(flush_ms));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            received = rx.recv() => match received {
+                Some(event) => buffer.push(event),
+                None => break,
+            },
+            _ = ticker.tick() => {
+                seq = flush_buffer(db, tenant_id, run_id, seq, &mut buffer).await?;
+            }
+        }
+    }
+    flush_buffer(db, tenant_id, run_id, seq, &mut buffer).await
+}
+
+async fn flush_buffer(
+    db: &Db,
+    tenant_id: &str,
+    run_id: &str,
+    seq: i32,
+    buffer: &mut Vec<Value>,
+) -> Result<i32> {
+    if buffer.is_empty() {
+        return Ok(seq);
+    }
+    let batch = merge_tokens(std::mem::take(buffer));
+    write_events(db, tenant_id, run_id, seq, &batch).await
+}
+
+async fn write_events(
+    db: &Db,
+    tenant_id: &str,
+    run_id: &str,
+    start_seq: i32,
+    batch: &[Value],
+) -> Result<i32> {
+    if batch.is_empty() {
+        return Ok(start_seq);
+    }
+    let mut seq = start_seq;
+    let mut client = db.client().await?;
+    let tx = begin_tenant(&mut client, tenant_id).await?;
+    for event in batch {
+        seq += 1;
+        let body = redact_event(event);
+        let kind = body
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let node_id = body
+            .get("nodeId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let t = body.get("t").and_then(Value::as_i64).unwrap_or(0) as i32;
+        tx.execute(
+            "insert into run_events (tenant_id, run_id, seq, type, node_id, t, body) \
+             values ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7)",
+            &[&tenant_id, &run_id, &seq, &kind, &node_id, &t, &body],
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(seq)
+}
+
+async fn finalize(db: &Db, tenant_id: &str, run_id: &str, result: &RunResult) -> Result<()> {
+    let snapshot_json = snapshot::to_json(&result.snapshot);
+    let output = result.output.clone();
+    let cost = format!("{:.6}", result.cost_usd);
+    let tokens = result.tokens as i32;
+    let finished = result.status != "waiting";
+    let mut client = db.client().await?;
+    let tx = begin_tenant(&mut client, tenant_id).await?;
+    tx.execute(
+        "update runs set status = $2, snapshot = $3, output = $4, error = $5, tokens = $6, \
+         cost_usd = $7::text::numeric, finished_at = case when $8 then now() else null end where id = $1::text::uuid",
+        &[
+            &run_id,
+            &result.status,
+            &snapshot_json,
+            &output,
+            &result.error,
+            &tokens,
+            &cost,
+            &finished,
+        ],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}

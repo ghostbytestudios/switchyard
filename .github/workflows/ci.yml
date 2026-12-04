@@ -61,6 +61,34 @@ jobs:
           done < <(find backend -name Cargo.toml -not -path '*/target/*' | sort)
           test "$found" = 1
 
+  worker-rs:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: switchyard
+          POSTGRES_PASSWORD: switchyard
+          POSTGRES_DB: switchyard
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U switchyard"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgres://switchyard:switchyard@localhost:5432/switchyard
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run db:migrate
+      - run: npm run db:seed
+      - name: Worker tests against Postgres
+        run: cargo test --manifest-path backend/worker-rs/Cargo.toml --locked -- --test-threads=1
+
   engine-rs-schema:
     runs-on: ubuntu-latest
     steps:
