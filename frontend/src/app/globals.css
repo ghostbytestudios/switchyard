@@ -304,3 +304,10 @@ textarea { padding: 8px 10px; resize: vertical; line-height: 1.5; }
   .node-settings .field-row { grid-template-columns: 1fr; }
   .kv-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; }
 }
+
+.demo-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 16px;
+  padding: 8px 16px; font-size: 13px;
+  background: var(--surface-2); color: var(--text-2); border-bottom: 1px solid var(--line);
+}
+.demo-banner form { display: flex; }

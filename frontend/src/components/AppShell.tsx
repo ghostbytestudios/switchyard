@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { Session } from '@switchyard/api';
-import { logout } from '@/lib/actions';
+import { exitDemo, logout } from '@/lib/actions';
+import { isDemoSession } from '@/lib/server';
 import { Logo } from './icons';
 import { Rail } from './Rail';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
@@ -13,9 +14,18 @@ type Props = {
   children: React.ReactNode;
 };
 
-export function AppShell({ session, title, section, actions, children }: Props) {
+export async function AppShell({ session, title, section, actions, children }: Props) {
+  const demo = await isDemoSession();
   return (
     <div className="shell">
+      {demo && (
+        <div className="demo-banner" role="status">
+          <span>You are in the shared demo workspace.</span>
+          <form action={exitDemo}>
+            <button type="submit" className="btn btn-sm">Sign in</button>
+          </form>
+        </div>
+      )}
       <header className="topbar">
         <Link href="/workflows" className="brand" aria-label="Switchyard home">
           <Logo />
