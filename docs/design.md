@@ -2,7 +2,6 @@
 
 The team made three design directions. The team selected **Control Room** and made it better.
 
-- Design canvas with the three directions: https://claude.ai/artifact/UKpXzxgovgT1PWVWzm2CKY
 - Figma file of the builder screen: https://www.figma.com/design/9SAQW0YjEkPye4xdK2jXtV?node-id=1-2
 
 ## Principles

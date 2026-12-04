@@ -22,8 +22,7 @@
   ],
   "ci": {
     "ignore": [
-      "docs/",
-      ".claude/"
+      "docs/"
     ],
     "ignoreSuffixes": [
       ".md"
