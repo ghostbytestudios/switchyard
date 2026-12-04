@@ -231,7 +231,8 @@ async fn build_providers(
     let mut wanted = std::collections::HashSet::new();
     if let Some(nodes) = graph_value.get("nodes").and_then(Value::as_array) {
         for node in nodes {
-            if node.get("type").and_then(Value::as_str) == Some("agent") {
+            let kind = node.get("type").and_then(Value::as_str);
+            if kind == Some("agent") || kind == Some("model_router") {
                 let first = node.pointer("/config/model").and_then(Value::as_str);
                 let fallbacks = node
                     .pointer("/config/fallbacks")

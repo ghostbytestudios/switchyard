@@ -1,7 +1,12 @@
 use serde_json::{json, Value};
+use std::sync::Mutex;
 use switchyard_engine::conditions::{conditions_of, test_group};
-use switchyard_engine::executor::{execute_run, ExecuteOptions, Limits, RunResult};
-use switchyard_engine::schema::WorkflowGraph;
+
+use switchyard_engine::executor::{
+    execute_run, execute_run_with, ExecuteOptions, Hooks, Limits, RunResult,
+};
+use switchyard_engine::schema::{ChaosSettings, WorkflowGraph};
+use switchyard_engine::{GenerateRequest, Provider, ProviderMap, RetryableErr, StreamEvent};
 
 fn at() -> Value {
     json!({ "x": 0, "y": 0 })
@@ -27,8 +32,8 @@ fn graph(nodes: Vec<Value>, edges: Vec<Value>) -> WorkflowGraph {
     serde_json::from_value(json!({ "nodes": nodes, "edges": edges, "state": {} })).unwrap()
 }
 
-fn run(graph: &WorkflowGraph, input: Value) -> RunResult {
-    execute_run(ExecuteOptions {
+fn options(graph: &WorkflowGraph, input: Value) -> ExecuteOptions<'_> {
+    ExecuteOptions {
         graph,
         input,
         vars: json!({}),
@@ -40,7 +45,75 @@ fn run(graph: &WorkflowGraph, input: Value) -> RunResult {
         )
         .unwrap(),
         limits: Limits::default(),
-    })
+    }
+}
+
+fn run(graph: &WorkflowGraph, input: Value) -> RunResult {
+    execute_run(options(graph, input)).unwrap()
+}
+
+struct Scripted {
+    replies: Mutex<Vec<Result<String, RetryableErr>>>,
+    seen: Mutex<Vec<String>>,
+}
+
+impl Scripted {
+    fn new(replies: Vec<Result<&str, &str>>) -> Scripted {
+        Scripted {
+            replies: Mutex::new(
+                replies
+                    .into_iter()
+                    .rev()
+                    .map(|r| {
+                        r.map(str::to_string).map_err(|message| RetryableErr {
+                            message: message.to_string(),
+                            code: "unavailable".into(),
+                            retryable: true,
+                        })
+                    })
+                    .collect(),
+            ),
+            seen: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Provider for &'static Scripted {
+    fn generate(
+        &self,
+        req: &GenerateRequest,
+        _chaos: &ChaosSettings,
+    ) -> Result<Vec<StreamEvent>, RetryableErr> {
+        self.seen.lock().unwrap().push(req.system.clone());
+        let reply = self
+            .replies
+            .lock()
+            .unwrap()
+            .pop()
+            .expect("a scripted reply");
+        reply.map(|text| {
+            vec![
+                StreamEvent::Text(text),
+                StreamEvent::Usage {
+                    input_tokens: 10,
+                    output_tokens: 5,
+                },
+                StreamEvent::Done,
+            ]
+        })
+    }
+}
+
+fn run_with_model(graph: &WorkflowGraph, input: Value, model: &'static Scripted) -> RunResult {
+    let mut providers = ProviderMap::new();
+    providers.insert("key-1".to_string(), Box::new(model));
+    execute_run_with(
+        options(graph, input),
+        Hooks {
+            providers,
+            ..Hooks::default()
+        },
+    )
     .unwrap()
 }
 
@@ -213,5 +286,102 @@ fn a_router_with_a_bad_regular_expression_fails_the_run() {
     assert_eq!(
         result.error.as_deref(),
         Some("Route: The regular expression \"[\" is not valid.")
+    );
+}
+
+fn model_router_graph(model: &str) -> WorkflowGraph {
+    graph(
+        vec![
+            trigger(),
+            json!({ "type": "model_router", "id": "pick", "name": "Pick a team", "position": at(), "config": {
+                "model": model, "instructions": "You sort support tickets.", "input": "{{ $input.text }}",
+                "routes": [
+                    { "route": "billing", "description": "Invoices, refunds and charges" },
+                    { "route": "technical", "description": "Errors, outages and login problems" }
+                ],
+                "defaultRoute": "general", "retries": 1, "timeoutMs": 1000,
+                "writeState": { "team": "{{ output.route }}" }
+            } }),
+            output("billing", "billing"),
+            output("technical", "technical"),
+            output("general", "general"),
+        ],
+        vec![
+            edge("e0", "start", "pick"),
+            route_edge("e1", "pick", "billing", "billing"),
+            route_edge("e2", "pick", "technical", "technical"),
+            route_edge("e3", "pick", "general", "general"),
+        ],
+    )
+}
+
+#[test]
+fn the_simulated_model_router_selects_a_route_from_the_words_of_the_input() {
+    let g = model_router_graph("simulated");
+    let billing = run(&g, json!({ "text": "Two charges on one of my invoices" }));
+    assert_eq!(billing.output, Some(json!("billing")));
+    assert_eq!(billing.snapshot.state["team"], json!("billing"));
+    assert_eq!(status(&billing, "technical"), "skipped");
+    assert!(billing.tokens > 0);
+
+    let technical = run(&g, json!({ "text": "The login page shows errors" }));
+    assert_eq!(technical.output, Some(json!("technical")));
+
+    let general = run(&g, json!({ "text": "Hello" }));
+    assert_eq!(general.output, Some(json!("general")));
+}
+
+#[test]
+fn a_model_router_reads_the_route_from_the_answer_of_the_model() {
+    let g = model_router_graph("key-1");
+    let model: &'static Scripted = Box::leak(Box::new(Scripted::new(vec![Ok(
+        "```json\n{\"route\":\"technical\",\"reason\":\"The text names an outage.\"}\n```",
+    )])));
+    let result = run_with_model(&g, json!({ "text": "Is the service down?" }), model);
+    assert_eq!(result.output, Some(json!("technical")));
+    assert_eq!(
+        result.snapshot.nodes["pick"].output,
+        Some(json!({ "route": "technical", "reason": "The text names an outage." }))
+    );
+    assert_eq!(result.tokens, 15);
+    let system = model.seen.lock().unwrap()[0].clone();
+    assert!(system.starts_with("You sort support tickets."));
+    assert!(system.contains("- billing: Invoices, refunds and charges"));
+    assert!(system.contains("- general: Use this route when no other route applies."));
+}
+
+#[test]
+fn a_model_router_takes_the_default_route_for_an_answer_that_is_not_a_route() {
+    let g = model_router_graph("key-1");
+    let model: &'static Scripted =
+        Box::leak(Box::new(Scripted::new(vec![Ok("I think it is sales.")])));
+    let result = run_with_model(&g, json!({ "text": "Price list?" }), model);
+    assert_eq!(result.output, Some(json!("general")));
+    assert_eq!(
+        result.snapshot.nodes["pick"].output,
+        Some(json!({ "route": "general", "fallback": true }))
+    );
+}
+
+#[test]
+fn a_model_router_tries_again_after_a_provider_error() {
+    let g = model_router_graph("key-1");
+    let model: &'static Scripted = Box::leak(Box::new(Scripted::new(vec![
+        Err("HTTP 503 from the provider"),
+        Ok("billing"),
+    ])));
+    let result = run_with_model(&g, json!({ "text": "Refund" }), model);
+    assert_eq!(result.output, Some(json!("billing")));
+    assert_eq!(result.snapshot.nodes["pick"].attempts, 2);
+
+    let failing: &'static Scripted = Box::leak(Box::new(Scripted::new(vec![
+        Err("HTTP 503 from the provider"),
+        Err("HTTP 503 from the provider"),
+    ])));
+    let failed = run_with_model(&g, json!({ "text": "Refund" }), failing);
+    assert_eq!(failed.status, "failed");
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Pick a team: HTTP 503 from the provider")
     );
 }

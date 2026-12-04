@@ -8,7 +8,7 @@ use serde_json::{json, Map, Number, Value};
 use crate::conditions::{conditions_of, test_group};
 use crate::graph::{is_loop_edge, validate_graph, GraphError};
 use crate::provider::{
-    ChatMessage, GenerateRequest, Provider, ProviderMap, RetryableErr, Simulated,
+    approx_tokens, ChatMessage, GenerateRequest, Provider, ProviderMap, RetryableErr, Simulated,
 };
 use crate::rng::{between, derive_seed, mulberry32, SeedPart};
 use crate::schema::{ChaosSettings, WorkflowEdge, WorkflowGraph, WorkflowNode};
@@ -483,6 +483,7 @@ impl Engine<'_> {
             WorkflowNode::Agent { config, .. } => config.retries,
             WorkflowNode::Tool { config, .. } => config.retries,
             WorkflowNode::Http { config, .. } => config.retries,
+            WorkflowNode::ModelRouter { config, .. } => config.retries,
             _ => 0,
         }
     }
@@ -633,6 +634,7 @@ impl Engine<'_> {
                     taken: Taken::Router(route),
                 })
             }
+            WorkflowNode::ModelRouter { .. } => self.run_model_router(id, attempt),
             WorkflowNode::Approval { config, .. } => {
                 let decision = self.approvals.get(id);
                 let current = self.snap.revisions.get(id).copied().unwrap_or(0);
@@ -848,6 +850,162 @@ impl Engine<'_> {
         Ok(Outcome::Done {
             output: Some(output),
             taken: Taken::All,
+        })
+    }
+
+    fn run_model_router(&mut self, id: &str, attempt: i64) -> Result<Outcome, RunErr> {
+        let node = self.node(id).clone();
+        let WorkflowNode::ModelRouter { config, .. } = &node else {
+            unreachable!()
+        };
+        let scope = self.scope();
+        let input = resolve_string(&config.input, &scope);
+        let default_route = config.default_route.to_string();
+        let mut names: Vec<String> = Vec::new();
+        let mut listing = String::new();
+        for r in &config.routes {
+            let name = r.route.to_string();
+            listing.push_str(&format!("- {name}"));
+            if !r.description.trim().is_empty() {
+                listing.push_str(&format!(": {}", r.description.trim()));
+            }
+            listing.push('\n');
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        if !names.contains(&default_route) {
+            listing.push_str(&format!(
+                "- {default_route}: Use this route when no other route applies.\n"
+            ));
+            names.push(default_route.clone());
+        }
+        let schema = json!({
+            "type": "object",
+            "required": ["route"],
+            "properties": {
+                "route": { "type": "string", "enum": names },
+                "reason": { "type": "string" },
+            },
+        });
+        let mut system = resolve_string(&config.instructions, &scope);
+        if !system.is_empty() {
+            system.push_str("\n\n");
+        }
+        system.push_str(&format!(
+            "Select the one route that applies to the input. Give a short reason.\nRoutes:\n{listing}\n{}",
+            schema_instruction(&schema)
+        ));
+        let seed = derive_seed(
+            self.seed as u32,
+            &seed_parts(id, &[attempt.into(), "route".into()]),
+        );
+
+        let mut text = String::new();
+        if config.model == "simulated" {
+            let mut rng = mulberry32(seed);
+            let lo = self.chaos.latency_ms.0 as f64;
+            let hi = self.chaos.latency_ms.1 as f64;
+            let _ = between(&mut rng, lo, hi);
+            if rng() < self.chaos.failure_rate {
+                return Err(RunErr {
+                    message: "Simulated rate limit (429)".into(),
+                    retryable: true,
+                });
+            }
+            let route = simulated_route(&input, config, &default_route);
+            text = json!({ "route": route }).to_string();
+            self.snap.tokens.input += approx_tokens(&system) + approx_tokens(&input);
+            self.snap.tokens.output += approx_tokens(&text);
+            self.emit(
+                "node.token",
+                vec![("nodeId", json!(id)), ("text", json!(text))],
+            );
+        } else {
+            let messages = vec![ChatMessage::User {
+                content: input.clone(),
+            }];
+            let model_name = config
+                .model_name
+                .as_ref()
+                .map(|m| m.to_string())
+                .unwrap_or_default();
+            let req = GenerateRequest {
+                persona: "generic",
+                system,
+                messages: &messages,
+                tools: &[],
+                model: &model_name,
+                temperature: None,
+                max_output_tokens: None,
+                output_schema: Some(&schema),
+                seed,
+            };
+            let events = match self.providers.get(&config.model) {
+                Some(provider) => provider.generate(&req, &self.chaos),
+                None => Err(RetryableErr {
+                    message: format!("No provider is configured for \"{}\".", config.model),
+                    code: "not_configured".into(),
+                    retryable: false,
+                }),
+            }
+            .map_err(|err| RunErr {
+                message: err.message,
+                retryable: err.retryable,
+            })?;
+            for ev in events {
+                match ev {
+                    crate::provider::StreamEvent::Text(t) => {
+                        text.push_str(&t);
+                        self.emit(
+                            "node.token",
+                            vec![("nodeId", json!(id)), ("text", json!(t))],
+                        );
+                    }
+                    crate::provider::StreamEvent::Usage {
+                        input_tokens,
+                        output_tokens,
+                    } => {
+                        self.snap.tokens.input += input_tokens;
+                        self.snap.tokens.output += output_tokens;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if self.total_tokens() > self.max_tokens {
+            return Err(RunErr {
+                message: format!("Token budget of {} exceeded.", self.max_tokens),
+                retryable: false,
+            });
+        }
+
+        let answer = serde_json::from_str::<Value>(strip_code_fence(&text)).ok();
+        let picked = answer
+            .as_ref()
+            .and_then(|a| a.get("route"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| text.trim().to_string());
+        let known = names.contains(&picked);
+        let route = if known { picked } else { default_route };
+        let mut out = Map::new();
+        out.insert("route".into(), json!(route));
+        if let Some(reason) = answer
+            .as_ref()
+            .and_then(|a| a.get("reason"))
+            .and_then(Value::as_str)
+        {
+            out.insert("reason".into(), json!(reason));
+        }
+        if !known {
+            out.insert("fallback".into(), json!(true));
+        }
+        let output = Value::Object(out);
+        self.write_state(&config.write_state.clone(), &Some(output.clone()));
+        Ok(Outcome::Done {
+            output: Some(output),
+            taken: Taken::Router(route),
         })
     }
 
@@ -1067,6 +1225,35 @@ impl Engine<'_> {
         }
         body
     }
+}
+
+fn route_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .map(str::to_string)
+        .collect()
+}
+
+fn simulated_route(
+    input: &str,
+    config: &crate::schema::ModelRouterConfig,
+    default_route: &str,
+) -> String {
+    let seen = route_words(input);
+    let mut best: Option<(usize, String)> = None;
+    for r in &config.routes {
+        let mut keys = route_words(&r.route);
+        keys.extend(route_words(&r.description));
+        keys.sort();
+        keys.dedup();
+        let score = keys.iter().filter(|k| seen.contains(k)).count();
+        if score > 0 && best.as_ref().is_none_or(|(top, _)| score > *top) {
+            best = Some((score, r.route.to_string()));
+        }
+    }
+    best.map(|(_, route)| route)
+        .unwrap_or_else(|| default_route.to_string())
 }
 
 fn seed_parts(id: &str, rest: &[SeedPart]) -> Vec<SeedPart> {

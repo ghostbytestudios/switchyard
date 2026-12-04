@@ -320,6 +320,58 @@ function RouterFields({ node, set }: { node: NodeOf<'router'>; set: (c: NodeOf<'
   );
 }
 
+function ModelRouterFields({ node, models, set }: { node: NodeOf<'model_router'>; models: ModelOption[]; set: (c: NodeOf<'model_router'>['config']) => void }) {
+  const c = node.config;
+  const setRoute = (i: number, patch: Partial<{ route: string; description: string }>) =>
+    set({ ...c, routes: c.routes.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  return (
+    <>
+      <ModelFields model={c.model} modelName={c.modelName ?? ''} models={models} onChange={(next) => set({ ...c, model: next.model, modelName: next.modelName || undefined })} />
+      {c.model === 'simulated' && <p className="hint">The simulated model selects the route whose name and description have the most words in common with the input.</p>}
+      <Field label="Input" hint="The text that the model reads. A template, for example {{ $input.text }}.">
+        {(id) => <textarea id={id} rows={2} className="mono-input" value={c.input} onChange={(e) => set({ ...c, input: e.target.value })} />}
+      </Field>
+      <Field label="Instructions" hint="Optional. More rules for the selection.">
+        {(id) => <textarea id={id} rows={2} value={c.instructions} onChange={(e) => set({ ...c, instructions: e.target.value })} />}
+      </Field>
+      <fieldset className="kv">
+        <legend>Routes</legend>
+        <div className="kv-row kv-head" aria-hidden="true">
+          <span>Route</span>
+          <span>When to use it</span>
+          <span />
+        </div>
+        {c.routes.map((r, i) => (
+          <div key={i} className="kv-row">
+            <input type="text" aria-label={`Route ${i + 1} name`} value={r.route} maxLength={60} onChange={(e) => setRoute(i, { route: e.target.value })} />
+            <input type="text" aria-label={`Route ${i + 1} description`} value={r.description} maxLength={500} onChange={(e) => setRoute(i, { description: e.target.value })} />
+            <button
+              type="button"
+              className="btn btn-sm icon-btn"
+              aria-label={`Remove route ${r.route}`}
+              disabled={c.routes.length === 1}
+              onClick={() => set({ ...c, routes: c.routes.filter((_, j) => j !== i) })}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        {c.routes.length < 20 && (
+          <button type="button" className="btn btn-sm" onClick={() => set({ ...c, routes: [...c.routes, { route: `route_${c.routes.length + 1}`, description: '' }] })}>
+            Add route
+          </button>
+        )}
+      </fieldset>
+      <Field label="Default route" hint="The run takes this route when the answer of the model is not one of the routes.">
+        {(id) => <input id={id} type="text" value={c.defaultRoute} maxLength={60} onChange={(e) => set({ ...c, defaultRoute: e.target.value })} />}
+      </Field>
+      <RetryFields config={c} onChange={(r) => set({ ...c, ...r })} />
+      <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />
+      <p className="hint">The output has route and reason. Each route has its own output on the node. Drag from an output to connect that route.</p>
+    </>
+  );
+}
+
 function modelLabel(m: ModelOption) {
   return `${m.label} (${modelProvider(m.provider)?.name ?? m.provider})`;
 }
@@ -571,6 +623,8 @@ function ConfigFields({ node, tools, models, connections, onChange }: { node: Wo
       return <HttpFields node={node} connections={connections} set={(config) => onChange({ ...node, config })} />;
     case 'router':
       return <RouterFields node={node} set={(config) => onChange({ ...node, config })} />;
+    case 'model_router':
+      return <ModelRouterFields node={node} models={models} set={(config) => onChange({ ...node, config })} />;
     case 'approval':
       return (
         <>

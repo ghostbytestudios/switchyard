@@ -112,6 +112,22 @@ export const routerNode = z.object({
   }),
 });
 
+export const modelRouterNode = z.object({
+  type: z.literal('model_router'),
+  config: retryPolicy.extend({
+    model: z.string().default('simulated'),
+    modelName: z.string().trim().max(200).optional(),
+    instructions: z.string().max(10_000).default(''),
+    input: z.string().max(20_000).default('{{ $input.text }}'),
+    routes: z
+      .array(z.object({ route: z.string().trim().min(1, 'A route needs a name.').max(60), description: z.string().max(500).default('') }))
+      .min(1)
+      .max(20),
+    defaultRoute: z.string().trim().min(1, 'The model router needs a default route.').max(60),
+    writeState: stateWrites,
+  }),
+});
+
 export const approvalNode = z.object({
   type: z.literal('approval'),
   config: z.object({
@@ -140,6 +156,7 @@ const nodeBody = z.discriminatedUnion('type', [
   toolNode,
   httpNode,
   routerNode,
+  modelRouterNode,
   approvalNode,
   outputNode,
   noteNode,

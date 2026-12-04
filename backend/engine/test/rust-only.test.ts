@@ -14,7 +14,7 @@ function run(graph: ReturnType<typeof workflowGraph.parse>) {
     input: { text: 'hello' },
     seed: 1,
     chaos: noChaos,
-    providerFor: () => createSimulatedProvider(noChaos),
+    providerFor: () => createSimulatedProvider({ chaos: noChaos, sleep: async () => {} }),
     tools: createToolRegistry(builtinTools),
     onEvent: () => {},
     sleep: async () => {},
@@ -42,6 +42,17 @@ describe('features that only the Rust engine runs', () => {
     });
     expect(rustOnlyFeature(graph)).toBe('a router with conditions');
     await expect(run(graph)).rejects.toThrow('The TypeScript engine cannot run a router with conditions. The Rust engine runs it.');
+  });
+
+  it('refuses a model router node', async () => {
+    const graph = workflowGraph.parse({
+      nodes: [start, { id: 'pick', name: 'Pick', position: at, type: 'model_router', config: { routes: [{ route: 'a' }], defaultRoute: 'other' } }, done],
+      edges: [
+        { id: 'e1', source: 'start', target: 'pick' },
+        { id: 'e2', source: 'pick', target: 'done', route: 'other' },
+      ],
+    });
+    await expect(run(graph)).rejects.toThrow('The TypeScript engine cannot run a model router node. The Rust engine runs it.');
   });
 
   it('runs a router that has only exact values', async () => {

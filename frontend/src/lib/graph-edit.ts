@@ -29,6 +29,7 @@ export const kindLabel: Record<NodeType, string> = {
   tool: 'Tool',
   http: 'HTTP request',
   router: 'Router',
+  model_router: 'Model router',
   approval: 'Approval',
   output: 'Output',
   note: 'Note',
@@ -47,7 +48,7 @@ export function toFlowNodes(graph: WorkflowGraph): EditorNode[] {
 }
 
 function handleOf(source: WorkflowNode | undefined, edge: WorkflowEdge): string | null {
-  if (source?.type === 'router') return edge.route === undefined ? null : `${ROUTE_PREFIX}${edge.route}`;
+  if (source && isRouted(source)) return edge.route === undefined ? null : `${ROUTE_PREFIX}${edge.route}`;
   if (source?.type === 'approval') return edge.when ?? 'approved';
   return null;
 }
@@ -78,13 +79,20 @@ export function toGraph(nodes: EditorNode[], edges: EditorEdge[], state: Workflo
   };
 }
 
-export function routeNames(node: NodeOf<'router'>): string[] {
+export type RoutedNode = NodeOf<'router'> | NodeOf<'model_router'>;
+
+export function isRouted(node: WorkflowNode): node is RoutedNode {
+  return node.type === 'router' || node.type === 'model_router';
+}
+
+export function routeNames(node: RoutedNode): string[] {
   return [...new Set([...node.config.routes.map((r) => r.route), node.config.defaultRoute])];
 }
 
 export function sourceHandles(node: WorkflowNode): SourceHandle[] {
   switch (node.type) {
     case 'router':
+    case 'model_router':
       return routeNames(node).map((r) => ({ id: `${ROUTE_PREFIX}${r}`, label: r === node.config.defaultRoute ? `${r} (default)` : r }));
     case 'approval':
       return [
@@ -104,7 +112,7 @@ export function hasTarget(type: NodeType): boolean {
 }
 
 function edgeData(source: WorkflowNode, handle: string | null | undefined, loop = false): EdgeData {
-  if (source.type === 'router' && handle?.startsWith(ROUTE_PREFIX)) return { route: handle.slice(ROUTE_PREFIX.length) };
+  if (isRouted(source) && handle?.startsWith(ROUTE_PREFIX)) return { route: handle.slice(ROUTE_PREFIX.length) };
   if (source.type === 'approval') {
     const when = handle === 'rejected' ? 'rejected' : 'approved';
     return loop ? { when, loop: true } : { when };
@@ -183,6 +191,7 @@ export function nextNodeId(type: NodeType, nodes: Pick<EditorNode, 'id'>[]): str
 
 export function defaultNode(type: NodeType, id: string, position: XYPosition, tools: ToolOption[]): WorkflowNode {
   const base = { id, name: type === 'http' ? 'New HTTP request' : `New ${kindLabel[type].toLowerCase()}`, position };
+  const retry = { retries: 2, timeoutMs: 20_000 };
   switch (type) {
     case 'trigger':
       return { ...base, type, config: { kind: 'manual' } };
@@ -209,6 +218,23 @@ export function defaultNode(type: NodeType, id: string, position: XYPosition, to
       return { ...base, type, config: { method: 'GET', url: 'https://', headers: {}, body: '', retries: 2, timeoutMs: 20_000, writeState: {} } };
     case 'router':
       return { ...base, type, config: { value: '{{ $state.category }}', routes: [{ route: 'billing', equals: 'billing' }], defaultRoute: 'other' } };
+    case 'model_router':
+      return {
+        ...base,
+        type,
+        config: {
+          ...retry,
+          model: 'simulated',
+          instructions: '',
+          input: '{{ $input.text }}',
+          routes: [
+            { route: 'billing', description: 'Invoices, refunds and charges' },
+            { route: 'technical', description: 'Errors, outages and login problems' },
+          ],
+          defaultRoute: 'other',
+          writeState: {},
+        },
+      };
     case 'approval':
       return { ...base, type, config: { message: 'Review before continuing', role: 'approver', maxRevisions: 1 } };
     case 'output':
@@ -218,7 +244,7 @@ export function defaultNode(type: NodeType, id: string, position: XYPosition, to
   }
 }
 
-export function remapRouterEdges(edges: EditorEdge[], before: NodeOf<'router'>, after: NodeOf<'router'>): EditorEdge[] {
+export function remapRouterEdges(edges: EditorEdge[], before: RoutedNode, after: RoutedNode): EditorEdge[] {
   const renames = new Map<string, string>();
   before.config.routes.forEach((r, i) => {
     const next = after.config.routes[i];

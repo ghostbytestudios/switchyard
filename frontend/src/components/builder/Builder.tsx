@@ -22,6 +22,7 @@ import {
   edgeFromConnection,
   graphProblems,
   isEntry,
+  isRouted,
   kindLabel,
   nextNodeId,
   remapRouterEdges,
@@ -58,7 +59,7 @@ type Props = {
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
 
-const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'approval', 'output', 'note'];
+const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'model_router', 'approval', 'output', 'note'];
 const deleteKeys = ['Backspace', 'Delete'];
 
 function freeSpot(nodes: EditorNode[], start: { x: number; y: number }) {
@@ -204,7 +205,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   function updateNode(next: WorkflowNode) {
     const before = layout.find((n) => n.id === next.id)?.data.node;
     setLayout((cur) => cur.map((n) => (n.id === next.id ? ({ ...n, data: { ...n.data, node: { ...next, position: n.position } } } as EditorNode) : n)));
-    if (before?.type === 'router' && next.type === 'router') setLinks((cur) => remapRouterEdges(cur, before, next));
+    if (before && isRouted(before) && isRouted(next)) setLinks((cur) => remapRouterEdges(cur, before, next));
   }
 
   function discard() {

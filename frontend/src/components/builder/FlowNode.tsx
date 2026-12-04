@@ -29,7 +29,7 @@ function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: s
       return { text: `${kind}, not on this path` };
     case 'done':
       if (failedAttempts > 0) return { text: `${kind}, ${failedAttempts} ${failedAttempts === 1 ? 'retry' : 'retries'}`, tone: 'var(--warn)' };
-      if (node.type === 'router') return { text: `Router, chose ${(view.output as { route?: string })?.route ?? '?'}` };
+      if (node.type === 'router' || node.type === 'model_router') return { text: `${kind}, chose ${(view.output as { route?: string })?.route ?? '?'}` };
       return { text: kind };
     default:
       if (node.type === 'tool') return { text: node.config.tool ? `Tool, ${node.config.tool}` : 'Tool, none chosen' };

@@ -28,6 +28,7 @@ const nodePaths: Record<NodeType, string> = {
   tool: 'M8 4H5v16h3M16 4h3v16h-3',
   http: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.300-6.4 3.8-9z',
   router: 'M3 12h6l5-7h7M9 12l5 7h7',
+  model_router: 'M3 12h5l5-7h8M8 12l5 7h8M5 3.5l.9 2.1L8 6.500l-2.100.9L5 9.500l-.9-2.100L2 6.500l2.100-.9z',
   approval: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 11l2 2 4-4',
   output: 'M4 12l16-8-6 16-2-6z',
   note: 'M5 4h14v12l-4 4H5zM15 20v-4h4',

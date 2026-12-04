@@ -678,6 +678,136 @@
               },
               "type": {
                 "type": "string",
+                "const": "model_router"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "retries": {
+                    "default": 2,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "timeoutMs": {
+                    "default": 20000,
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 120000
+                  },
+                  "model": {
+                    "default": "simulated",
+                    "type": "string"
+                  },
+                  "modelName": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "instructions": {
+                    "default": "",
+                    "type": "string",
+                    "maxLength": 10000
+                  },
+                  "input": {
+                    "default": "{{ $input.text }}",
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "routes": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "route": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 60
+                        },
+                        "description": {
+                          "default": "",
+                          "type": "string",
+                          "maxLength": 500
+                        }
+                      },
+                      "required": [
+                        "route",
+                        "description"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "defaultRoute": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "writeState": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "retries",
+                  "timeoutMs",
+                  "model",
+                  "instructions",
+                  "input",
+                  "routes",
+                  "defaultRoute",
+                  "writeState"
+                ],
+                "additionalProperties": false,
+                "title": "Model_routerConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "Model_routerNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
                 "const": "approval"
               },
               "config": {
