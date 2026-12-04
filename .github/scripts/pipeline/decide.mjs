@@ -1,7 +1,11 @@
 const MARKER = "switchyard-pipeline";
 
-export function ciState(run) {
+export function ciState(run, gate = null) {
   if (!run) return "none";
+  if (gate?.status === "completed") {
+    if (gate.conclusion === "success") return "passed";
+    if (["failure", "timed_out"].includes(gate.conclusion)) return "failed";
+  }
   if (run.status !== "completed") return "running";
   if (run.conclusion === "success") return "passed";
   if (["failure", "timed_out", "startup_failure"].includes(run.conclusion)) return "failed";
