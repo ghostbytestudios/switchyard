@@ -61,6 +61,8 @@ The migrations make the job queue, the schedules table and the other tables. The
 
 Use the pooled string for Netlify and Render.
 
+After the first setup, the deploy pipeline applies new migrations when the `NEON_DATABASE_URL` secret is set. See [Deploy pipeline](#deploy-pipeline).
+
 ## 3. Render (worker)
 
 1. In Render, select **New**, then **Blueprint**.
@@ -136,7 +138,7 @@ A new push to a branch stops the CI run that is in progress for that branch.
 | CI passed and the branch is behind `main` | Merges `main` into the branch and starts CI on the branch. The pipeline updates only one branch at a time. |
 | CI passed and the branch is up to date | Merges the pull request with a squash merge. Then starts CI on `main`. |
 
-Netlify and Render deploy `main` after each merge.
+Netlify and Render deploy `main` after each merge. The merge workflow also starts the deploy pipeline.
 
 The pipeline does not merge these pull requests:
 
@@ -164,6 +166,41 @@ Set these rules for `main` in the repository settings:
 1. Require status checks to pass before merging, with `gate` as the required check.
 2. Require branches to be up to date before merging.
 
-The merge workflow uses the token that GitHub Actions supplies. GitHub does not start workflows for events that this token causes. Thus the workflow starts CI itself after it merges a pull request or updates a branch.
+The merge workflow uses the token that GitHub Actions supplies. GitHub does not start workflows for events that this token causes. Thus the workflow starts CI and the deploy pipeline itself after it merges a pull request, and starts CI after it updates a branch.
 
 To run the pipeline by hand, open **Actions**, select **Merge**, then select **Run workflow**.
+
+## Deploy pipeline
+
+`.github/workflows/deploy.yml` runs after each change to `main`. A push to `main` starts it. The merge workflow starts it after an automatic merge. It does these steps in sequence:
+
+1. **Migrations.** Applies the SQL migrations to the production database with `npm run db:migrate`.
+2. **Worker.** Finds the Render deploy for the commit and waits until it is live. If Render did not start a deploy and a worker path changed, the pipeline starts the deploy. If no worker path changed, the pipeline skips this step.
+3. **Web.** Finds the Netlify production deploy for the commit and waits until it is ready. If Netlify did not publish the deploy, the pipeline publishes it.
+4. **Smoke test.** Requests `/login` and `/demo` on the live site and `/health` on the worker. Each request must give status 200 in 4 minutes.
+5. **Rollback.** If a step fails, the pipeline publishes the previous Netlify deploy again and rolls the worker back to the previous Render deploy. Then it opens an issue with the `deploy-failed` label and the cause.
+
+The pipeline does not roll back migrations. Write each migration so that the previous version of the code can use the new schema.
+
+If a newer commit is on `main` before the pipeline publishes a deploy, the pipeline stops and the run of the newer commit continues.
+
+### Secrets
+
+Set these secrets in the repository settings, in **Secrets and variables**, then **Actions**. A step runs only when its secrets are set. With no secrets, the workflow does nothing, and Netlify and Render deploy as before.
+
+| Secret | Value | Used by |
+| --- | --- | --- |
+| `NEON_DATABASE_URL` | The **direct** Neon connection string with `?sslmode=require` | Migrations |
+| `NETLIFY_AUTH_TOKEN` | A Netlify personal access token. Make it in **User settings**, **Applications**, **Personal access tokens**. | Web, rollback |
+| `NETLIFY_SITE_ID` | The **Project ID** of the Netlify project | Web, rollback |
+| `RENDER_API_KEY` | A Render API key. Make it in **Account settings**, **API keys**. | Worker, rollback |
+| `RENDER_SERVICE_ID` | The ID of the worker service. It starts with `srv-` and it is in the URL of the service page. | Worker, rollback |
+
+### Deploy only after the migrations
+
+With the default settings, Netlify and Render start to deploy at the same time as the pipeline starts the migrations. To make the deploys wait for the pipeline, do these two steps after the secrets are set and one deploy run passed:
+
+1. In Netlify, open **Deploys** and select **Lock to stop auto publishing**. Netlify continues to build each commit, and the pipeline publishes the deploy after the migrations and the worker deploy.
+2. In Render, open the worker service, then **Settings**, and set **Auto-Deploy** to **Off**. The pipeline starts the worker deploy after the migrations.
+
+When these two settings are on, a deploy occurs only when the pipeline passes its steps.

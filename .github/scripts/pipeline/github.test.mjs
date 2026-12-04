@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApi } from "./github.mjs";
 
-const config = { baseBranch: "main", ciWorkflow: "ci.yml", mergeMethod: "squash" };
+const config = { baseBranch: "main", ciWorkflow: "ci.yml", deployWorkflow: "deploy.yml", mergeMethod: "squash" };
 
 function fakeFetch(handler) {
   const requests = [];
@@ -104,6 +104,16 @@ test("dispatchCi starts the CI workflow on a ref", async () => {
   assert.deepEqual(requests[0], {
     method: "POST",
     path: "/actions/workflows/ci.yml/dispatches",
+    body: { ref: "main" },
+  });
+});
+
+test("dispatchDeploy starts the deploy workflow on a ref", async () => {
+  const { client, requests } = api(() => ({ status: 204 }));
+  await client.dispatchDeploy("main");
+  assert.deepEqual(requests[0], {
+    method: "POST",
+    path: "/actions/workflows/deploy.yml/dispatches",
     body: { ref: "main" },
   });
 });

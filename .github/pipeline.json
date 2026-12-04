@@ -1,6 +1,7 @@
 {
   "baseBranch": "main",
   "ciWorkflow": "ci.yml",
+  "deployWorkflow": "deploy.yml",
   "mergeMethod": "squash",
   "labels": {
     "rework": "needs-rework",
