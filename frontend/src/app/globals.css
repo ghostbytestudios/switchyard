@@ -311,3 +311,12 @@ textarea { padding: 8px 10px; resize: vertical; line-height: 1.5; }
   background: var(--surface-2); color: var(--text-2); border-bottom: 1px solid var(--line);
 }
 .demo-banner form { display: flex; }
+
+.auth-email { display: flex; flex-direction: column; gap: 10px; }
+.auth-input {
+  width: 100%; min-height: 36px; padding: 0 10px;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--line-strong); border-radius: 6px; font: inherit;
+}
+.auth-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
