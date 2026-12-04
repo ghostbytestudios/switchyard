@@ -87,14 +87,40 @@ Netlify scans the repository and the build output for secrets. The root `netlify
 
 ## CI
 
-`.github/workflows/ci.yml` runs on each pull request, on each push to `main` and when the merge pipeline starts it. It has these jobs:
+`.github/workflows/ci.yml` runs on each pull request, on each push to `main` and when the merge pipeline starts it.
 
-1. **check** (Node). Makes a new key pair, runs the type check, runs the migrations and the seed on a Postgres service container, runs the unit tests and the integration tests, and runs the production build.
-2. **rust.** Runs `cargo fmt`, `cargo clippy` and `cargo test` for each Rust crate.
-3. **worker-rs.** Runs the migrations and the seed on a Postgres service container, then runs the worker tests against that database.
-4. **engine-rs-schema.** Checks that the generated Rust engine types, the schema and the test vectors are up to date.
-5. **pipeline.** Runs the tests of the merge pipeline scripts in `.github/scripts/pipeline/`.
-6. **gate.** Passes only when all the other jobs pass. The branch protection for `main` uses this job as the one required check.
+### Path routing
+
+The **changes** job reads the files that the branch changes and selects the lanes to run. A lane that is not selected does not run. This table shows the lanes:
+
+| Lane | Job | Runs when these paths change |
+| --- | --- | --- |
+| `node` | **check** | The TypeScript packages, `frontend/`, `e2e/`, `infra/db/`, the root package files |
+| `rust` | **rust** | The Rust crates in `backend/*-rs/` |
+| `worker` | **worker-rs** | The Rust crates, `backend/db/`, `infra/db/`, the root package files |
+| `schema` | **engine-rs-schema** | `shared/`, `backend/engine/`, `backend/engine-rs/`, the root package files |
+| `e2e` | **e2e** | `shared/`, `backend/`, `frontend/`, `e2e/`, `infra/db/`, the root package files |
+| `pipeline` | **pipeline** | `.github/` |
+
+These rules also apply:
+
+- A change in `docs/`, in `.claude/` or in a `.md` file starts no lane.
+- A change in `.github/` starts all the lanes.
+- A file that no lane knows starts all the lanes.
+- A run on `main` starts all the lanes.
+
+`.github/pipeline.json` has the paths for each lane. `.github/scripts/pipeline/lanes.mjs` has the selection logic.
+
+### Jobs
+
+1. **changes.** Selects the lanes.
+2. **check** (Node). Makes a new key pair, runs the type check, runs the migrations and the seed on a Postgres service container, runs the unit tests and the integration tests, and runs the production build.
+3. **rust.** Runs `cargo fmt`, `cargo clippy` and `cargo test` for each Rust crate.
+4. **worker-rs.** Runs the migrations and the seed on a Postgres service container, then runs the worker tests against that database.
+5. **engine-rs-schema.** Checks that the generated Rust engine types, the schema and the test vectors are up to date.
+6. **e2e.** Builds the worker and the web app, starts them with a Postgres service container and runs the browser tests in `e2e/` with Playwright. If a test fails, the job keeps the Playwright report and the traces as the `e2e-report` artifact for 7 days.
+7. **pipeline.** Runs the tests of the pipeline scripts in `.github/scripts/pipeline/`.
+8. **gate.** Passes only when the **changes** job passes and each other job passes or does not run. The branch protection for `main` uses this job as the one required check.
 
 A new push to a branch stops the CI run that is in progress for that branch.
 

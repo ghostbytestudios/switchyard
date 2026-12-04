@@ -16,5 +16,69 @@
     "frontend/src/auth.ts",
     "frontend/src/app/api/auth/",
     "frontend/src/app/login/"
-  ]
+  ],
+  "ci": {
+    "ignore": [
+      "docs/",
+      ".claude/"
+    ],
+    "ignoreSuffixes": [
+      ".md"
+    ],
+    "all": [
+      ".github/"
+    ],
+    "lanes": {
+      "node": [
+        "shared/",
+        "backend/api/",
+        "backend/db/",
+        "backend/engine/",
+        "backend/integration/",
+        "backend/keyvault/",
+        "backend/providers/",
+        "frontend/",
+        "e2e/",
+        "infra/db/",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.base.json",
+        "netlify.toml"
+      ],
+      "rust": [
+        "backend/engine-rs/",
+        "backend/keyvault-rs/",
+        "backend/worker-rs/"
+      ],
+      "worker": [
+        "backend/engine-rs/",
+        "backend/keyvault-rs/",
+        "backend/worker-rs/",
+        "backend/db/",
+        "infra/db/",
+        "package.json",
+        "package-lock.json"
+      ],
+      "schema": [
+        "shared/",
+        "backend/engine/",
+        "backend/engine-rs/",
+        "package.json",
+        "package-lock.json"
+      ],
+      "e2e": [
+        "shared/",
+        "backend/",
+        "frontend/",
+        "e2e/",
+        "infra/db/",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.base.json"
+      ],
+      "pipeline": [
+        ".github/"
+      ]
+    }
+  }
 }

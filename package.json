@@ -6,7 +6,8 @@
   "workspaces": [
     "shared",
     "backend/*",
-    "frontend"
+    "frontend",
+    "e2e"
   ],
   "engines": {
     "node": ">=22"
@@ -20,6 +21,7 @@
     "keys:generate": "npm run generate --workspace @switchyard/keyvault",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
+    "e2e": "npm run e2e --workspace @switchyard/e2e",
     "build": "npm run build --workspace @switchyard/frontend"
   }
 }
