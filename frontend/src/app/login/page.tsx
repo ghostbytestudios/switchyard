@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { Logo } from '@/components/icons';
+import { LegalLinks } from '@/components/LegalPage';
 import { demoAuthEnabled, providerIds } from '@/auth';
 import { loginWithEmailCode, loginWithGitHub, loginWithGoogle, requestEmailCode } from '@/lib/actions';
 import { tryGetSession } from '@/lib/server';
@@ -88,6 +89,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           </div>
         )}
       </section>
+      <LegalLinks />
     </main>
   );
 }

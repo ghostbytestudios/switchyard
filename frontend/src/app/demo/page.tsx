@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { Logo } from '@/components/icons';
+import { LegalLinks } from '@/components/LegalPage';
 import { demoAuthEnabled } from '@/auth';
 import { enterDemo } from '@/lib/actions';
 import { isDemoSession } from '@/lib/server';
@@ -34,6 +35,7 @@ export default async function DemoPage() {
           <a href="/login" className="btn btn-sm auth-btn">Sign in</a>
         </div>
       </section>
+      <LegalLinks />
     </main>
   );
 }
