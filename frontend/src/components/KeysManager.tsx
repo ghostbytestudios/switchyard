@@ -106,7 +106,7 @@ export function KeysManager({ keys, canManage }: { keys: ProviderKey[]; canManag
             </button>
           </div>
           <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-            The key is sealed for the worker. The web tier stores it but cannot read it back. Only the last characters show.
+            The key is sealed for the worker. The web tier stores it but cannot read it back. Only the last characters show.{' '}
             {modelRequired ? `${info.name} needs a model name.` : 'The model is optional.'}{' '}
             {info.kind === 'openai' && info.baseUrl ? 'Keep the base URL empty to use the address in the field. ' : ''}
             {info.local ? 'The worker must be able to reach this address. For a local server, type any value as the key.' : ''}

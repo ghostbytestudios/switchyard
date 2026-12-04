@@ -368,7 +368,7 @@ function FallbackFields({ value, models, onChange }: { value: Fallback[]; models
             type="text"
             className="mono-input"
             aria-label={`Fallback model name ${i + 1}`}
-            placeholder="Model name (optional)"
+            placeholder="Model name"
             value={f.modelName ?? ''}
             disabled={f.model === 'simulated'}
             maxLength={200}
