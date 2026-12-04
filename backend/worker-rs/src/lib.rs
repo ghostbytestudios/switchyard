@@ -3,12 +3,15 @@ pub mod config;
 pub mod cron;
 pub mod db;
 pub mod events;
+pub mod mcp_sync;
+pub mod net;
 pub mod providers;
 pub mod queue;
 pub mod redact;
 pub mod runner;
 pub mod schedules;
 pub mod snapshot;
+pub mod tools;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -26,10 +29,17 @@ pub async fn run(config: Config) -> Result<()> {
     let registry = CancelRegistry::default();
     let shutdown = Arc::new(AtomicBool::new(false));
     let private_key = config.private_key.clone();
+    let net = net::NetPolicy::from_env();
 
     tokio::spawn(health_server(db.clone(), config.port, config.concurrency));
     tokio::spawn(cancel_loop(db.clone(), registry.clone(), shutdown.clone()));
     tokio::spawn(schedule_loop(db.clone(), shutdown.clone()));
+    tokio::spawn(mcp_sync_loop(
+        db.clone(),
+        private_key.clone(),
+        net,
+        shutdown.clone(),
+    ));
 
     let semaphore = Arc::new(Semaphore::new(config.concurrency));
     println!(
@@ -74,7 +84,7 @@ pub async fn run(config: Config) -> Result<()> {
             let flush_ms = config.flush_ms;
             tokio::spawn(async move {
                 let _permit = permit;
-                handle_job(&db, private_key.as_deref(), flush_ms, &registry, job).await;
+                handle_job(&db, private_key.as_deref(), flush_ms, net, &registry, job).await;
             });
         }
     }
@@ -88,6 +98,7 @@ async fn handle_job(
     db: &Db,
     private_key: Option<&str>,
     flush_ms: u64,
+    net: net::NetPolicy,
     registry: &CancelRegistry,
     job: queue::ClaimedJob,
 ) {
@@ -98,6 +109,7 @@ async fn handle_job(
         flush_ms,
         &job.tenant_id,
         &job.run_id,
+        net,
         cancel,
     )
     .await;
@@ -185,6 +197,20 @@ async fn fail_run(db: &Db, tenant_id: &str, run_id: &str) {
         )
         .await;
     let _ = tx.commit().await;
+}
+
+async fn mcp_sync_loop(
+    db: Db,
+    private_key: Option<String>,
+    net: net::NetPolicy,
+    shutdown: Arc<AtomicBool>,
+) {
+    while !shutdown.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if let Err(err) = mcp_sync::tick(&db, private_key.as_deref(), net).await {
+            eprintln!("MCP sync failed: {err}");
+        }
+    }
 }
 
 async fn cancel_loop(db: Db, registry: CancelRegistry, shutdown: Arc<AtomicBool>) {

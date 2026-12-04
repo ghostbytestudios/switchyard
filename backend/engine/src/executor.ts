@@ -1,5 +1,6 @@
 import {
   GraphError,
+  HTTP_TOOL,
   RetryableError,
   isLoopEdge,
   validateGraph,
@@ -17,7 +18,7 @@ import {
 } from '@switchyard/shared';
 import { between, deriveSeed, mulberry32 } from './rng';
 import { checkSchema, schemaInstruction, stripCodeFence } from './schema-check';
-import { resolveString, resolveTemplate, type TemplateScope } from './template';
+import { resolveBody, resolveString, resolveTemplate, type TemplateScope } from './template';
 import type { ToolRegistry } from './tools';
 
 export { GraphError, validateGraph };
@@ -191,7 +192,13 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
       await emit({ type: 'node.tool_result', nodeId, tool: name, ok: false, ms: now() - t0 });
       throw new RetryableError(`${name} returned 429 (simulated)`, 'rate_limited');
     }
-    const result = await tool.run(args, { tenantId: opts.tenantId, signal: opts.signal });
+    let result: unknown;
+    try {
+      result = await tool.run(args, { tenantId: opts.tenantId, signal: opts.signal });
+    } catch (err) {
+      await emit({ type: 'node.tool_result', nodeId, tool: name, ok: false, ms: now() - t0 });
+      throw err;
+    }
     await emit({ type: 'node.tool_result', nodeId, tool: name, ok: true, ms: now() - t0 });
     return result;
   };
@@ -201,7 +208,8 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
     const chain = [{ model: config.model, modelName: config.modelName }, ...(config.fallbacks ?? [])];
     let active = 0;
     const messages: ChatMessage[] = [{ role: 'user', content: resolveString(config.prompt, scope()) }];
-    const tools = opts.tools.specs(config.tools);
+    const allowed = config.tools.filter((name) => name !== HTTP_TOOL);
+    const tools = opts.tools.specs(allowed);
     const revision = Object.values(snap.revisions).reduce((sum, n) => sum + n, 0);
     const outputSchema = config.outputSchema && Object.keys(config.outputSchema).length > 0 ? config.outputSchema : undefined;
     let text = '';
@@ -247,6 +255,7 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
       if (calls.length === 0) break;
       messages.push({ role: 'assistant', content: text, toolCalls: calls });
       for (const [i, call] of calls.entries()) {
+        if (!allowed.includes(call.name)) throw new Error(`The model called "${call.name}", but this agent does not have that tool.`);
         const result = await callTool(node.id, call.name, call.args, deriveSeed(opts.seed, node.id, attempt, turn, 'tool', i));
         messages.push({ role: 'tool', toolCallId: call.id, content: JSON.stringify(result) });
       }
@@ -287,6 +296,22 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
         await writeState(node.config.writeState, output);
         return { kind: 'done', output, taken: () => true };
       }
+      case 'http': {
+        const s = scope();
+        const { config } = node;
+        const body = resolveBody(config.body, s);
+        const args: Record<string, unknown> = {
+          method: config.method,
+          url: resolveString(config.url, s),
+          headers: Object.fromEntries(Object.entries(config.headers).map(([k, tpl]) => [k, resolveString(tpl, s)])),
+          timeoutMs: config.timeoutMs,
+        };
+        if (body !== undefined) args.body = body;
+        if (config.connectionId) args.connectionId = config.connectionId;
+        const output = await callTool(node.id, HTTP_TOOL, args, deriveSeed(opts.seed, node.id, attempt));
+        await writeState(config.writeState, output);
+        return { kind: 'done', output, taken: () => true };
+      }
       case 'router': {
         const value = resolveString(node.config.value, scope());
         const route = node.config.routes.find((r) => r.equals === value)?.route ?? node.config.defaultRoute;
@@ -310,7 +335,7 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
   };
 
   const policy = (node: WorkflowNode) =>
-    node.type === 'agent' || node.type === 'tool'
+    node.type === 'agent' || node.type === 'tool' || node.type === 'http'
       ? { retries: node.config.retries, timeoutMs: node.config.timeoutMs }
       : { retries: 0, timeoutMs: 60_000 };
 

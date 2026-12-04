@@ -7,7 +7,39 @@ import {
   incidentSummary,
   dailyIncidentDigest,
 } from '@switchyard/engine';
-import { workflowGraph } from '@switchyard/shared';
+import { RetryableError, workflowGraph } from '@switchyard/shared';
+
+const httpStub = {
+  name: 'http.request',
+  description: 'A stub for the HTTP request host tool.',
+  async run(args) {
+    const url = String(args.url ?? '');
+    if (url.includes('/missing')) throw new Error('HTTP 404 from api.example.com');
+    if (url.includes('/busy')) throw new RetryableError('HTTP 503 from api.example.com', 'http_status');
+    return { status: 200, headers: { 'content-type': 'application/json' }, body: { echo: args } };
+  },
+};
+
+const ticketStub = {
+  name: 'tickets.create',
+  description: 'Create a ticket.',
+  parameters: { type: 'object', properties: { title: { type: 'string' } } },
+  async run(args) {
+    return { status: 201, body: { id: 'T-1', args } };
+  },
+};
+
+const httpGraph = (config) => ({
+  nodes: [
+    { id: 'start', name: 'Start', position: { x: 0, y: 0 }, type: 'trigger', config: {} },
+    { id: 'call', name: 'Call the API', position: { x: 200, y: 0 }, type: 'http', config },
+    { id: 'done', name: 'Done', position: { x: 400, y: 0 }, type: 'output', config: { template: '{{ nodes.call.output.body }}' } },
+  ],
+  edges: [
+    { id: 'e1', source: 'start', target: 'call' },
+    { id: 'e2', source: 'call', target: 'done' },
+  ],
+});
 
 const instant = async () => {};
 const noChaos = { failureRate: 0, malformedRate: 0, latencyMs: [0, 0] };
@@ -24,7 +56,7 @@ async function runStep({ graph, input, seed, chaos, limits, snapshot, approvals 
     snapshot,
     approvals,
     providerFor: () => createSimulatedProvider({ chaos, sleep: instant }),
-    tools: createToolRegistry(builtinTools),
+    tools: createToolRegistry([...builtinTools, httpStub, ticketStub]),
     onEvent: (e) => void events.push(e),
     sleep: instant,
     now: () => 0,
@@ -251,6 +283,108 @@ scenarios.push(
     input: dailyIncidentDigest.sampleInput,
     seed: 7,
     parallel: true,
+    steps: [{}],
+  }),
+);
+
+const httpInput = { text: 'She said "hello"\nand left.', id: 42, source: 'email' };
+
+scenarios.push(
+  await scenario({
+    name: 'http_request_json_body',
+    graph: httpGraph({
+      method: 'POST',
+      url: 'https://api.example.com/tickets/{{ $input.id }}',
+      headers: { 'X-Source': '{{ $input.source }}' },
+      body: '{"text":"{{ $input.text }}","meta":{"n":1,"tags":["a","{{ $input.source }}"],"missing":"{{ $input.nope }}"},"all":"{{ $input }}","note":"From {{ $input.source }}"}',
+      connectionId: 'c0ffee',
+      writeState: { status: '{{ output.status }}' },
+    }),
+    input: httpInput,
+    seed: 11,
+    steps: [{}],
+  }),
+);
+
+scenarios.push(
+  await scenario({
+    name: 'http_request_text_body',
+    graph: httpGraph({ method: 'PUT', url: 'https://api.example.com/notes', body: 'plain {{ $input.text }}' }),
+    input: httpInput,
+    seed: 11,
+    steps: [{}],
+  }),
+);
+
+scenarios.push(
+  await scenario({
+    name: 'http_request_whole_reference_body',
+    graph: httpGraph({ method: 'POST', url: 'https://api.example.com/echo', body: ' {{ $input }} ' }),
+    input: httpInput,
+    seed: 11,
+    steps: [{}],
+  }),
+);
+
+scenarios.push(
+  await scenario({
+    name: 'http_request_get',
+    graph: httpGraph({ url: 'https://api.example.com/items?source={{ $input.source }}' }),
+    input: httpInput,
+    seed: 11,
+    steps: [{}],
+  }),
+);
+
+scenarios.push(
+  await scenario({
+    name: 'http_request_missing',
+    graph: httpGraph({ url: 'https://api.example.com/missing' }),
+    input: httpInput,
+    seed: 11,
+    steps: [{}],
+  }),
+);
+
+scenarios.push(
+  await scenario({
+    name: 'http_request_busy_retries',
+    graph: httpGraph({ url: 'https://api.example.com/busy', retries: 2 }),
+    input: httpInput,
+    seed: 11,
+    steps: [{}],
+  }),
+);
+
+scenarios.push(
+  await scenario({
+    name: 'http_request_chaos',
+    graph: httpGraph({ url: 'https://api.example.com/items', retries: 3 }),
+    input: httpInput,
+    seed: 3,
+    chaos: chaosy,
+    steps: [{}],
+  }),
+);
+
+scenarios.push(
+  await scenario({
+    name: 'hosted_custom_tool',
+    graph: {
+      nodes: [
+        { id: 'start', name: 'Start', position: { x: 0, y: 0 }, type: 'trigger', config: {} },
+        { id: 'helper', name: 'Helper', position: { x: 200, y: 0 }, type: 'agent', config: { tools: ['tickets.create', 'kb.search', 'http.request'] } },
+        { id: 'file', name: 'File a ticket', position: { x: 400, y: 0 }, type: 'tool', config: { tool: 'tickets.create', args: { title: '{{ $input.text }}' } } },
+        { id: 'done', name: 'Done', position: { x: 600, y: 0 }, type: 'output', config: { template: '{{ nodes.file.output.body }}' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'start', target: 'helper' },
+        { id: 'e2', source: 'helper', target: 'file' },
+        { id: 'e3', source: 'file', target: 'done' },
+      ],
+    },
+    input: { text: 'The export page shows an error.' },
+    seed: 5,
     steps: [{}],
   }),
 );
