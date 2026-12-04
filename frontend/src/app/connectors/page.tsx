@@ -1,8 +1,9 @@
 import { redirect } from 'next/navigation';
-import { listConnections, listCustomTools, workspaceExternal } from '@switchyard/api';
+import { listConnections, listCustomTools, listMcpServers, workspaceExternal } from '@switchyard/api';
 import { AppShell } from '@/components/AppShell';
 import { ConnectionsManager } from '@/components/ConnectionsManager';
 import { CustomToolsManager } from '@/components/CustomToolsManager';
+import { McpServersManager } from '@/components/McpServersManager';
 import { getCtx, tryGetSession } from '@/lib/server';
 
 export const dynamic = 'force-dynamic';
@@ -12,7 +13,8 @@ export default async function ConnectorsPage() {
   const session = await tryGetSession();
   if (!session) redirect('/login');
   const ctx = await getCtx(session);
-  const [connections, tools, external] = await Promise.all([listConnections(ctx), listCustomTools(ctx), workspaceExternal(ctx)]);
+  const [connections, tools, servers, external] = await Promise.all([listConnections(ctx), listCustomTools(ctx), listMcpServers(ctx), workspaceExternal(ctx)]);
+  const connectionOptions = connections.map((c) => ({ id: c.id, name: c.name, host: c.host }));
   const canManage = session.active.role === 'owner' && external;
 
   return (
@@ -31,7 +33,18 @@ export default async function ConnectorsPage() {
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
             A custom tool lets an agent or a tool node call your API. Each tool shows in the tool list of the builder.
           </p>
-          <CustomToolsManager tools={tools} connections={connections.map((c) => ({ id: c.id, name: c.name, host: c.host }))} canManage={canManage} />
+          <CustomToolsManager tools={tools} connections={connectionOptions} canManage={canManage} />
+        </section>
+        <section aria-labelledby="mcp-h" style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 32 }}>
+          <h2 id="mcp-h" style={{ fontSize: 18 }}>MCP servers</h2>
+          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+            An MCP server gives a set of tools through the Model Context Protocol. Agents and tool nodes can call these tools.
+          </p>
+          <McpServersManager
+            servers={servers.map((s) => ({ ...s, tools: s.tools.map((t) => ({ name: t.name, description: t.description })) }))}
+            connections={connectionOptions}
+            canManage={canManage}
+          />
         </section>
       </main>
     </AppShell>

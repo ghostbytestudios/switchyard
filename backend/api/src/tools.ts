@@ -1,5 +1,5 @@
-import { and, asc, eq } from 'drizzle-orm';
-import { schema } from '@switchyard/db';
+import { and, asc, eq, like } from 'drizzle-orm';
+import { schema, type TenantTx } from '@switchyard/db';
 import { builtinTools } from '@switchyard/engine';
 import { HTTP_TOOL } from '@switchyard/shared';
 import { requireExternal } from './connections';
@@ -21,6 +21,16 @@ export type CustomToolInput = {
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,39}(\.[a-z][a-z0-9_]{0,39})?$/;
 const HEADER = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,80}$/;
 const reserved = new Set([HTTP_TOOL, ...builtinTools.map((t) => t.name)]);
+const reservedPrefixes = new Set([HTTP_TOOL, ...builtinTools.map((t) => t.name)].map((name) => name.split('.')[0]!));
+const SERVER_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+
+async function connectionExists(t: TenantTx, ctx: Ctx, connectionId: string) {
+  const [connection] = await t
+    .select({ id: schema.connections.id })
+    .from(schema.connections)
+    .where(and(eq(schema.connections.tenantId, ctx.tenantId), eq(schema.connections.id, connectionId)));
+  return Boolean(connection);
+}
 
 function parseParameters(input: unknown): Record<string, unknown> {
   if (input === undefined || input === null || input === '') return { type: 'object', properties: {} };
@@ -61,13 +71,10 @@ export async function saveCustomTool(ctx: Ctx, input: CustomToolInput) {
   const connectionId = input.connectionId || null;
   return tx(ctx, async (t) => {
     await requireExternal(t, ctx);
-    if (connectionId) {
-      const [connection] = await t
-        .select({ id: schema.connections.id })
-        .from(schema.connections)
-        .where(and(eq(schema.connections.tenantId, ctx.tenantId), eq(schema.connections.id, connectionId)));
-      if (!connection) throw new ApiError(400, 'The connection does not exist.');
-    }
+    if (connectionId && !(await connectionExists(t, ctx, connectionId))) throw new ApiError(400, 'The connection does not exist.');
+    const prefix = name.split('.')[0]!;
+    const [server] = await t.select({ id: schema.mcpServers.id }).from(schema.mcpServers).where(eq(schema.mcpServers.name, prefix));
+    if (server && name.includes('.')) throw new ApiError(400, `The name "${prefix}" is an MCP server of this workspace. Use a different first part for the tool name.`);
     const values = { description, parameters, method: input.method, url, headers, body, connectionId };
     const [row] = await t
       .insert(schema.customTools)
@@ -112,10 +119,84 @@ export async function deleteCustomTool(ctx: Ctx, id: string) {
   });
 }
 
+export type McpServerInput = { name: string; url: string; connectionId?: string | null };
+
+export async function saveMcpServer(ctx: Ctx, input: McpServerInput) {
+  requireRole(ctx, 'manage');
+  const name = input.name.trim();
+  if (!SERVER_NAME.test(name)) throw new ApiError(400, 'Use lowercase letters, digits and _ for the server name.');
+  if (reservedPrefixes.has(name)) throw new ApiError(400, `The name "${name}" is in use by the built-in tools.`);
+  const url = input.url.trim();
+  if (!/^https?:\/\/[^\s]+$/i.test(url) || url.length > 2000) throw new ApiError(400, 'The URL must start with http:// or https://.');
+  const connectionId = input.connectionId || null;
+  return tx(ctx, async (t) => {
+    await requireExternal(t, ctx);
+    if (connectionId && !(await connectionExists(t, ctx, connectionId))) throw new ApiError(400, 'The connection does not exist.');
+    const [clash] = await t.select({ id: schema.customTools.id }).from(schema.customTools).where(like(schema.customTools.name, `${name}.%`));
+    if (clash) throw new ApiError(400, `A custom tool has a name that starts with "${name}.". Use a different server name.`);
+    const values = { url, connectionId, status: 'pending' as const, lastError: null, updatedAt: new Date() };
+    const [row] = await t
+      .insert(schema.mcpServers)
+      .values({ tenantId: ctx.tenantId, name, ...values, createdBy: ctx.userId })
+      .onConflictDoUpdate({ target: [schema.mcpServers.tenantId, schema.mcpServers.name], set: values })
+      .returning({ id: schema.mcpServers.id, name: schema.mcpServers.name });
+    await audit(t, ctx, 'mcp_server.saved', row!.id, { name, url });
+    return row!;
+  });
+}
+
+export async function listMcpServers(ctx: Ctx) {
+  requireRole(ctx, 'read');
+  return tx(ctx, (t) =>
+    t
+      .select({
+        id: schema.mcpServers.id,
+        name: schema.mcpServers.name,
+        url: schema.mcpServers.url,
+        connectionId: schema.mcpServers.connectionId,
+        status: schema.mcpServers.status,
+        protocol: schema.mcpServers.protocol,
+        tools: schema.mcpServers.tools,
+        lastError: schema.mcpServers.lastError,
+        syncedAt: schema.mcpServers.syncedAt,
+      })
+      .from(schema.mcpServers)
+      .orderBy(asc(schema.mcpServers.name)),
+  );
+}
+
+export async function refreshMcpServer(ctx: Ctx, id: string) {
+  requireRole(ctx, 'manage');
+  return tx(ctx, async (t) => {
+    await requireExternal(t, ctx);
+    const updated = await t
+      .update(schema.mcpServers)
+      .set({ status: 'pending', lastError: null, updatedAt: new Date() })
+      .where(and(eq(schema.mcpServers.tenantId, ctx.tenantId), eq(schema.mcpServers.id, id)))
+      .returning({ id: schema.mcpServers.id });
+    if (updated.length === 0) throw new ApiError(404, 'No MCP server has that id.');
+  });
+}
+
+export async function deleteMcpServer(ctx: Ctx, id: string) {
+  requireRole(ctx, 'manage');
+  return tx(ctx, async (t) => {
+    const deleted = await t
+      .delete(schema.mcpServers)
+      .where(and(eq(schema.mcpServers.tenantId, ctx.tenantId), eq(schema.mcpServers.id, id)))
+      .returning({ name: schema.mcpServers.name });
+    if (deleted.length === 0) throw new ApiError(404, 'No MCP server has that id.');
+    await audit(t, ctx, 'mcp_server.removed', id, { name: deleted[0]!.name });
+  });
+}
+
 export async function listWorkspaceTools(ctx: Ctx) {
-  const custom = await listCustomTools(ctx);
+  const [custom, servers] = await Promise.all([listCustomTools(ctx), listMcpServers(ctx)]);
   return [
     ...builtinTools.map(({ name, description }) => ({ name, description, source: 'built-in' as const })),
     ...custom.map(({ name, description }) => ({ name, description, source: 'custom' as const })),
+    ...servers.flatMap((server) =>
+      server.tools.map((tool) => ({ name: `${server.name}.${tool.name}`, description: tool.description, source: 'mcp' as const })),
+    ),
   ];
 }

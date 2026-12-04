@@ -349,6 +349,7 @@ fn tool_host(server: &Server, external: bool) -> WorkerTools {
                 connection(server, "bearer", None),
             )]),
             custom: HashMap::from([(tool.name.clone(), tool)]),
+            mcp: HashMap::new(),
             vars: json!({ "area": "v2", "team": "support" }),
         },
         Arc::new(AtomicBool::new(false)),

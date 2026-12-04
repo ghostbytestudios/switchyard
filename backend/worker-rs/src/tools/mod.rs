@@ -1,8 +1,9 @@
 pub mod http;
+pub mod mcp;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
@@ -16,6 +17,7 @@ use switchyard_keyvault::{load_private_key, open, SealedSecret};
 use crate::db::{begin_tenant, Db};
 use crate::net::NetPolicy;
 use http::{perform, Connection, HttpCall};
+use mcp::{McpClient, McpTool};
 
 const EXTERNAL_OFF: &str =
     "External requests are off in the demo workspace. Use your own workspace for this node.";
@@ -38,10 +40,41 @@ pub struct CustomTool {
     pub connection_id: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct McpServer {
+    pub url: String,
+    pub connection_id: Option<String>,
+    pub protocol: Option<String>,
+    pub tools: Vec<McpTool>,
+}
+
+pub fn mcp_tools_from(stored: &Value) -> Vec<McpTool> {
+    stored
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| {
+            Some(McpTool {
+                name: tool.get("name")?.as_str()?.to_string(),
+                description: tool
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                input_schema: tool
+                    .get("inputSchema")
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "type": "object" })),
+            })
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub struct ToolSet {
     pub connections: HashMap<String, Connection>,
     pub custom: HashMap<String, CustomTool>,
+    pub mcp: HashMap<String, McpServer>,
     pub vars: Value,
 }
 
@@ -50,6 +83,8 @@ pub struct WorkerTools {
     external: bool,
     connections: HashMap<String, Connection>,
     custom: HashMap<String, CustomTool>,
+    mcp: HashMap<String, McpServer>,
+    clients: Mutex<HashMap<String, Arc<McpClient>>>,
     vars: Value,
     cancel: Arc<AtomicBool>,
 }
@@ -81,9 +116,47 @@ impl WorkerTools {
             external,
             connections: set.connections,
             custom: set.custom,
+            mcp: set.mcp,
+            clients: Mutex::new(HashMap::new()),
             vars: set.vars,
             cancel,
         }
+    }
+
+    fn mcp_tool(&self, name: &str) -> Option<(&str, &McpServer, &McpTool)> {
+        let (server_name, tool_name) = name.split_once('.')?;
+        let (key, server) = self.mcp.get_key_value(server_name)?;
+        let tool = server.tools.iter().find(|t| t.name == tool_name)?;
+        Some((key.as_str(), server, tool))
+    }
+
+    fn mcp_request(
+        &self,
+        key: &str,
+        server: &McpServer,
+        tool: &McpTool,
+        args: &Value,
+    ) -> Result<Value, ToolFailure> {
+        self.check()?;
+        let known = self.clients.lock().unwrap().get(key).cloned();
+        let client = match known {
+            Some(client) => client,
+            None => {
+                let connection = self.connection(server.connection_id.as_deref())?.cloned();
+                let client = Arc::new(McpClient::new(
+                    self.net,
+                    &server.url,
+                    connection,
+                    server.protocol.as_deref(),
+                ));
+                self.clients
+                    .lock()
+                    .unwrap()
+                    .insert(key.to_string(), client.clone());
+                client
+            }
+        };
+        client.call_tool(&tool.name, args, &tool.input_schema)
     }
 
     fn custom_request(&self, tool: &CustomTool, args: &Value) -> Result<Value, ToolFailure> {
@@ -188,10 +261,17 @@ impl ToolHost for WorkerTools {
                 parameters: None,
             });
         }
-        self.custom.get(name).map(|tool| ToolSpec {
-            name: tool.name.clone(),
+        if let Some(tool) = self.custom.get(name) {
+            return Some(ToolSpec {
+                name: tool.name.clone(),
+                description: tool.description.clone(),
+                parameters: Some(tool.parameters.clone()),
+            });
+        }
+        self.mcp_tool(name).map(|(_, _, tool)| ToolSpec {
+            name: name.to_string(),
             description: tool.description.clone(),
-            parameters: Some(tool.parameters.clone()),
+            parameters: Some(tool.input_schema.clone()),
         })
     }
 
@@ -199,9 +279,11 @@ impl ToolHost for WorkerTools {
         if name == HTTP_TOOL {
             return Some(self.http_request(args));
         }
-        self.custom
-            .get(name)
-            .map(|tool| self.custom_request(tool, args))
+        if let Some(tool) = self.custom.get(name) {
+            return Some(self.custom_request(tool, args));
+        }
+        self.mcp_tool(name)
+            .map(|(key, server, tool)| self.mcp_request(key, server, tool, args))
     }
 }
 
@@ -233,6 +315,24 @@ fn wanted_tools(graph: &WorkflowGraph) -> Vec<String> {
         .into_iter()
         .filter(|name| !is_builtin(name) && name != HTTP_TOOL)
         .collect()
+}
+
+pub fn open_connection(
+    row: &tokio_postgres::Row,
+    key: &switchyard_keyvault::PrivateKey,
+    tenant_id: &str,
+) -> Result<Connection> {
+    let sealed: SealedSecret = serde_json::from_value(row.get("sealed"))
+        .map_err(|e| anyhow!("a stored connection is not in the sealed format: {e}"))?;
+    let secret = open(&sealed, key, tenant_id)
+        .map_err(|e| anyhow!("a stored connection did not open: {e}"))?;
+    Ok(Connection {
+        name: row.get("name"),
+        kind: row.get("kind"),
+        host: row.get("host"),
+        param: row.get("param"),
+        secret,
+    })
 }
 
 pub async fn load(
@@ -303,6 +403,34 @@ pub async fn load(
         }
         set.custom.insert(tool.name.clone(), tool);
     }
+    let server_names: Vec<String> = tool_names
+        .iter()
+        .filter(|name| !set.custom.contains_key(*name))
+        .filter_map(|name| name.split_once('.').map(|(server, _)| server.to_string()))
+        .collect::<HashSet<String>>()
+        .into_iter()
+        .collect();
+    let server_rows = if server_names.is_empty() {
+        Vec::new()
+    } else {
+        tx.query(
+            "select name, url, connection_id::text, protocol, tools from mcp_servers where name = any($1)",
+            &[&server_names],
+        )
+        .await?
+    };
+    for row in server_rows {
+        let server = McpServer {
+            url: row.get("url"),
+            connection_id: row.get("connection_id"),
+            protocol: row.get("protocol"),
+            tools: mcp_tools_from(&row.get::<_, Value>("tools")),
+        };
+        if let Some(id) = &server.connection_id {
+            wanted.insert(id.clone());
+        }
+        set.mcp.insert(row.get("name"), server);
+    }
     let rows = if wanted.is_empty() {
         Vec::new()
     } else {
@@ -329,21 +457,9 @@ pub async fn load(
             if !wanted.contains(&id) {
                 continue;
             }
-            let sealed: SealedSecret = serde_json::from_value(row.get("sealed"))
-                .map_err(|e| anyhow!("a stored connection is not in the sealed format: {e}"))?;
-            let secret = open(&sealed, &key, tenant_id)
-                .map_err(|e| anyhow!("a stored connection did not open: {e}"))?;
-            secrets.push(secret.clone());
-            set.connections.insert(
-                id,
-                Connection {
-                    name: row.get("name"),
-                    kind: row.get("kind"),
-                    host: row.get("host"),
-                    param: row.get("param"),
-                    secret,
-                },
-            );
+            let connection = open_connection(&row, &key, tenant_id)?;
+            secrets.push(connection.secret.clone());
+            set.connections.insert(id, connection);
         }
     }
     Ok((WorkerTools::new(net, external, set, cancel), secrets))

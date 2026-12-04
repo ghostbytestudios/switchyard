@@ -7,15 +7,19 @@ import {
   ctxFor,
   deleteConnection,
   deleteCustomTool,
+  deleteMcpServer,
   getWorkflow,
   isEmailAllowed,
   listConnections,
+  listMcpServers,
   listWorkspaceTools,
   listProviderKeys,
   listWorkflows,
   provisionUser,
+  refreshMcpServer,
   saveConnection,
   saveCustomTool,
+  saveMcpServer,
   saveProviderKey,
   saveVersion,
   sessionFor,
@@ -256,6 +260,30 @@ suite('backend against Postgres', () => {
       const [row] = await withTenant(db, own.tenantId, (t) => t.select().from(schema.customTools));
       expect(row?.connectionId).toBeNull();
       await deleteCustomTool(own, saved.id);
+    });
+
+    it('saves an MCP server and lists its tools after the worker stores them', async () => {
+      const saved = await saveMcpServer(own, { name: 'docs', url: 'https://mcp.example.com/mcp' });
+      expect((await listMcpServers(own))[0]).toMatchObject({ name: 'docs', status: 'pending', tools: [] });
+      await withTenant(db, own.tenantId, (t) =>
+        t
+          .update(schema.mcpServers)
+          .set({ status: 'ready', tools: [{ name: 'search-docs', description: 'Search the docs.', inputSchema: { type: 'object' } }] })
+          .where(eq(schema.mcpServers.id, saved.id)),
+      );
+      expect(await listWorkspaceTools(own)).toContainEqual({ name: 'docs.search-docs', description: 'Search the docs.', source: 'mcp' });
+      await refreshMcpServer(own, saved.id);
+      expect((await listMcpServers(own))[0]?.status).toBe('pending');
+      const tool = { description: 'x', method: 'GET', url: 'https://a.example.com' };
+      await expect(saveCustomTool(own, { ...tool, name: 'docs.search' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/MCP server/) });
+      await expect(saveMcpServer(own, { name: 'kb', url: 'https://mcp.example.com/mcp' })).rejects.toMatchObject({ status: 400 });
+      await expect(saveMcpServer(own, { name: 'files', url: 'ftp://mcp.example.com' })).rejects.toMatchObject({ status: 400 });
+      const custom = await saveCustomTool(own, { ...tool, name: 'crm2.find' });
+      await expect(saveMcpServer(own, { name: 'crm2', url: 'https://mcp.example.com/mcp' })).rejects.toMatchObject({ status: 400 });
+      await deleteCustomTool(own, custom.id);
+      expect(await listMcpServers(acme)).toHaveLength(0);
+      await deleteMcpServer(own, saved.id);
+      expect(await listMcpServers(own)).toHaveLength(0);
     });
 
     it('keeps connections off in the demo workspace unless the environment turns them on', async () => {

@@ -3,6 +3,7 @@ pub mod config;
 pub mod cron;
 pub mod db;
 pub mod events;
+pub mod mcp_sync;
 pub mod net;
 pub mod providers;
 pub mod queue;
@@ -33,6 +34,12 @@ pub async fn run(config: Config) -> Result<()> {
     tokio::spawn(health_server(db.clone(), config.port, config.concurrency));
     tokio::spawn(cancel_loop(db.clone(), registry.clone(), shutdown.clone()));
     tokio::spawn(schedule_loop(db.clone(), shutdown.clone()));
+    tokio::spawn(mcp_sync_loop(
+        db.clone(),
+        private_key.clone(),
+        net,
+        shutdown.clone(),
+    ));
 
     let semaphore = Arc::new(Semaphore::new(config.concurrency));
     println!(
@@ -190,6 +197,20 @@ async fn fail_run(db: &Db, tenant_id: &str, run_id: &str) {
         )
         .await;
     let _ = tx.commit().await;
+}
+
+async fn mcp_sync_loop(
+    db: Db,
+    private_key: Option<String>,
+    net: net::NetPolicy,
+    shutdown: Arc<AtomicBool>,
+) {
+    while !shutdown.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if let Err(err) = mcp_sync::tick(&db, private_key.as_deref(), net).await {
+            eprintln!("MCP sync failed: {err}");
+        }
+    }
 }
 
 async fn cancel_loop(db: Db, registry: CancelRegistry, shutdown: Arc<AtomicBool>) {

@@ -164,6 +164,25 @@ export const customTools = pgTable('custom_tools', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export type McpToolInfo = { name: string; description: string; inputSchema: Record<string, unknown> };
+export type McpServerStatus = 'pending' | 'syncing' | 'ready' | 'failed';
+
+export const mcpServers = pgTable('mcp_servers', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  connectionId: uuid('connection_id'),
+  status: text('status').$type<McpServerStatus>().notNull().default('pending'),
+  protocol: text('protocol'),
+  tools: jsonb('tools').$type<McpToolInfo[]>().notNull().default([]),
+  lastError: text('last_error'),
+  syncedAt: timestamp('synced_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const apiKeys = pgTable('api_keys', {
   id: uuid('id').primaryKey().defaultRandom(),
   tenantId: uuid('tenant_id').notNull(),

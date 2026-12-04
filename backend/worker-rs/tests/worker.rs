@@ -729,3 +729,189 @@ async fn an_http_node_calls_an_api_with_a_sealed_connection() {
         .await
         .unwrap();
 }
+
+fn mcp_echo_server() -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+            let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let result = match request["method"].as_str() {
+                Some("tools/list") => {
+                    json!({ "tools": [{ "name": "echo", "description": "Echo the text.",
+                    "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } } } }] })
+                }
+                _ => json!({ "content": [{ "type": "text", "text": "echo" }],
+                    "structuredContent": { "echo": request["params"]["arguments"]["text"] } }),
+            };
+            let reply =
+                json!({ "jsonrpc": "2.0", "id": request["id"], "result": result }).to_string();
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn an_mcp_server_gives_its_tools_to_a_workflow() {
+    let Some(fx) = fixture().await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let pair = switchyard_keyvault::generate_key_pair().unwrap();
+    let url = mcp_echo_server();
+    let open_net = NetPolicy {
+        allow_private: true,
+        demo_external: true,
+    };
+
+    let client = fx.db.client().await.unwrap();
+    client
+        .execute("delete from mcp_servers where name = 'worker_mcp'", &[])
+        .await
+        .unwrap();
+    client
+        .execute(
+            "update mcp_servers set status = 'failed' where status in ('pending', 'syncing')",
+            &[],
+        )
+        .await
+        .unwrap();
+    let server = client
+        .query_one(
+            "insert into mcp_servers (tenant_id, name, url) values ($1::text::uuid, 'worker_mcp', $2) returning id::text",
+            &[&fx.tenant, &url],
+        )
+        .await
+        .unwrap();
+    let server_id: String = server.get(0);
+
+    let refused = NetPolicy {
+        allow_private: true,
+        demo_external: false,
+    };
+    assert_eq!(
+        switchyard_worker::mcp_sync::tick(&fx.db, Some(&pair.private_key), refused)
+            .await
+            .unwrap(),
+        1
+    );
+    let row = client
+        .query_one(
+            "select status, last_error from mcp_servers where id = $1::text::uuid",
+            &[&server_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>("status"), "failed");
+    assert!(row
+        .get::<_, Option<String>>("last_error")
+        .unwrap()
+        .contains("off in the demo workspace"));
+
+    client
+        .execute(
+            "update mcp_servers set status = 'pending' where id = $1::text::uuid",
+            &[&server_id],
+        )
+        .await
+        .unwrap();
+    switchyard_worker::mcp_sync::tick(&fx.db, Some(&pair.private_key), open_net)
+        .await
+        .unwrap();
+    let row = client
+        .query_one(
+            "select status, protocol, tools from mcp_servers where id = $1::text::uuid",
+            &[&server_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>("status"), "ready");
+    assert_eq!(row.get::<_, Option<String>>("protocol").unwrap(), "modern");
+    assert_eq!(row.get::<_, Value>("tools")[0]["name"], "echo");
+
+    let graph = json!({
+        "nodes": [
+            { "type": "trigger", "id": "start", "name": "Start", "position": { "x": 0, "y": 0 }, "config": { "kind": "manual" } },
+            { "type": "tool", "id": "echo", "name": "Echo", "position": { "x": 0, "y": 100 },
+              "config": { "tool": "worker_mcp.echo", "args": { "text": "{{ $input.text }}" },
+                          "retries": 0, "timeoutMs": 5000, "writeState": {} } },
+            { "type": "output", "id": "out", "name": "Out", "position": { "x": 0, "y": 200 },
+              "config": { "template": "{{ nodes.echo.output.echo }}" } }
+        ],
+        "edges": [
+            { "id": "e1", "source": "start", "target": "echo" },
+            { "id": "e2", "source": "echo", "target": "out" }
+        ],
+        "state": {}
+    });
+    let wf = client
+        .query_one(
+            "insert into workflows (tenant_id, name, sample_input, current_version) \
+             values ($1::text::uuid, 'MCP tool test', '{\"text\":\"\"}', 1) returning id::text",
+            &[&fx.tenant],
+        )
+        .await
+        .unwrap();
+    let wf_id: String = wf.get(0);
+    let version = client
+        .query_one(
+            "insert into workflow_versions (tenant_id, workflow_id, version, graph) \
+             values ($1::text::uuid, $2::text::uuid, 1, $3) returning id::text",
+            &[&fx.tenant, &wf_id, &graph],
+        )
+        .await
+        .unwrap();
+    let version_id: String = version.get(0);
+
+    let run_id = enqueue(
+        &fx.db,
+        &fx.tenant,
+        &wf_id,
+        &version_id,
+        json!({ "text": "hello from the run" }),
+    )
+    .await;
+    run_claimed(&fx, &pair.private_key, open_net).await;
+    assert_eq!(run_status(&fx.db, &run_id).await, "succeeded");
+    let output: Value = client
+        .query_one(
+            "select output from runs where id = $1::text::uuid",
+            &[&run_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(output, "hello from the run");
+
+    client
+        .execute("delete from workflows where id = $1::text::uuid", &[&wf_id])
+        .await
+        .unwrap();
+    client
+        .execute(
+            "delete from mcp_servers where id = $1::text::uuid",
+            &[&server_id],
+        )
+        .await
+        .unwrap();
+}

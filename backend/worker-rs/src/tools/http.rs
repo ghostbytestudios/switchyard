@@ -30,7 +30,7 @@ pub struct HttpCall<'a> {
     pub connection: Option<&'a Connection>,
 }
 
-fn refuse(message: impl Into<String>) -> ToolFailure {
+pub fn refuse(message: impl Into<String>) -> ToolFailure {
     ToolFailure {
         message: message.into(),
         retryable: false,
@@ -57,7 +57,7 @@ fn header_value_ok(value: &str) -> bool {
     value.len() <= 8192 && !value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
 }
 
-fn snippet(text: &str) -> String {
+pub fn snippet(text: &str) -> String {
     let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() > 300 {
         let cut: String = flat.chars().take(300).collect();
@@ -155,7 +155,13 @@ fn apply_connection(
     Ok(())
 }
 
-pub fn perform(net: NetPolicy, call: HttpCall) -> Result<Value, ToolFailure> {
+pub struct Prepared {
+    pub request: ureq::Request,
+    pub payload: Option<String>,
+    pub host: String,
+}
+
+pub fn prepare(net: NetPolicy, call: HttpCall) -> Result<Prepared, ToolFailure> {
     let method = call.method.to_uppercase();
     if !METHODS.contains(&method.as_str()) {
         return Err(refuse(format!(
@@ -214,8 +220,52 @@ pub fn perform(net: NetPolicy, call: HttpCall) -> Result<Value, ToolFailure> {
     for (name, value) in &headers {
         request = request.set(name, value);
     }
+    Ok(Prepared {
+        request,
+        payload: payload.map(|(text, _)| text),
+        host,
+    })
+}
+
+pub fn transport_failure(host: &str, transport: &ureq::Transport) -> ToolFailure {
+    let mut parts: Vec<String> = transport
+        .message()
+        .map(str::to_string)
+        .into_iter()
+        .collect();
+    let mut source = std::error::Error::source(transport);
+    while let Some(inner) = source {
+        parts.push(inner.to_string());
+        source = inner.source();
+    }
+    if let Some(reason) = parts.iter().find(|p| p.contains("is not a public address")) {
+        return refuse(reason.clone());
+    }
+    let detail = if parts.is_empty() {
+        "no details".to_string()
+    } else {
+        parts.join(": ")
+    };
+    ToolFailure {
+        message: format!(
+            "The request to {host} did not complete ({}): {detail}",
+            transport.kind()
+        ),
+        retryable: matches!(
+            transport.kind(),
+            ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed | ureq::ErrorKind::Io
+        ),
+    }
+}
+
+pub fn perform(net: NetPolicy, call: HttpCall) -> Result<Value, ToolFailure> {
+    let Prepared {
+        request,
+        payload,
+        host,
+    } = prepare(net, call)?;
     let sent = match &payload {
-        Some((text, _)) => request.send_string(text),
+        Some(text) => request.send_string(text),
         None => request.call(),
     };
 
@@ -246,36 +296,6 @@ pub fn perform(net: NetPolicy, call: HttpCall) -> Result<Value, ToolFailure> {
             };
             Err(ToolFailure { message, retryable })
         }
-        Err(ureq::Error::Transport(transport)) => {
-            let mut parts: Vec<String> = transport
-                .message()
-                .map(str::to_string)
-                .into_iter()
-                .collect();
-            let mut source = std::error::Error::source(&transport);
-            while let Some(inner) = source {
-                parts.push(inner.to_string());
-                source = inner.source();
-            }
-            if let Some(reason) = parts.iter().find(|p| p.contains("is not a public address")) {
-                return Err(refuse(reason.clone()));
-            }
-            let detail = if parts.is_empty() {
-                "no details".to_string()
-            } else {
-                parts.join(": ")
-            };
-            let retryable = matches!(
-                transport.kind(),
-                ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed | ureq::ErrorKind::Io
-            );
-            Err(ToolFailure {
-                message: format!(
-                    "The request to {host} did not complete ({}): {detail}",
-                    transport.kind()
-                ),
-                retryable,
-            })
-        }
+        Err(ureq::Error::Transport(transport)) => Err(transport_failure(&host, &transport)),
     }
 }
