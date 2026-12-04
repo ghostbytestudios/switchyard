@@ -1176,8 +1176,276 @@ pub struct RouterConfig {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct RouterConfigRoutesItem {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub conditions: ::std::vec::Vec<RouterConfigRoutesItemConditionsItem>,
     pub equals: ::std::string::String,
+    #[serde(
+        rename = "match",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub match_: ::std::option::Option<RouterConfigRoutesItemMatch>,
     pub route: ::std::string::String,
+}
+#[doc = "`RouterConfigRoutesItemConditionsItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RouterConfigRoutesItemConditionsItem {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub compare: ::std::option::Option<RouterConfigRoutesItemConditionsItemCompare>,
+    #[serde(
+        rename = "ignoreCase",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub ignore_case: ::std::option::Option<bool>,
+    pub op: RouterConfigRoutesItemConditionsItemOp,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub value: ::std::option::Option<RouterConfigRoutesItemConditionsItemValue>,
+}
+#[doc = "`RouterConfigRoutesItemConditionsItemCompare`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct RouterConfigRoutesItemConditionsItemCompare(::std::string::String);
+impl ::std::ops::Deref for RouterConfigRoutesItemConditionsItemCompare {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<RouterConfigRoutesItemConditionsItemCompare> for ::std::string::String {
+    fn from(value: RouterConfigRoutesItemConditionsItemCompare) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for RouterConfigRoutesItemConditionsItemCompare {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for RouterConfigRoutesItemConditionsItemCompare {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 2000usize {
+            return Err("longer than 2000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for RouterConfigRoutesItemConditionsItemCompare
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for RouterConfigRoutesItemConditionsItemCompare {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`RouterConfigRoutesItemConditionsItemOp`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum RouterConfigRoutesItemConditionsItemOp {
+    #[serde(rename = "equals")]
+    Equals,
+    #[serde(rename = "not_equals")]
+    NotEquals,
+    #[serde(rename = "contains")]
+    Contains,
+    #[serde(rename = "not_contains")]
+    NotContains,
+    #[serde(rename = "starts_with")]
+    StartsWith,
+    #[serde(rename = "ends_with")]
+    EndsWith,
+    #[serde(rename = "matches")]
+    Matches,
+    #[serde(rename = "gt")]
+    Gt,
+    #[serde(rename = "gte")]
+    Gte,
+    #[serde(rename = "lt")]
+    Lt,
+    #[serde(rename = "lte")]
+    Lte,
+    #[serde(rename = "is_empty")]
+    IsEmpty,
+    #[serde(rename = "is_not_empty")]
+    IsNotEmpty,
+}
+impl ::std::fmt::Display for RouterConfigRoutesItemConditionsItemOp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Equals => f.write_str("equals"),
+            Self::NotEquals => f.write_str("not_equals"),
+            Self::Contains => f.write_str("contains"),
+            Self::NotContains => f.write_str("not_contains"),
+            Self::StartsWith => f.write_str("starts_with"),
+            Self::EndsWith => f.write_str("ends_with"),
+            Self::Matches => f.write_str("matches"),
+            Self::Gt => f.write_str("gt"),
+            Self::Gte => f.write_str("gte"),
+            Self::Lt => f.write_str("lt"),
+            Self::Lte => f.write_str("lte"),
+            Self::IsEmpty => f.write_str("is_empty"),
+            Self::IsNotEmpty => f.write_str("is_not_empty"),
+        }
+    }
+}
+impl ::std::str::FromStr for RouterConfigRoutesItemConditionsItemOp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "equals" => Ok(Self::Equals),
+            "not_equals" => Ok(Self::NotEquals),
+            "contains" => Ok(Self::Contains),
+            "not_contains" => Ok(Self::NotContains),
+            "starts_with" => Ok(Self::StartsWith),
+            "ends_with" => Ok(Self::EndsWith),
+            "matches" => Ok(Self::Matches),
+            "gt" => Ok(Self::Gt),
+            "gte" => Ok(Self::Gte),
+            "lt" => Ok(Self::Lt),
+            "lte" => Ok(Self::Lte),
+            "is_empty" => Ok(Self::IsEmpty),
+            "is_not_empty" => Ok(Self::IsNotEmpty),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for RouterConfigRoutesItemConditionsItemOp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RouterConfigRoutesItemConditionsItemOp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`RouterConfigRoutesItemConditionsItemValue`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct RouterConfigRoutesItemConditionsItemValue(::std::string::String);
+impl ::std::ops::Deref for RouterConfigRoutesItemConditionsItemValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<RouterConfigRoutesItemConditionsItemValue> for ::std::string::String {
+    fn from(value: RouterConfigRoutesItemConditionsItemValue) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for RouterConfigRoutesItemConditionsItemValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for RouterConfigRoutesItemConditionsItemValue {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 2000usize {
+            return Err("longer than 2000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RouterConfigRoutesItemConditionsItemValue {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for RouterConfigRoutesItemConditionsItemValue {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`RouterConfigRoutesItemMatch`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum RouterConfigRoutesItemMatch {
+    #[serde(rename = "all")]
+    All,
+    #[serde(rename = "any")]
+    Any,
+}
+impl ::std::fmt::Display for RouterConfigRoutesItemMatch {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::All => f.write_str("all"),
+            Self::Any => f.write_str("any"),
+        }
+    }
+}
+impl ::std::str::FromStr for RouterConfigRoutesItemMatch {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "all" => Ok(Self::All),
+            "any" => Ok(Self::Any),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for RouterConfigRoutesItemMatch {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RouterConfigRoutesItemMatch {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 #[doc = "`RouterNodeId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

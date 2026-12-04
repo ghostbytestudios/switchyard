@@ -5,6 +5,7 @@ import { modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/share
 import { describeCron } from '@/lib/cron';
 import { kindLabel, type ConnectionOption, type ModelOption, type ToolOption } from '@/lib/graph-edit';
 import { NodeIcon } from '../icons';
+import { ConditionList } from './ConditionFields';
 
 type Props = {
   node: WorkflowNode;
@@ -239,10 +240,11 @@ function ScheduleFields({ node, set }: { node: NodeOf<'schedule'>; set: (c: Node
   );
 }
 
+type Route = NodeOf<'router'>['config']['routes'][number];
+
 function RouterFields({ node, set }: { node: NodeOf<'router'>; set: (c: NodeOf<'router'>['config']) => void }) {
   const c = node.config;
-  const setRoute = (i: number, patch: Partial<{ route: string; equals: string }>) =>
-    set({ ...c, routes: c.routes.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  const replaceRoute = (i: number, next: Route) => set({ ...c, routes: c.routes.map((r, j) => (j === i ? next : r)) });
   return (
     <>
       <Field label="Value to test" hint="A template, for example {{ $state.category }}.">
@@ -250,26 +252,52 @@ function RouterFields({ node, set }: { node: NodeOf<'router'>; set: (c: NodeOf<'
       </Field>
       <fieldset className="kv">
         <legend>Routes</legend>
-        <div className="kv-row kv-head" aria-hidden="true">
-          <span>Route</span>
-          <span>When the value is</span>
-          <span />
-        </div>
-        {c.routes.map((r, i) => (
-          <div key={i} className="kv-row">
-            <input type="text" aria-label={`Route ${i + 1} name`} value={r.route} onChange={(e) => setRoute(i, { route: e.target.value })} />
-            <input type="text" aria-label={`Route ${i + 1} value`} value={r.equals} onChange={(e) => setRoute(i, { equals: e.target.value })} />
-            <button
-              type="button"
-              className="btn btn-sm icon-btn"
-              aria-label={`Remove route ${r.route}`}
-              disabled={c.routes.length === 1}
-              onClick={() => set({ ...c, routes: c.routes.filter((_, j) => j !== i) })}
-            >
-              ×
-            </button>
-          </div>
-        ))}
+        {c.routes.map((r, i) => {
+          const withConditions = (r.conditions?.length ?? 0) > 0;
+          const label = `Route ${i + 1}`;
+          return (
+            <div key={i} className="route-block">
+              <div className="kv-row">
+                <input type="text" aria-label={`${label} name`} value={r.route} onChange={(e) => replaceRoute(i, { ...r, route: e.target.value })} />
+                <select
+                  aria-label={`${label} test`}
+                  value={withConditions ? 'conditions' : 'equals'}
+                  onChange={(e) =>
+                    replaceRoute(
+                      i,
+                      e.target.value === 'conditions'
+                        ? { route: r.route, equals: '', match: 'all', conditions: [{ op: 'contains', compare: r.equals }] }
+                        : { route: r.route, equals: r.conditions?.[0]?.compare ?? '' },
+                    )
+                  }
+                >
+                  <option value="equals">when the value is equal to</option>
+                  <option value="conditions">when conditions are true</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-sm icon-btn"
+                  aria-label={`Remove route ${r.route}`}
+                  disabled={c.routes.length === 1}
+                  onClick={() => set({ ...c, routes: c.routes.filter((_, j) => j !== i) })}
+                >
+                  ×
+                </button>
+              </div>
+              {withConditions ? (
+                <ConditionList
+                  label={label}
+                  match={r.match ?? 'all'}
+                  conditions={r.conditions ?? []}
+                  valuePlaceholder="Empty uses the value to test"
+                  onChange={(next) => replaceRoute(i, { route: r.route, equals: '', match: next.match, conditions: next.conditions })}
+                />
+              ) : (
+                <input type="text" aria-label={`${label} value`} value={r.equals} onChange={(e) => replaceRoute(i, { ...r, equals: e.target.value })} />
+              )}
+            </div>
+          );
+        })}
         <button
           type="button"
           className="btn btn-sm"
@@ -281,10 +309,13 @@ function RouterFields({ node, set }: { node: NodeOf<'router'>; set: (c: NodeOf<'
           Add route
         </button>
       </fieldset>
-      <Field label="Default route" hint="The run takes this route when no value matches.">
+      <Field label="Default route" hint="The run takes this route when no route is true.">
         {(id) => <input id={id} type="text" value={c.defaultRoute} onChange={(e) => set({ ...c, defaultRoute: e.target.value })} />}
       </Field>
-      <p className="hint">Each route has its own output on the node. Drag from an output to connect that route.</p>
+      <p className="hint">
+        The run takes the first route that is true. A condition can compare text, compare numbers, test a regular expression or test for an empty value. Each route has its own output on the
+        node. Drag from an output to connect that route.
+      </p>
     </>
   );
 }

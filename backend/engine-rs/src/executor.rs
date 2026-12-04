@@ -5,6 +5,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use serde_json::{json, Map, Number, Value};
 
+use crate::conditions::{conditions_of, test_group};
 use crate::graph::{is_loop_edge, validate_graph, GraphError};
 use crate::provider::{
     ChatMessage, GenerateRequest, Provider, ProviderMap, RetryableErr, Simulated,
@@ -603,12 +604,29 @@ impl Engine<'_> {
             WorkflowNode::Router { config, .. } => {
                 let scope = self.scope();
                 let value = resolve_string(&config.value, &scope);
-                let route = config
-                    .routes
-                    .iter()
-                    .find(|r| r.equals == value)
-                    .map(|r| r.route.clone())
-                    .unwrap_or_else(|| config.default_route.clone());
+                let mut route = config.default_route.clone();
+                for r in &config.routes {
+                    let hit = if r.conditions.is_empty() {
+                        r.equals == value
+                    } else {
+                        let any =
+                            r.match_.as_ref().map(|m| m.to_string()) == Some("any".to_string());
+                        test_group(
+                            any,
+                            &conditions_of(&r.conditions),
+                            Some(&config.value),
+                            &scope,
+                        )
+                        .map_err(|message| RunErr {
+                            message,
+                            retryable: false,
+                        })?
+                    };
+                    if hit {
+                        route = r.route.clone();
+                        break;
+                    }
+                }
                 let out = json!({ "value": value, "route": route });
                 Ok(Outcome::Done {
                     output: Some(out),

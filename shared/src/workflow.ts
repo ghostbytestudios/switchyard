@@ -69,11 +69,45 @@ export const httpNode = z.object({
   }),
 });
 
+export const conditionOps = [
+  'equals',
+  'not_equals',
+  'contains',
+  'not_contains',
+  'starts_with',
+  'ends_with',
+  'matches',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'is_empty',
+  'is_not_empty',
+] as const;
+export type ConditionOp = (typeof conditionOps)[number];
+
+export const condition = z.object({
+  value: z.string().max(2000).optional(),
+  op: z.enum(conditionOps),
+  compare: z.string().max(2000).optional(),
+  ignoreCase: z.boolean().optional(),
+});
+export type Condition = z.infer<typeof condition>;
+
 export const routerNode = z.object({
   type: z.literal('router'),
   config: z.object({
     value: z.string(),
-    routes: z.array(z.object({ route: z.string(), equals: z.string() })).min(1),
+    routes: z
+      .array(
+        z.object({
+          route: z.string(),
+          equals: z.string(),
+          match: z.enum(['all', 'any']).optional(),
+          conditions: z.array(condition).max(10).optional(),
+        }),
+      )
+      .min(1),
     defaultRoute: z.string(),
   }),
 });

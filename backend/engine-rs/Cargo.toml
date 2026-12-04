@@ -7,6 +7,7 @@ description = "Deterministic Rust port of the Switchyard workflow engine."
 
 [dependencies]
 indexmap = { version = "2.14.0", features = ["serde"] }
+regex = "1.13.2"
 regress = "0.12.0"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.140", features = ["preserve_order", "float_roundtrip"] }

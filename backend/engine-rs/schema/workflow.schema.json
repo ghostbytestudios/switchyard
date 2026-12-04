@@ -567,6 +567,55 @@
                         },
                         "equals": {
                           "type": "string"
+                        },
+                        "match": {
+                          "type": "string",
+                          "enum": [
+                            "all",
+                            "any"
+                          ]
+                        },
+                        "conditions": {
+                          "maxItems": 10,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "string",
+                                "maxLength": 2000
+                              },
+                              "op": {
+                                "type": "string",
+                                "enum": [
+                                  "equals",
+                                  "not_equals",
+                                  "contains",
+                                  "not_contains",
+                                  "starts_with",
+                                  "ends_with",
+                                  "matches",
+                                  "gt",
+                                  "gte",
+                                  "lt",
+                                  "lte",
+                                  "is_empty",
+                                  "is_not_empty"
+                                ]
+                              },
+                              "compare": {
+                                "type": "string",
+                                "maxLength": 2000
+                              },
+                              "ignoreCase": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "op"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [

@@ -91,7 +91,16 @@ export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+export function rustOnlyFeature(graph: WorkflowGraph): string | undefined {
+  for (const node of graph.nodes) {
+    if (node.type === 'router' && node.config.routes.some((r) => (r.conditions?.length ?? 0) > 0)) return 'a router with conditions';
+  }
+  return undefined;
+}
+
 export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
+  const rustOnly = rustOnlyFeature(opts.graph);
+  if (rustOnly) throw new GraphError(`The TypeScript engine cannot run ${rustOnly}. The Rust engine runs it.`);
   const sleep = opts.sleep ?? defaultSleep;
   const started = (opts.now ?? Date.now)();
   const now = () => (opts.now ?? Date.now)() - started;
