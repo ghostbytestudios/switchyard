@@ -18,6 +18,7 @@ export type EditorNode = SyNode | NoteNode;
 export type EdgeData = { route?: string; when?: 'approved' | 'rejected'; loop?: boolean };
 export type EditorEdge = Edge<EdgeData>;
 export type ToolOption = { name: string; description: string };
+export type ModelOption = { id: string; label: string; provider: string; model: string | null };
 export type SourceHandle = { id: string | null; label?: string };
 
 export const kindLabel: Record<NodeType, string> = {

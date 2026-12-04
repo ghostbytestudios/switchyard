@@ -12,6 +12,10 @@ export type GenerateRequest = {
   system: string;
   messages: ChatMessage[];
   tools: ToolSpec[];
+  model?: string;
+  temperature?: number;
+  maxOutputTokens?: number;
+  outputSchema?: Record<string, unknown>;
   seed?: number;
   signal?: AbortSignal;
 };

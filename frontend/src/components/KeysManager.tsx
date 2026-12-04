@@ -2,10 +2,11 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { modelProvider, modelProviders } from '@switchyard/shared';
 
 type ProviderKey = {
   id: string;
-  provider: 'anthropic' | 'openai';
+  provider: string;
   label: string;
   model: string | null;
   baseUrl: string | null;
@@ -15,7 +16,7 @@ type ProviderKey = {
 
 export function KeysManager({ keys, canManage }: { keys: ProviderKey[]; canManage: boolean }) {
   const router = useRouter();
-  const [provider, setProvider] = useState<'anthropic' | 'openai'>('anthropic');
+  const [provider, setProvider] = useState('anthropic');
   const [label, setLabel] = useState('');
   const [key, setKey] = useState('');
   const [model, setModel] = useState('');
@@ -23,7 +24,9 @@ export function KeysManager({ keys, canManage }: { keys: ProviderKey[]; canManag
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const fmt = new Intl.DateTimeFormat('en', { dateStyle: 'medium' });
-  const modelPlaceholder = provider === 'anthropic' ? 'claude-sonnet-5-5' : 'gpt-4o';
+  const info = modelProvider(provider) ?? modelProviders[0]!;
+  const modelRequired = !info.defaultModel;
+  const baseUrlRequired = info.kind === 'openai' && !info.baseUrl;
 
   async function send(method: string, path: string, body?: unknown) {
     setBusy(true);
@@ -56,9 +59,19 @@ export function KeysManager({ keys, canManage }: { keys: ProviderKey[]; canManag
           <div className="inline-form">
             <div className="field-sm">
               <label htmlFor="key-provider">Provider</label>
-              <select id="key-provider" value={provider} onChange={(e) => setProvider(e.target.value as 'anthropic' | 'openai')}>
-                <option value="anthropic">Anthropic</option>
-                <option value="openai">OpenAI</option>
+              <select
+                id="key-provider"
+                value={provider}
+                onChange={(e) => {
+                  setProvider(e.target.value);
+                  setBaseUrl('');
+                }}
+              >
+                {modelProviders.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="field-sm field-grow">
@@ -71,12 +84,21 @@ export function KeysManager({ keys, canManage }: { keys: ProviderKey[]; canManag
             </div>
             <div className="field-sm field-grow">
               <label htmlFor="key-model">Model</label>
-              <input id="key-model" type="text" className="mono" value={model} onChange={(e) => setModel(e.target.value)} placeholder={modelPlaceholder} autoComplete="off" />
+              <input id="key-model" type="text" className="mono" value={model} onChange={(e) => setModel(e.target.value)} placeholder={info.modelHint} autoComplete="off" required={modelRequired} />
             </div>
-            {provider === 'openai' && (
+            {info.kind === 'openai' && (
               <div className="field-sm field-grow">
                 <label htmlFor="key-base-url">Base URL</label>
-                <input id="key-base-url" type="text" className="mono" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" autoComplete="off" />
+                <input
+                  id="key-base-url"
+                  type="text"
+                  className="mono"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder={info.baseUrl ?? 'https://your-server/v1'}
+                  autoComplete="off"
+                  required={baseUrlRequired}
+                />
               </div>
             )}
             <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
@@ -84,8 +106,10 @@ export function KeysManager({ keys, canManage }: { keys: ProviderKey[]; canManag
             </button>
           </div>
           <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-            The key is sealed for the worker. The web tier stores it but cannot read it back. Only the last characters show.
-            The model is optional. For OpenAI, set the base URL to reach a local OpenAI-compatible server, for example Ollama at http://localhost:11434/v1.
+            The key is sealed for the worker. The web tier stores it but cannot read it back. Only the last characters show.{' '}
+            {modelRequired ? `${info.name} needs a model name.` : 'The model is optional.'}{' '}
+            {info.kind === 'openai' && info.baseUrl ? 'Keep the base URL empty to use the address in the field. ' : ''}
+            {info.local ? 'The worker must be able to reach this address. For a local server, type any value as the key.' : ''}
           </p>
           {error && <p className="error" role="alert">{error}</p>}
         </form>
@@ -105,7 +129,7 @@ export function KeysManager({ keys, canManage }: { keys: ProviderKey[]; canManag
                     {k.baseUrl ? ` · ${k.baseUrl}` : ''}
                   </div>
                 </div>
-                <span className="chip">{k.provider}</span>
+                <span className="chip">{modelProvider(k.provider)?.name ?? k.provider}</span>
                 <span className="mono muted">{k.masked}</span>
                 {canManage && (
                   <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => send('DELETE', `/api/keys/${k.id}`)}>

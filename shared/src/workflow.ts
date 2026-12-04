@@ -33,6 +33,15 @@ export const agentNode = z.object({
     prompt: z.string().default('{{ $input.text }}'),
     tools: z.array(z.string()).default([]),
     model: z.string().default('simulated'),
+    modelName: z.string().trim().max(200).optional(),
+    temperature: z.number().min(0).max(2).optional(),
+    maxOutputTokens: z.number().int().min(1).max(64_000).optional(),
+    maxTurns: z.number().int().min(1).max(25).optional(),
+    outputSchema: z.record(z.string(), z.unknown()).optional(),
+    fallbacks: z
+      .array(z.object({ model: z.string().min(1), modelName: z.string().trim().max(200).optional() }))
+      .max(3)
+      .optional(),
     writeState: stateWrites,
   }),
 });

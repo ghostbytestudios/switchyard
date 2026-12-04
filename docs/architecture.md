@@ -91,9 +91,30 @@ The `memberships` table holds the roles: owner, editor, approver and viewer. `re
 
 The API seals bring-your-own keys with the public X25519 key of the worker (HKDF-SHA256, AES-256-GCM, tenant id as associated data). Only the worker has the private key. The web tier can store a key, but it cannot read the key. The UI shows only the last characters. A sealed key in a row of a different tenant does not open.
 
-A `provider_keys` row has an optional `model` and an optional `base_url`. The agent node's `model` field holds the key id. The worker opens the key with the Rust key vault and builds a Rust adapter. The adapter uses the key's `model`, or a default model for the provider. [ADR 0010](decisions/0010-real-provider-adapters.md) gives the reasons.
+A `provider_keys` row has a `provider`, an optional `model` and an optional `base_url`. The agent node's `model` field holds the key id. The worker opens the key with the Rust key vault and builds a Rust adapter. [ADR 0010](decisions/0010-real-provider-adapters.md) and [ADR 0013](decisions/0013-open-model-providers.md) give the reasons.
 
-The adapters are Anthropic and OpenAI. They live in the worker, not the engine, so the engine keeps no network code. Before a run, the worker builds an adapter for each non-simulated model the graph uses and passes the set to the engine. An agent node with the model `simulated` uses the deterministic provider in the engine. The OpenAI adapter uses `base_url` to reach a local OpenAI-compatible server. Each adapter raises a retryable error on HTTP 429, 529 and 5xx. The reference TypeScript adapters in `@switchyard/providers` define the wire behavior that the Rust adapters match.
+The worker has three adapters: Anthropic, Google Gemini and OpenAI. They live in the worker, not the engine, so the engine keeps no network code. Before a run, the worker builds an adapter for each non-simulated model the graph uses, which includes the fallback models, and passes the set to the engine. An agent node with the model `simulated` uses the deterministic provider in the engine. Each adapter raises a retryable error on HTTP 429, 529 and 5xx.
+
+`shared/src/model-providers.ts` is the provider catalog. Each entry has an id, a wire format and, for an OpenAI-compatible provider, a base URL. The web tier writes the id and the base URL into the `provider_keys` row. The worker uses the OpenAI adapter for each provider id that is not `anthropic` or `gemini`. Thus a new OpenAI-compatible provider needs one catalog entry and no change to the worker.
+
+The worker removes the opened keys of a run from each run event before it writes the event.
+
+## Agent control
+
+An agent node has these optional settings. A graph without them runs as before.
+
+| Setting | Effect |
+| --- | --- |
+| `modelName` | Replaces the model of the key for this node. |
+| `temperature` | Goes to the provider. Anthropic gets a maximum of 1. |
+| `maxOutputTokens` | Goes to the provider as its output token limit. |
+| `maxTurns` | The maximum number of model calls in one attempt. The default is 4. |
+| `outputSchema` | A JSON Schema. The engine adds it to the instructions, parses the reply as JSON and checks it. A reply that does not match starts a retry. |
+| `fallbacks` | A list of a maximum of 3 models. If a model call fails, the next model gets the request in the same attempt. The engine emits a `node.fallback` event. |
+
+The schema check supports `type`, `enum`, `required`, `properties`, `additionalProperties: false`, `items`, `minimum` and `maximum`. The engine ignores other keywords. The OpenAI adapter also sends the schema as a `response_format`. If a compatible server refuses `response_format` or `stream_options`, the adapter sends the request again without that field.
+
+The adapters send a tool name with only letters, digits, `_` and `-`, because OpenAI and Anthropic refuse a dot. The adapter maps the tool call back to the real name.
 
 ## Events
 

@@ -136,6 +136,19 @@ suite('backend against Postgres', () => {
       expect(JSON.stringify(raw)).not.toContain('TESTTEST');
     });
 
+    it('stores a key for an OpenAI-compatible provider with its base URL', async () => {
+      const saved = await saveProviderKey(acme, 'groq', 'Groq', 'gsk_TESTTESTTESTTESTTEST1234', { model: 'llama-3.3-70b-versatile' });
+      const listed = await listProviderKeys(acme);
+      expect(listed.find((k) => k.id === saved.id)).toMatchObject({
+        provider: 'groq',
+        model: 'llama-3.3-70b-versatile',
+        baseUrl: 'https://api.groq.com/openai/v1',
+      });
+      await expect(saveProviderKey(acme, 'groq', 'No model', 'gsk_x')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/model name/) });
+      await expect(saveProviderKey(acme, 'custom', 'No URL', 'x', { model: 'm' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/base URL/) });
+      await expect(saveProviderKey(acme, 'nope', 'Unknown', 'x')).rejects.toMatchObject({ status: 400 });
+    });
+
     it('starts a run from a webhook with a workspace API key', async () => {
       const { key } = await createApiKey(acme, 'test hook');
       const run = await triggerWithApiKey(db, key, triageId, { input: { text: 'Login is broken' } });

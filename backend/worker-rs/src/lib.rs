@@ -116,7 +116,7 @@ async fn handle_job(
             );
         }
         Err(err) => {
-            let message = crate::redact::redact(&err.to_string());
+            let message = crate::redact::redact(&err.to_string(), &[]);
             eprintln!(
                 "run {} failed on attempt {}: {}",
                 job.run_id, job.attempts, message

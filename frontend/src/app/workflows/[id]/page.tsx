@@ -1,5 +1,5 @@
 import { notFound, redirect } from 'next/navigation';
-import { ApiError, getWorkflow, listTools } from '@switchyard/api';
+import { ApiError, getWorkflow, listProviderKeys, listTools } from '@switchyard/api';
 import { AppShell } from '@/components/AppShell';
 import { Builder } from '@/components/builder/Builder';
 import { getCtx, tryGetSession } from '@/lib/server';
@@ -10,10 +10,12 @@ export default async function WorkflowPage({ params }: { params: Promise<{ id: s
   const { id } = await params;
   const session = await tryGetSession();
   if (!session) redirect('/login');
-  const data = await getWorkflow(await getCtx(session), id).catch((err) => {
+  const ctx = await getCtx(session);
+  const data = await getWorkflow(ctx, id).catch((err) => {
     if (err instanceof ApiError && err.status === 404) notFound();
     throw err;
   });
+  const models = (await listProviderKeys(ctx)).map((k) => ({ id: k.id, label: k.label, provider: k.provider, model: k.model }));
   const role = session.active.role;
 
   return (
@@ -33,6 +35,7 @@ export default async function WorkflowPage({ params }: { params: Promise<{ id: s
         graph={data.version.graph}
         version={data.workflow.currentVersion}
         tools={listTools()}
+        models={models}
         sampleInput={data.workflow.sampleInput}
         latestRunId={data.recentRuns[0]?.id ?? null}
         canEdit={role === 'owner' || role === 'editor'}

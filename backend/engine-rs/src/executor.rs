@@ -6,9 +6,12 @@ use indexmap::IndexMap;
 use serde_json::{json, Map, Number, Value};
 
 use crate::graph::{is_loop_edge, validate_graph, GraphError};
-use crate::provider::{ChatMessage, GenerateRequest, Provider, ProviderMap, Simulated};
+use crate::provider::{
+    ChatMessage, GenerateRequest, Provider, ProviderMap, RetryableErr, Simulated,
+};
 use crate::rng::{between, derive_seed, mulberry32, SeedPart};
 use crate::schema::{ChaosSettings, WorkflowEdge, WorkflowGraph, WorkflowNode};
+use crate::schema_check::{check_schema, schema_instruction, strip_code_fence};
 use crate::template::{resolve_string, resolve_template};
 use crate::tools::{run_tool, tool_specs};
 
@@ -614,48 +617,104 @@ impl Engine<'_> {
         let WorkflowNode::Agent { config, .. } = &node else {
             unreachable!()
         };
-        let model = config.model.clone();
-        if model != "simulated" && !self.providers.contains_key(&model) {
-            return Err(RunErr {
-                message: format!("No provider is configured for \"{model}\"."),
-                retryable: false,
-            });
+        let mut chain: Vec<(String, String)> = vec![(
+            config.model.clone(),
+            config
+                .model_name
+                .as_ref()
+                .map(|m| m.to_string())
+                .unwrap_or_default(),
+        )];
+        for fallback in &config.fallbacks {
+            chain.push((
+                fallback.model.to_string(),
+                fallback
+                    .model_name
+                    .as_ref()
+                    .map(|m| m.to_string())
+                    .unwrap_or_default(),
+            ));
         }
+        let mut active = 0usize;
         let simulated = Simulated;
         let scope = self.scope();
         let persona = persona_str(&node);
-        let system = resolve_string(&config.instructions, &scope);
+        let output_schema: Option<Value> = if config.output_schema.is_empty() {
+            None
+        } else {
+            Some(Value::Object(config.output_schema.clone()))
+        };
+        let mut system = resolve_string(&config.instructions, &scope);
+        if let Some(schema) = &output_schema {
+            if !system.is_empty() {
+                system.push_str("\n\n");
+            }
+            system.push_str(&schema_instruction(schema));
+        }
         let specs = tool_specs(&config.tools);
         let revision: i64 = self.snap.revisions.values().sum();
         let mut messages = vec![ChatMessage::User {
             content: resolve_string(&config.prompt, &scope),
         }];
         let mut text = String::new();
-        for turn in 0..4i64 {
+        let max_turns = config.max_turns.map(|n| n.get() as i64).unwrap_or(4);
+        for turn in 0..max_turns {
             let mut calls = Vec::new();
             text.clear();
-            let mut parts = vec![SeedPart::from(id), attempt.into(), turn.into()];
-            if revision > 0 {
-                parts.push(revision.into());
-            }
-            let gen_seed = derive_seed(self.seed as u32, &parts);
-            let req = GenerateRequest {
-                persona: &persona,
-                system: system.clone(),
-                messages: &messages,
-                tools: &specs,
-                seed: gen_seed,
-            };
-            let events = {
-                let provider: &dyn Provider = if model == "simulated" {
-                    &simulated
-                } else {
-                    self.providers.get(&model).unwrap().as_ref()
+            let events = loop {
+                let (model, model_name) = &chain[active];
+                let mut parts = vec![SeedPart::from(id), attempt.into(), turn.into()];
+                if revision > 0 {
+                    parts.push(revision.into());
+                }
+                if active > 0 {
+                    parts.push("fallback".into());
+                    parts.push((active as i64).into());
+                }
+                let gen_seed = derive_seed(self.seed as u32, &parts);
+                let req = GenerateRequest {
+                    persona: &persona,
+                    system: system.clone(),
+                    messages: &messages,
+                    tools: &specs,
+                    model: model_name,
+                    temperature: config.temperature,
+                    max_output_tokens: config.max_output_tokens.map(|n| n.get() as i64),
+                    output_schema: output_schema.as_ref(),
+                    seed: gen_seed,
                 };
-                provider.generate(&req, &self.chaos).map_err(|e| RunErr {
-                    message: e.message,
-                    retryable: e.retryable,
-                })?
+                let generated = if model == "simulated" {
+                    simulated.generate(&req, &self.chaos)
+                } else {
+                    match self.providers.get(model) {
+                        Some(provider) => provider.generate(&req, &self.chaos),
+                        None => Err(RetryableErr {
+                            message: format!("No provider is configured for \"{model}\"."),
+                            code: "not_configured".into(),
+                            retryable: false,
+                        }),
+                    }
+                };
+                match generated {
+                    Ok(events) => break events,
+                    Err(err) => {
+                        if active + 1 >= chain.len() {
+                            return Err(RunErr {
+                                message: err.message,
+                                retryable: err.retryable,
+                            });
+                        }
+                        active += 1;
+                        self.emit(
+                            "node.fallback",
+                            vec![
+                                ("nodeId", json!(id)),
+                                ("index", json!(active)),
+                                ("error", json!(err.message)),
+                            ],
+                        );
+                    }
+                }
             };
             for ev in events {
                 match ev {
@@ -704,7 +763,19 @@ impl Engine<'_> {
         }
 
         let mut output = json!({ "text": text });
-        if text.trim().starts_with('{') {
+        if let Some(schema) = &output_schema {
+            output =
+                serde_json::from_str::<Value>(strip_code_fence(&text)).map_err(|_| RunErr {
+                    message: "Model returned malformed JSON".into(),
+                    retryable: true,
+                })?;
+            if let Some(problem) = check_schema(&output, schema) {
+                return Err(RunErr {
+                    message: format!("The output does not match the schema at {problem}"),
+                    retryable: true,
+                });
+            }
+        } else if text.trim().starts_with('{') {
             match serde_json::from_str::<Value>(&text) {
                 Ok(v) => output = v,
                 Err(_) => {

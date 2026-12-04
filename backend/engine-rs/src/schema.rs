@@ -7,16 +7,199 @@
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub fallbacks: ::std::vec::Vec<AgentConfigFallbacksItem>,
     pub instructions: ::std::string::String,
+    #[serde(
+        rename = "maxOutputTokens",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub max_output_tokens: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(
+        rename = "maxTurns",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub max_turns: ::std::option::Option<::std::num::NonZeroU64>,
     pub model: ::std::string::String,
+    #[serde(
+        rename = "modelName",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub model_name: ::std::option::Option<AgentConfigModelName>,
+    #[serde(
+        rename = "outputSchema",
+        default,
+        skip_serializing_if = "::serde_json::Map::is_empty"
+    )]
+    pub output_schema: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     pub persona: AgentConfigPersona,
     pub prompt: ::std::string::String,
     pub retries: i64,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub temperature: ::std::option::Option<f64>,
     #[serde(rename = "timeoutMs")]
     pub timeout_ms: i64,
     pub tools: ::std::vec::Vec<::std::string::String>,
     #[serde(rename = "writeState")]
     pub write_state: indexmap::IndexMap<::std::string::String, ::std::string::String>,
+}
+#[doc = "`AgentConfigFallbacksItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AgentConfigFallbacksItem {
+    pub model: AgentConfigFallbacksItemModel,
+    #[serde(
+        rename = "modelName",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub model_name: ::std::option::Option<AgentConfigFallbacksItemModelName>,
+}
+#[doc = "`AgentConfigFallbacksItemModel`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AgentConfigFallbacksItemModel(::std::string::String);
+impl ::std::ops::Deref for AgentConfigFallbacksItemModel {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AgentConfigFallbacksItemModel> for ::std::string::String {
+    fn from(value: AgentConfigFallbacksItemModel) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AgentConfigFallbacksItemModel {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for AgentConfigFallbacksItemModel {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for AgentConfigFallbacksItemModel {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AgentConfigFallbacksItemModel {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`AgentConfigFallbacksItemModelName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AgentConfigFallbacksItemModelName(::std::string::String);
+impl ::std::ops::Deref for AgentConfigFallbacksItemModelName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AgentConfigFallbacksItemModelName> for ::std::string::String {
+    fn from(value: AgentConfigFallbacksItemModelName) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AgentConfigFallbacksItemModelName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for AgentConfigFallbacksItemModelName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 200usize {
+            return Err("longer than 200 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for AgentConfigFallbacksItemModelName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AgentConfigFallbacksItemModelName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`AgentConfigModelName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AgentConfigModelName(::std::string::String);
+impl ::std::ops::Deref for AgentConfigModelName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AgentConfigModelName> for ::std::string::String {
+    fn from(value: AgentConfigModelName) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AgentConfigModelName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for AgentConfigModelName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 200usize {
+            return Err("longer than 200 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for AgentConfigModelName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AgentConfigModelName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`AgentConfigPersona`"]
 #[derive(

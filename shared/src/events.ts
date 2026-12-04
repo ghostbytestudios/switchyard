@@ -8,6 +8,7 @@ export type RunEventBody =
   | { type: 'node.tool_call'; nodeId: string; tool: string; args: Record<string, unknown> }
   | { type: 'node.tool_result'; nodeId: string; tool: string; ok: boolean; ms: number }
   | { type: 'node.retrying'; nodeId: string; attempt: number; error: string; delayMs: number }
+  | { type: 'node.fallback'; nodeId: string; index: number; error: string }
   | { type: 'node.completed'; nodeId: string; output: unknown; tokens: number; ms: number }
   | { type: 'node.failed'; nodeId: string; error: string }
   | { type: 'node.skipped'; nodeId: string; reason: string }

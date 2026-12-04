@@ -2,9 +2,12 @@ import type { NodeStatus, RunStatus, StoredRunEvent } from '@switchyard/shared';
 
 export type Attempt = { start: number; end?: number; failed?: boolean; error?: string };
 
+export type NodeNote = { t: number; text: string };
+
 export type NodeView = {
   status: NodeStatus;
   attempts: Attempt[];
+  notes?: NodeNote[];
   text: string;
   output?: unknown;
   error?: string;
@@ -72,6 +75,12 @@ export function applyEvent(prev: RunView, e: StoredRunEvent): RunView {
     case 'node.retrying':
       closeAttempt(node(v, e.nodeId), t, true, e.error);
       break;
+    case 'node.fallback': {
+      const n = node(v, e.nodeId);
+      n.text = '';
+      (n.notes ??= []).push({ t, text: `fallback model ${e.index} gets the request: ${e.error}` });
+      break;
+    }
     case 'node.completed': {
       const n = node(v, e.nodeId);
       closeAttempt(n, t);

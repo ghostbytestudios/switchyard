@@ -173,6 +173,9 @@ function EventList({ view, name }: { view: RunView; name: (id?: string) => strin
   const rows = Object.entries(view.nodes).flatMap(([id, n]) =>
     n.attempts.map((a, i) => ({ id, t: a.start, text: a.failed ? `attempt ${i + 1} failed: ${a.error}` : `attempt ${i + 1}${a.end !== undefined ? ` ${((a.end - a.start) / 1000).toFixed(2)}s` : ' running'}` })),
   );
+  for (const [id, n] of Object.entries(view.nodes)) {
+    for (const note of n.notes ?? []) rows.push({ id, t: note.t, text: note.text });
+  }
   rows.sort((a, b) => b.t - a.t);
   return (
     <ul className="events">

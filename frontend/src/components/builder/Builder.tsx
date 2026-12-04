@@ -31,6 +31,7 @@ import {
   toGraph,
   type EditorEdge,
   type EditorNode,
+  type ModelOption,
   type ToolOption,
 } from '@/lib/graph-edit';
 import { ChaosStrip, type ChaosForm } from './ChaosStrip';
@@ -49,6 +50,7 @@ type Props = {
   canEdit: boolean;
   canApprove: boolean;
   tools: ToolOption[];
+  models: ModelOption[];
 };
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
@@ -76,7 +78,7 @@ export function Builder(props: Props) {
   );
 }
 
-function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools }: Props) {
+function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models }: Props) {
   const router = useRouter();
   const flow = useReactFlow<EditorNode, EditorEdge>();
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -271,6 +273,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
       key={selectedNode.id}
       node={selectedNode}
       tools={tools}
+      models={models}
       canEdit={canEdit}
       onChange={updateNode}
       onDelete={() => void flow.deleteElements({ nodes: [{ id: selectedNode.id }] })}

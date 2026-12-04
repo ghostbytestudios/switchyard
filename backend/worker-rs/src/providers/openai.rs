@@ -8,16 +8,20 @@ use switchyard_engine::{
     ChatMessage, GenerateRequest, Provider, RetryableErr, StreamEvent, ToolCall,
 };
 
-use super::http::{agent, base_url_of, pick_model, send, ByokOptions, SseReader};
+use super::http::{agent, base_url_of, model_of, pick_model, send, ByokOptions, SseReader};
 use super::json::parse_args;
+use super::names::{real_name, wire_name};
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_MODEL: &str = "gpt-4o";
+const OPTIONAL_FIELDS: [&str; 2] = ["stream_options", "response_format"];
 
 pub struct OpenaiProvider {
     api_key: String,
     model: String,
     base_url: String,
+    label: String,
+    token_limit_field: &'static str,
     cancel: Arc<AtomicBool>,
 }
 
@@ -27,8 +31,36 @@ impl OpenaiProvider {
             api_key,
             model: pick_model(model, DEFAULT_MODEL),
             base_url: base_url_of(&opts, DEFAULT_BASE_URL),
+            label: "OpenAI".into(),
+            token_limit_field: "max_completion_tokens",
             cancel,
         }
+    }
+
+    pub fn compatible(
+        label: &str,
+        api_key: String,
+        model: &str,
+        base_url: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Self {
+        OpenaiProvider {
+            api_key,
+            model: model.trim().to_string(),
+            base_url: base_url.trim().trim_end_matches('/').to_string(),
+            label: label.to_string(),
+            token_limit_field: "max_tokens",
+            cancel,
+        }
+    }
+
+    fn post(&self, body: &Value) -> Result<ureq::Response, RetryableErr> {
+        let payload = serde_json::to_vec(body).unwrap();
+        let request = agent()
+            .post(&format!("{}/chat/completions", self.base_url))
+            .set("content-type", "application/json")
+            .set("authorization", &format!("Bearer {}", self.api_key));
+        send(request, &payload, &self.label)
     }
 }
 
@@ -56,7 +88,7 @@ fn to_messages(req: &GenerateRequest) -> Vec<Value> {
                         .map(|c| json!({
                             "id": c.id,
                             "type": "function",
-                            "function": { "name": c.name, "arguments": serde_json::to_string(&c.args).unwrap() },
+                            "function": { "name": wire_name(&c.name), "arguments": serde_json::to_string(&c.args).unwrap() },
                         }))
                         .collect::<Vec<_>>());
                 }
@@ -85,7 +117,7 @@ impl Provider for OpenaiProvider {
                 json!({
                     "type": "function",
                     "function": {
-                        "name": t.name,
+                        "name": wire_name(&t.name),
                         "description": t.description,
                         "parameters": { "type": "object", "properties": {}, "additionalProperties": true },
                     },
@@ -93,7 +125,7 @@ impl Provider for OpenaiProvider {
             })
             .collect();
         let mut body = json!({
-            "model": self.model,
+            "model": model_of(req.model, &self.model),
             "messages": to_messages(req),
             "stream": true,
             "stream_options": { "include_usage": true },
@@ -101,13 +133,36 @@ impl Provider for OpenaiProvider {
         if !tools.is_empty() {
             body["tools"] = json!(tools);
         }
-        let payload = serde_json::to_vec(&body).unwrap();
-
-        let request = agent()
-            .post(&format!("{}/chat/completions", self.base_url))
-            .set("content-type", "application/json")
-            .set("authorization", &format!("Bearer {}", self.api_key));
-        let res = send(request, &payload, "OpenAI")?;
+        if let Some(temperature) = req.temperature {
+            body["temperature"] = json!(temperature);
+        }
+        if let Some(limit) = req.max_output_tokens {
+            body[self.token_limit_field] = json!(limit);
+        }
+        if let Some(schema) = req.output_schema {
+            body["response_format"] = json!({
+                "type": "json_schema",
+                "json_schema": { "name": "output", "schema": schema },
+            });
+        }
+        let res = loop {
+            match self.post(&body) {
+                Ok(res) => break res,
+                Err(err) => {
+                    let refused = OPTIONAL_FIELDS.iter().find(|field| {
+                        !err.retryable
+                            && err.message.contains(**field)
+                            && body.get(**field).is_some()
+                    });
+                    match refused {
+                        Some(field) => {
+                            body.as_object_mut().unwrap().remove(*field);
+                        }
+                        None => return Err(err),
+                    }
+                }
+            }
+        };
 
         let mut reader = SseReader::new(res, self.cancel.clone());
         let mut calls: BTreeMap<i64, (String, String, String)> = BTreeMap::new();
@@ -162,7 +217,7 @@ impl Provider for OpenaiProvider {
                 let call_id = if id.is_empty() { name.clone() } else { id };
                 events.push(StreamEvent::ToolCall(ToolCall {
                     id: call_id,
-                    name,
+                    name: real_name(&name, req.tools),
                     args: parse_args(&args),
                 }));
             }

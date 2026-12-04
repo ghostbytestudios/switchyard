@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { schema, type Db } from '@switchyard/db';
 import { loadPublicKey, maskKey, seal } from '@switchyard/keyvault';
+import { modelProvider } from '@switchyard/shared';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
 import { startRun } from './runs';
 
@@ -38,17 +39,24 @@ export type ProviderKeyOptions = { model?: string; baseUrl?: string };
 
 export async function saveProviderKey(
   ctx: Ctx,
-  provider: 'anthropic' | 'openai',
+  provider: string,
   label: string,
   apiKey: string,
   options: ProviderKeyOptions = {},
 ) {
   requireRole(ctx, 'manage');
+  const info = modelProvider(provider);
+  if (!info) throw new ApiError(400, `No model provider has the id "${provider}".`);
   const publicKey = process.env.KEYVAULT_PUBLIC_KEY;
   if (!publicKey) throw new ApiError(500, 'KEYVAULT_PUBLIC_KEY is not configured.');
+  if (!label) throw new ApiError(400, 'A key needs a label.');
+  if (!apiKey.trim()) throw new ApiError(400, 'A key needs a value. For a local server, type any value.');
   const model = options.model?.trim() || null;
-  const baseUrl = options.baseUrl?.trim() || null;
-  if (baseUrl && !/^https?:\/\//i.test(baseUrl)) throw new ApiError(400, 'The base URL must start with http:// or https://.');
+  if (!model && !info.defaultModel) throw new ApiError(400, `Set a model name for ${info.name}, for example ${info.modelHint}.`);
+  const typedUrl = info.kind === 'openai' ? options.baseUrl?.trim() || null : null;
+  if (typedUrl && !/^https?:\/\//i.test(typedUrl)) throw new ApiError(400, 'The base URL must start with http:// or https://.');
+  const baseUrl = typedUrl ?? (info.id === 'openai' ? null : info.baseUrl ?? null);
+  if (info.kind === 'openai' && info.id !== 'openai' && !baseUrl) throw new ApiError(400, `Set a base URL for ${info.name}.`);
   const sealed = seal(apiKey.trim(), loadPublicKey(publicKey), ctx.tenantId);
   return tx(ctx, async (t) => {
     const [row] = await t

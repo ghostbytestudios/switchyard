@@ -180,6 +180,70 @@ scenarios.push(
   }),
 );
 
+const triageSchema = (required) => {
+  const graph = structuredClone(supportTriage.graph);
+  graph.nodes.find((n) => n.id === 'triage').config.outputSchema = {
+    type: 'object',
+    required,
+    properties: { category: { type: 'string', enum: ['billing', 'technical', 'general'] }, urgency: { type: 'string' } },
+  };
+  return graph;
+};
+
+scenarios.push(
+  await scenario({
+    name: 'support_triage_output_schema_match',
+    graph: triageSchema(['category', 'urgency']),
+    input: supportTriage.sampleInput,
+    seed: 4812,
+    steps: [{}],
+  }),
+);
+
+scenarios.push(
+  await scenario({
+    name: 'support_triage_output_schema_mismatch',
+    graph: triageSchema(['category', 'owner']),
+    input: supportTriage.sampleInput,
+    seed: 4812,
+    steps: [{}],
+  }),
+);
+
+const triageFallback = structuredClone(supportTriage.graph);
+for (const node of triageFallback.nodes) {
+  if (node.type === 'agent') node.config.fallbacks = [{ model: 'simulated' }, { model: 'simulated' }];
+}
+
+for (let seed = 1; seed <= 8; seed++) {
+  scenarios.push(
+    await scenario({
+      name: `support_triage_fallback_chaos_seed_${seed}`,
+      graph: triageFallback,
+      input: supportTriage.sampleInput,
+      seed,
+      chaos: { failureRate: 0.6, malformedRate: 0, latencyMs: [0, 0] },
+      steps: [{}],
+    }),
+  );
+}
+
+const oneToolTurn = structuredClone(incidentSummary.graph);
+for (const node of oneToolTurn.nodes) {
+  if (node.type === 'agent' && node.config.tools.length > 0) node.config.maxTurns = 1;
+}
+
+scenarios.push(
+  await scenario({
+    name: 'incident_summary_one_tool_turn',
+    graph: oneToolTurn,
+    input: incidentSummary.sampleInput,
+    seed: 4812,
+    parallel: true,
+    steps: [{}],
+  }),
+);
+
 scenarios.push(
   await scenario({
     name: 'daily_incident_digest',
