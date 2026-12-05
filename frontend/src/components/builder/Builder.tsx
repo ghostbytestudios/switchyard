@@ -385,6 +385,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
               onNodeClick={() => setTab('Node settings')}
               fitView
               fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+              minZoom={0.2}
               proOptions={{ hideAttribution: true }}
               nodesConnectable={canEdit}
               nodesDraggable={canEdit}

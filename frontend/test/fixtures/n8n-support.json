@@ -1,0 +1,64 @@
+{
+  "name": "Support ticket reply",
+  "nodes": [
+    { "parameters": {}, "id": "1", "name": "When clicking Test workflow", "type": "n8n-nodes-base.manualTrigger", "typeVersion": 1, "position": [0, 200] },
+    { "parameters": { "httpMethod": "POST", "path": "ticket", "responseMode": "responseNode" }, "id": "2", "name": "Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2, "position": [0, 0] },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            { "id": "a", "leftValue": "={{ $json.body.priority }}", "rightValue": "urgent", "operator": { "type": "string", "operation": "equals" } },
+            { "id": "b", "leftValue": "={{ $json.body.subject }}", "rightValue": "refund", "operator": { "type": "string", "operation": "contains" } },
+            { "id": "c", "leftValue": "={{ $json.body.createdAt }}", "rightValue": "2026-01-01", "operator": { "type": "dateTime", "operation": "after" } }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "3", "name": "Is urgent?", "type": "n8n-nodes-base.if", "typeVersion": 2.2, "position": [220, 0]
+    },
+    {
+      "parameters": { "promptType": "define", "text": "=Write a reply to this ticket: {{ $json.body.text }} from {{ $('Webhook').item.json.body.email }} at {{ $now.toISO() }}", "options": { "systemMessage": "You are a support agent." } },
+      "id": "4", "name": "Reply agent", "type": "@n8n/n8n-nodes-langchain.agent", "typeVersion": 1.7, "position": [440, -100], "retryOnFail": true, "maxTries": 4, "onError": "continueErrorOutput"
+    },
+    { "parameters": { "model": { "__rl": true, "value": "gpt-4o-mini", "mode": "list" }, "options": {} }, "id": "5", "name": "OpenAI Chat Model", "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi", "typeVersion": 1.2, "position": [440, 120], "credentials": { "openAiApi": { "id": "x", "name": "OpenAI account" } } },
+    { "parameters": { "options": {} }, "id": "6", "name": "Calculator", "type": "@n8n/n8n-nodes-langchain.toolCalculator", "typeVersion": 1, "position": [560, 120] },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.example.com/tickets",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": { "parameters": [{ "name": "source", "value": "n8n" }] },
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Team", "value": "support" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"reply\": \"{{ $json.output }}\" }",
+        "options": { "timeout": 5000 }
+      },
+      "id": "7", "name": "Save reply", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [660, -100], "credentials": { "httpHeaderAuth": { "id": "y", "name": "Tickets API" } }
+    },
+    { "parameters": { "select": "channel", "channelId": "C123", "text": "=New ticket: {{ $json.body.subject }}" }, "id": "8", "name": "Post to Slack", "type": "n8n-nodes-base.slack", "typeVersion": 2.2, "position": [440, 300] },
+    { "parameters": {}, "id": "9", "name": "Do nothing", "type": "n8n-nodes-base.noOp", "typeVersion": 1, "position": [660, 300] },
+    { "parameters": { "respondWith": "text", "responseBody": "={{ $json.body }}" }, "id": "10", "name": "Respond", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [880, 0] },
+    { "parameters": { "respondWith": "text", "responseBody": "The agent failed." }, "id": "11", "name": "Respond with error", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [660, -300] },
+    { "parameters": { "content": "## Support flow\nUrgent tickets get a reply from the agent.", "height": 160, "width": 300 }, "id": "12", "name": "Sticky Note", "type": "n8n-nodes-base.stickyNote", "typeVersion": 1, "position": [-300, -200] }
+  ],
+  "connections": {
+    "When clicking Test workflow": { "main": [[{ "node": "Is urgent?", "type": "main", "index": 0 }]] },
+    "Webhook": { "main": [[{ "node": "Is urgent?", "type": "main", "index": 0 }]] },
+    "Is urgent?": { "main": [[{ "node": "Reply agent", "type": "main", "index": 0 }], [{ "node": "Post to Slack", "type": "main", "index": 0 }]] },
+    "Reply agent": { "main": [[{ "node": "Save reply", "type": "main", "index": 0 }], [{ "node": "Respond with error", "type": "main", "index": 0 }]] },
+    "OpenAI Chat Model": { "ai_languageModel": [[{ "node": "Reply agent", "type": "ai_languageModel", "index": 0 }]] },
+    "Calculator": { "ai_tool": [[{ "node": "Reply agent", "type": "ai_tool", "index": 0 }]] },
+    "Save reply": { "main": [[{ "node": "Respond", "type": "main", "index": 0 }]] },
+    "Post to Slack": { "main": [[{ "node": "Do nothing", "type": "main", "index": 0 }]] },
+    "Do nothing": { "main": [[{ "node": "Respond", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1", "timezone": "Europe/Berlin" },
+  "pinData": {}
+}
