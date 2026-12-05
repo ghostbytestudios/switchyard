@@ -45,3 +45,96 @@ test('the demo workspace cannot make an API key', async ({ page }) => {
   const res = await page.request.post('/api/api-keys', { data: { name: 'Demo key' } });
   expect(res.status()).toBe(403);
 });
+
+const at = (y: number) => ({ x: 0, y });
+
+const approvalWorkflow = (name: string) => ({
+  format: 'switchyard.workflow/v1',
+  name,
+  sampleInput: { text: 'sample' },
+  graph: {
+    state: {},
+    nodes: [
+      { type: 'trigger', id: 'start', name: 'Start', position: at(0), config: { kind: 'webhook' } },
+      { type: 'approval', id: 'check', name: 'Check the request', position: at(120), config: { message: 'Is this request correct?', role: 'approver', maxRevisions: 0 } },
+      { type: 'output', id: 'done', name: 'Done', position: at(240), config: { template: 'Approved: {{ $input.text }}' } },
+    ],
+    edges: [
+      { id: 'e1', source: 'start', target: 'check' },
+      { id: 'e2', source: 'check', target: 'done' },
+    ],
+  },
+});
+
+async function importWorkflow(page: Page, file: unknown) {
+  await page.getByLabel('Workflow file to import').setInputFiles({
+    name: 'workflow.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(page).toHaveURL(/\/workflows\/[0-9a-f-]+$/);
+  await expect(page.getByText('Engine ready')).toBeVisible();
+}
+
+test('other software starts a run with an API key, answers the approval and reads the output', async ({ page, request }) => {
+  const name = `API ${Date.now()}`;
+  await signUp(page);
+  await importWorkflow(page, approvalWorkflow(name));
+  const key = await makeKey(page, 'Browser test');
+  const headers = { authorization: `Bearer ${key}` };
+
+  const refused = await request.get('/api/v1/workflows');
+  expect(refused.status()).toBe(401);
+  expect(await refused.json()).toEqual({ error: { code: 'unauthorized', message: expect.any(String) } });
+
+  const listed = await request.get('/api/v1/workflows', { headers });
+  expect(listed.status()).toBe(200);
+  const { workflows } = (await listed.json()) as { workflows: { id: string; name: string }[] };
+  expect(workflows).toEqual([expect.objectContaining({ name, version: 1 })]);
+  const workflowId = workflows[0]!.id;
+
+  const started = await request.post(`/api/v1/workflows/${workflowId}/runs`, { headers, data: { input: 'Ship it' } });
+  expect(started.status()).toBe(202);
+  const run = (await started.json()) as { id: string; status: string };
+  expect(run.status).toBe('queued');
+
+  const read = async () => (await (await request.get(`/api/v1/runs/${run.id}`, { headers })).json()) as { status: string; approvals: { nodeId: string; name: string; message: string }[]; output: unknown };
+  await expect.poll(async () => (await read()).status).toBe('waiting');
+  expect((await read()).approvals).toEqual([{ nodeId: 'check', name: 'Check the request', message: 'Is this request correct?' }]);
+
+  const page1 = (await (await request.get(`/api/v1/runs/${run.id}/events`, { headers })).json()) as { events: { type: string }[]; next: number; done: boolean };
+  expect(page1.events.length).toBeGreaterThan(0);
+  expect(page1.done).toBe(false);
+
+  const decided = await request.post(`/api/v1/runs/${run.id}/approvals`, { headers, data: { nodeId: 'check', decision: 'approved', comment: 'Good' } });
+  expect(decided.status()).toBe(200);
+  await expect.poll(async () => (await read()).status).toBe('succeeded');
+  expect(JSON.stringify((await read()).output)).toContain('Approved: Ship it');
+
+  const stream = await request.get(`/api/v1/runs/${run.id}/events?stream=1`, { headers });
+  expect(stream.headers()['content-type']).toContain('text/event-stream');
+  const text = await stream.text();
+  expect(text).toContain('"type":"run.completed"');
+  expect(text).toContain('"status":"succeeded"');
+
+  const runs = (await (await request.get(`/api/v1/workflows/${workflowId}/runs?limit=5`, { headers })).json()) as { runs: { id: string }[] };
+  expect(runs.runs.map((item) => item.id)).toEqual([run.id]);
+
+  const second = (await (await request.post(`/api/v1/workflows/${workflowId}/runs`, { headers, data: {} })).json()) as { id: string };
+  const cancelled = await request.post(`/api/v1/runs/${second.id}/cancel`, { headers });
+  expect(cancelled.status()).toBe(200);
+  expect(await cancelled.json()).toMatchObject({ id: second.id, status: 'cancelled' });
+  const again = await request.post(`/api/v1/runs/${second.id}/cancel`, { headers });
+  expect(again.status()).toBe(409);
+  expect(await again.json()).toMatchObject({ error: { code: 'conflict' } });
+
+  const missing = await request.get('/api/v1/runs/00000000-0000-4000-8000-000000000000', { headers });
+  expect(missing.status()).toBe(404);
+  expect(await missing.json()).toEqual({ error: { code: 'not_found', message: 'Run not found.' } });
+  const bad = await request.post(`/api/v1/workflows/${workflowId}/runs`, { headers, data: 'not json', failOnStatusCode: false });
+  expect(bad.status()).toBe(400);
+
+  await page.getByRole('listitem').filter({ hasText: 'Browser test' }).getByRole('button', { name: 'Revoke' }).click();
+  await expect(page.getByText('No API keys yet.')).toBeVisible();
+  expect((await request.get('/api/v1/workflows', { headers })).status()).toBe(401);
+});
