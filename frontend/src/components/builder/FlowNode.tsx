@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import type { WorkflowNode } from '@switchyard/shared';
+import { isFlowNode, type WorkflowNode } from '@switchyard/shared';
 import type { NodeView } from '@/lib/run-state';
 import { describeCron } from '@/lib/cron';
 import { codeLanguageLabel, hasTarget, kindLabel, sourceHandles, type NoteNode, type SyNode } from '@/lib/graph-edit';
@@ -77,7 +77,7 @@ export function FlowNode({ id, data, selected }: NodeProps<SyNode>) {
           {sub.text}
         </div>
       </div>
-      <StatusIcon status={status} />
+      {isFlowNode(node) && <StatusIcon status={status} />}
       {outputs.map((h, i) => {
         const left = `${((i + 1) / (outputs.length + 1)) * 100}%`;
         return (
