@@ -32,6 +32,7 @@ A team can also use real models with its own key. The browser-facing API seals e
 - **Demo** at `/demo`. A visitor opens a shared demo workspace and does not need an account.
 - **Workspaces** with the owner, editor, approver and viewer roles. Postgres row-level security keeps the tenants apart. The code does not depend on `where` clauses for this.
 - **Flow state and variables.** Agents write to `$state`. Templates read `{{ $vars.company_name }}` and `{{ nodes.triage.output }}`.
+- **Workflows from an empty canvas.** You can also import a workflow from a JSON export, and duplicate, rename and delete a workflow.
 - **Templates gallery, JSON export and a webhook trigger.** The webhook uses a workspace API key.
 - **A durable queue** with retries, a dead-letter queue and schedules. The queue is native in Postgres. The Rust worker drives it.
 - **Fault injection and seeds** that you can repeat.

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import {
   cancelRun,
   createBlank,
@@ -143,10 +143,33 @@ suite('the workflow list against Postgres', () => {
     expect((await listWorkflows(own)).map((w) => w.id)).not.toContain(wf.id);
   });
 
+  it('checks a sub-workflow node on import and refuses to delete a workflow that a sub-workflow node runs', async () => {
+    const child = await createBlank(own, { name: 'Child' });
+    const graph = (workflowId: string) => ({
+      nodes: [
+        { id: 'start', name: 'Start', type: 'trigger', position: { x: 0, y: 0 }, config: { kind: 'manual' } },
+        { id: 'call', name: 'Call child', type: 'subworkflow', position: { x: 0, y: 100 }, config: { workflowId } },
+      ],
+      edges: [{ id: 'e1', source: 'start', target: 'call' }],
+    });
+    const file = { format: 'switchyard.workflow/v1', name: 'Parent', graph: graph(child.id) };
+    await expect(importWorkflow(other, file)).rejects.toMatchObject({ status: 400 });
+    const parent = await importWorkflow(own, file);
+    await expect(deleteWorkflow(own, child.id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('"Parent"') });
+    await deleteWorkflow(own, parent.id);
+    await deleteWorkflow(own, child.id);
+    await expect(getWorkflow(own, child.id)).rejects.toMatchObject({ status: 404 });
+  });
+
   it('keeps the examples of the demo workspace and lets a visitor delete a workflow that a visitor made', async () => {
-    const triage = (await listWorkflows(demo)).find((w) => w.name === 'Support ticket triage')!;
-    await expect(deleteWorkflow(demo, triage.id)).rejects.toMatchObject({ status: 403 });
-    await expect(deleteWorkflow(approver, triage.id)).rejects.toMatchObject({ status: 403 });
+    const [example] = await withTenant(db, demo.tenantId, (t) =>
+      t
+        .select({ id: schema.workflowVersions.workflowId })
+        .from(schema.workflowVersions)
+        .where(and(eq(schema.workflowVersions.version, 1), isNull(schema.workflowVersions.createdBy))),
+    );
+    await expect(deleteWorkflow(demo, example!.id)).rejects.toMatchObject({ status: 403, message: expect.stringContaining('example') });
+    await expect(deleteWorkflow(approver, example!.id)).rejects.toMatchObject({ status: 403 });
     const made = await createBlank(demo, { name: 'Visitor workflow' });
     await deleteWorkflow(demo, made.id);
     await expect(getWorkflow(demo, made.id)).rejects.toMatchObject({ status: 404 });

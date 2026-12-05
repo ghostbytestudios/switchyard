@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { nextOccurrences, schema, syncSchedule, type TenantTx } from '@switchyard/db';
 import { GraphError, scheduleOf, templates, validateGraph } from '@switchyard/engine';
 import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
@@ -121,6 +121,7 @@ export async function importWorkflow(ctx: Ctx, input: unknown) {
   await checkSchedule(graph);
   return tx(ctx, async (t) => {
     await checkExternal(t, ctx, graph);
+    await checkSubworkflows(t, null, graph);
     return insertWorkflow(t, ctx, { name, description, sampleInput: cleanSample(file.sampleInput), graph }, { imported: true });
   });
 }
@@ -192,6 +193,19 @@ export async function deleteWorkflow(ctx: Ctx, workflowId: string) {
       .where(and(eq(schema.runs.workflowId, workflowId), inArray(schema.runs.status, ['queued', 'running', 'waiting'])))
       .limit(1);
     if (active.length > 0) throw new ApiError(409, 'This workflow has a run in progress. Cancel the run or wait until it stops, then delete the workflow.');
+    const others = await t
+      .select({ name: schema.workflows.name, graph: schema.workflowVersions.graph })
+      .from(schema.workflows)
+      .innerJoin(
+        schema.workflowVersions,
+        and(eq(schema.workflowVersions.workflowId, schema.workflows.id), eq(schema.workflowVersions.version, schema.workflows.currentVersion)),
+      )
+      .where(ne(schema.workflows.id, workflowId));
+    const users = others.filter((o) => o.graph.nodes.some((n) => n.type === 'subworkflow' && n.config.workflowId === workflowId));
+    if (users.length > 0) {
+      const names = users.slice(0, 3).map((u) => `"${u.name}"`).join(', ');
+      throw new ApiError(409, `A sub-workflow node in ${names}${users.length > 3 ? ' and other workflows' : ''} runs this workflow. Remove that node first, then delete the workflow.`);
+    }
     await t.delete(schema.workflows).where(eq(schema.workflows.id, workflowId));
     await audit(t, ctx, 'workflow.deleted', workflowId, { name: wf.name });
     return { id: workflowId };
@@ -237,7 +251,7 @@ async function checkExternal(t: TenantTx, ctx: Ctx, graph: WorkflowGraph) {
   }
 }
 
-async function checkSubworkflows(t: TenantTx, workflowId: string, graph: WorkflowGraph) {
+async function checkSubworkflows(t: TenantTx, workflowId: string | null, graph: WorkflowGraph) {
   const calls = graph.nodes.filter((n) => n.type === 'subworkflow');
   if (calls.length === 0) return;
   const known = new Set((await t.select({ id: schema.workflows.id }).from(schema.workflows)).map((w) => w.id));

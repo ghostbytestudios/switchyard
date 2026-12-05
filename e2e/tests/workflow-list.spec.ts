@@ -60,7 +60,7 @@ test('a workflow can be duplicated, renamed and deleted from the list', async ({
 
 test('an example of the demo workspace cannot be deleted', async ({ page }) => {
   await enterDemo(page);
-  await page.getByRole('button', { name: 'Delete Support ticket triage', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Delete Support ticket triage', exact: true }).last().click();
   const confirm = page.getByRole('dialog', { name: 'Delete workflow' });
   await confirm.getByRole('button', { name: 'Delete workflow' }).click();
   await expect(confirm.getByRole('alert')).toContainText('example of the demo workspace');
