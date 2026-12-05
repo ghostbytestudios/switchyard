@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import { listTemplates, listWorkflows } from '@switchyard/api';
 import { AppShell } from '@/components/AppShell';
 import { UseTemplateButton } from '@/components/UseTemplateButton';
+import { NewWorkflow } from '@/components/workflows/NewWorkflow';
+import { WorkflowActions } from '@/components/workflows/WorkflowActions';
 import { getCtx, tryGetSession } from '@/lib/server';
 
 export const dynamic = 'force-dynamic';
@@ -19,21 +21,31 @@ export default async function WorkflowsPage() {
     <AppShell session={session}>
       <main className="page">
         <section aria-labelledby="wf-h" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h1 id="wf-h" style={{ fontSize: 20 }}>Workflows in {session.active.name}</h1>
+          <div className="section-head">
+            <h1 id="wf-h" className="grow" style={{ fontSize: 20 }}>Workflows in {session.active.name}</h1>
+            {canEdit && <NewWorkflow />}
+          </div>
           {workflows.length === 0 ? (
-            <p className="muted">No workflows yet. Start from a template below.</p>
+            <p className="muted">
+              {canEdit
+                ? 'No workflows yet. Select New workflow to start with an empty canvas, or start from a template below.'
+                : 'No workflows yet.'}
+            </p>
           ) : (
             <ul className="list">
               {workflows.map((w) => (
                 <li key={w.id}>
-                  <Link href={`/workflows/${w.id}`}>
-                    <div className="grow">
-                      <div style={{ fontWeight: 600 }}>{w.name}</div>
-                      <div className="muted" style={{ fontSize: 13 }}>{w.description}</div>
-                    </div>
-                    <span className="chip">v{w.currentVersion}</span>
-                    <span className="muted" style={{ fontSize: 12 }}>Edited {fmt.format(w.updatedAt)}</span>
-                  </Link>
+                  <div className="wf-row">
+                    <Link href={`/workflows/${w.id}`}>
+                      <div className="grow">
+                        <div style={{ fontWeight: 600 }}>{w.name}</div>
+                        <div className="muted" style={{ fontSize: 13 }}>{w.description}</div>
+                      </div>
+                      <span className="chip">v{w.currentVersion}</span>
+                      <span className="muted" style={{ fontSize: 12 }}>Edited {fmt.format(w.updatedAt)}</span>
+                    </Link>
+                    {canEdit && <WorkflowActions id={w.id} name={w.name} description={w.description} />}
+                  </div>
                 </li>
               ))}
             </ul>

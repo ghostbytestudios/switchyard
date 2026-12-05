@@ -1,0 +1,95 @@
+import { expect, test, type Page } from '@playwright/test';
+
+async function enterDemo(page: Page) {
+  await page.goto('/demo');
+  await page.getByRole('button', { name: 'Enter the demo' }).click();
+  await expect(page).toHaveURL(/\/workflows$/);
+}
+
+async function createBlank(page: Page, name: string) {
+  await page.getByRole('button', { name: 'New workflow' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New workflow' });
+  await dialog.getByLabel('Name').fill(name);
+  await dialog.getByRole('button', { name: 'Create workflow' }).click();
+  await expect(page).toHaveURL(/\/workflows\/[0-9a-f-]+$/);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+}
+
+test('a new workflow starts with an empty canvas and one start node', async ({ page }) => {
+  const name = `Scratch ${Date.now()}`;
+  await enterDemo(page);
+  await createBlank(page, name);
+  await expect(page.getByText('Saved as v1')).toBeVisible();
+  await expect(page.locator('.react-flow__node')).toHaveCount(1);
+  await expect(page.locator('.react-flow__node').getByText('Start', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Output', exact: true }).click();
+  await expect(page.locator('.react-flow__node')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Save version' }).click();
+  await expect(page.getByText('Saved as v2')).toBeVisible();
+});
+
+test('a workflow can be duplicated, renamed and deleted from the list', async ({ page }) => {
+  const name = `List ${Date.now()}`;
+  const copy = `${name} (copy)`;
+  const renamed = `${name} renamed`;
+  await enterDemo(page);
+  await createBlank(page, name);
+  await page.goto('/workflows');
+
+  await page.getByRole('button', { name: `Duplicate ${name}`, exact: true }).click();
+  await expect(page.getByRole('link', { name: new RegExp(`${name} \\(copy\\)`) })).toBeVisible();
+
+  await page.getByRole('button', { name: `Rename ${copy}`, exact: true }).click();
+  const rename = page.getByRole('dialog', { name: 'Rename workflow' });
+  await rename.getByLabel('Name').fill(renamed);
+  await rename.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('link', { name: new RegExp(renamed) })).toBeVisible();
+  await expect(page.getByRole('link', { name: new RegExp(`${name} \\(copy\\)`) })).toHaveCount(0);
+
+  await page.getByRole('button', { name: `Delete ${renamed}`, exact: true }).click();
+  const confirm = page.getByRole('dialog', { name: 'Delete workflow' });
+  await expect(confirm.getByText('You cannot undo this.')).toBeVisible();
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('link', { name: new RegExp(renamed) })).toBeVisible();
+
+  await page.getByRole('button', { name: `Delete ${renamed}`, exact: true }).click();
+  await confirm.getByRole('button', { name: 'Delete workflow' }).click();
+  await expect(page.getByRole('link', { name: new RegExp(renamed) })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: new RegExp(`${name}\\b`) })).toHaveCount(1);
+});
+
+test('an example of the demo workspace cannot be deleted', async ({ page }) => {
+  await enterDemo(page);
+  await page.getByRole('button', { name: 'Delete Support ticket triage', exact: true }).first().click();
+  const confirm = page.getByRole('dialog', { name: 'Delete workflow' });
+  await confirm.getByRole('button', { name: 'Delete workflow' }).click();
+  await expect(confirm.getByRole('alert')).toContainText('example of the demo workspace');
+});
+
+test('an exported file imports as a new workflow', async ({ page }) => {
+  const name = `Export ${Date.now()}`;
+  await enterDemo(page);
+  await createBlank(page, name);
+  const id = page.url().split('/').pop()!;
+  const exported = await page.request.get(`/api/workflows/${id}/export`);
+  expect(exported.ok()).toBe(true);
+  const file = { ...(await exported.json()), name: `${name} imported` };
+
+  await page.goto('/workflows');
+  await page.getByLabel('Workflow file to import').setInputFiles({
+    name: 'workflow.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(page).toHaveURL(/\/workflows\/[0-9a-f-]+$/);
+  expect(page.url().split('/').pop()).not.toBe(id);
+  await expect(page.getByRole('heading', { name: `${name} imported` })).toBeVisible();
+
+  await page.goto('/workflows');
+  await page.getByLabel('Workflow file to import').setInputFiles({
+    name: 'other.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ name: 'n8n', nodes: [], connections: {} })),
+  });
+  await expect(page.getByRole('alert').filter({ hasText: 'not a Switchyard workflow export' })).toBeVisible();
+});
