@@ -36,7 +36,8 @@ A team can also use real models with its own key. The browser-facing API seals e
 - **A version history.** Each save makes a new version. You can put an old version on the canvas and save it again to restore it.
 - **A node palette** with search and categories. You drag a node to the canvas or click it. The builder has undo, redo, duplicate, copy and paste.
 - **Import from n8n.** The import converts the nodes that have an equivalent and lists the nodes that do not. See [Import from n8n](docs/n8n-import.md).
-- **Templates gallery, JSON export and a webhook trigger.** The webhook uses a workspace API key.
+- **Templates gallery and JSON export.**
+- **A REST API and clients.** Other software starts a run with a workspace API key, waits for the result, reads the events and answers an approval. The reference is at `/docs/api`, and there are clients for TypeScript and Python. See [API](docs/api.md).
 - **A durable queue** with retries, a dead-letter queue and schedules. The queue is native in Postgres. The Rust worker drives it.
 - **Fault injection and seeds** that you can repeat.
 - **Real models with your own key.** Eleven provider entries, a model picker on the agent node and fallback models. See [Model providers](#model-providers).
@@ -77,6 +78,7 @@ For the full description, see [docs/architecture.md](docs/architecture.md).
 | `backend/runner-rs/` | Rust service that runs the code of code nodes in the self-host package |
 | `backend/integration/` | Integration tests for the API, the queue and row-level security against Postgres |
 | `shared/` | Zod schemas, event types and the model provider catalog for the frontend and the backend |
+| `sdk/` | Clients for the REST API: `sdk/typescript` and `sdk/python` |
 | `e2e/` | Browser tests with Playwright against the web app, the worker and Postgres |
 | `infra/` | SQL migrations, Docker Compose for local Postgres, Render blueprint, the self-host package in `infra/selfhost/` |
 | `.github/` | The CI, merge and deploy workflows, the pipeline configuration and the pipeline scripts |
@@ -175,6 +177,7 @@ To see a scheduled workflow, click **Use template** on **Daily incident digest**
 | `DATABASE_POOL_MAX` | Web | No | The maximum number of database connections |
 | `WORKER_CONCURRENCY` | Worker | No | The number of runs at the same time |
 | `WORKER_FLUSH_MS` | Worker | No | The interval between writes of run events |
+| `API_WAIT_MAX_SECONDS` | Web | No | The maximum time that an API request waits for a run. The default is 20. |
 | `PORT` | Worker | No | The port of the worker |
 
 Do not give `KEYVAULT_PRIVATE_KEY` to the web tier.
@@ -235,7 +238,9 @@ A new OpenAI-compatible provider needs one catalog entry.
 npm run typecheck && npm test
 ```
 
-The engine tests and the keyvault tests do not use a database. The integration tests in `backend/integration/` use the local Postgres. They test row-level security, roles, the queue contract, sealed keys, the webhook and schedule sync. They do not run when `DATABASE_URL` is not set.
+The engine tests and the keyvault tests do not use a database. The integration tests in `backend/integration/` use the local Postgres. They test row-level security, roles, the queue contract, sealed keys, API keys, the public API, the webhook and schedule sync. They do not run when `DATABASE_URL` is not set.
+
+`npm test` also runs the tests of the two API clients. The Python client tests need `python3`.
 
 The Rust crates have their own tests. Run them with `cargo test` in each crate. The worker tests use the local Postgres (a full run with approval and resume, cancellation, scheduled runs and the dead-letter queue). Run them one at a time:
 
@@ -245,7 +250,7 @@ DATABASE_URL=... cargo test --manifest-path backend/worker-rs/Cargo.toml -- --te
 
 ### Browser tests
 
-The browser tests in `e2e/` use Playwright. They open the demo, run the triage workflow through a rejection and an approval, run a for-each workflow, add a sub-workflow node, save a new version of a workflow and run Python and TypeScript code nodes. They use the local Postgres, the worker, the code runner and the web app.
+The browser tests in `e2e/` use Playwright. They open the demo, run the triage workflow through a rejection and an approval, run a for-each workflow, add a sub-workflow node, save a new version of a workflow, run Python and TypeScript code nodes, and call the REST API with a key and with the two clients. They use the local Postgres, the worker, the code runner and the web app.
 
 ```bash
 npx playwright install chromium
@@ -345,6 +350,7 @@ For the full procedure, see [docs/self-hosting.md](docs/self-hosting.md).
 ## More information
 
 - [Architecture](docs/architecture.md)
+- [API](docs/api.md)
 - [Deployment](docs/deployment.md)
 - [Self-hosting](docs/self-hosting.md)
 - [Design direction](docs/design.md)
