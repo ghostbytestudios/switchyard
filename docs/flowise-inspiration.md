@@ -13,7 +13,9 @@
 | **Human-in-the-loop** checkpoints | Approval node. It stops the run, and the run continues from a snapshot. |
 | **Marketplace templates** | Templates gallery on the Workflows page |
 | **Sticky notes** on the canvas | `note` nodes. The executor does not run them. |
-| **Export and import** of flows as JSON | `GET /api/workflows/:id/export`. Import uses the same shape through `PUT`. |
+| **A blank canvas** for a new flow | **New workflow** on the Workflows page. The workflow starts with one start node. |
+| **Export and import** of flows as JSON | `GET /api/workflows/:id/export` makes the file. **Import JSON** on the Workflows page makes a new workflow from the file. |
+| **Duplicate** a flow | **Duplicate** on the Workflows page. The copy starts at version 1. |
 | **API endpoint for each flow** with API keys | `POST /api/hooks/:workflowId` with a hashed workspace API key |
 | **Execution trace** for each node | Event stream, Events tab and the timeline lane |
 | **Scheduled triggers** | `schedule` node with a cron expression and a time zone. The worker cron pass starts the runs. |
