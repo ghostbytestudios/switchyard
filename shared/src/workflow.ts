@@ -157,6 +157,58 @@ export const subworkflowNode = z.object({
   }),
 });
 
+const packageSpec = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .regex(/^[@A-Za-z0-9][A-Za-z0-9._/@[\],=<>~!^*+-]*$/, 'A package has a name and an optional version rule, without spaces.');
+
+export const codeLanguages = ['python', 'javascript', 'typescript'] as const;
+
+export const defaultCode: Record<(typeof codeLanguages)[number], string> = {
+  python: 'def main(ctx):\n    text = ctx["input"].get("text", "")\n    return {"text": text.upper()}\n',
+  javascript: 'export async function main(ctx) {\n  const text = String(ctx.input.text ?? "");\n  return { text: text.toUpperCase() };\n}\n',
+  typescript:
+    'type Context = {\n  input: Record<string, unknown>;\n  state: Record<string, unknown>;\n  vars: Record<string, unknown>;\n  nodes: Record<string, { output: unknown }>;\n  stream(text: string): void;\n  usage(use: { inputTokens?: number; outputTokens?: number }): void;\n};\n\nexport async function main(ctx: Context) {\n  const text = String(ctx.input.text ?? "");\n  return { text: text.toUpperCase() };\n}\n',
+};
+
+const reservedSecretName = /^(PATH|HOME|TMPDIR|LANG|LD_PRELOAD|LD_LIBRARY_PATH|PYTHON.*|NODE_.*)$/;
+
+export const codeSecret = z.object({
+  name: z
+    .string()
+    .regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'The name of a secret has capital letters, digits and underscores, and starts with a letter.')
+    .refine((name) => !reservedSecretName.test(name), 'The sandbox keeps this name for its own use.'),
+  kind: z.enum(['connection', 'model']),
+  id: z.string().min(1, 'Select a connection or a model key.').max(64),
+});
+
+export const codeTool = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_]{0,47}$/, 'The name of a tool has small letters, digits and underscores, and starts with a letter.'),
+  description: z.string().min(1, 'A tool needs a description. The model reads it.').max(500),
+  parameters: z.record(z.string(), z.unknown()).default({ type: 'object', properties: {} }),
+});
+
+export const codeNode = z.object({
+  type: z.literal('code'),
+  config: z.object({
+    language: z.enum(codeLanguages).default('python'),
+    code: z.string().min(1, 'A code node needs code.').max(50_000),
+    packages: z.array(packageSpec).max(20).default([]),
+    secrets: z
+      .array(codeSecret)
+      .max(10)
+      .default([])
+      .refine((list) => new Set(list.map((item) => item.name)).size === list.length, 'Each secret needs a different name.'),
+    tool: codeTool.optional(),
+    retries: z.number().int().min(0).max(5).default(0),
+    timeoutMs: z.number().int().min(1000).max(300_000).default(60_000),
+    memoryMb: z.number().int().min(128).max(4096).default(512),
+    writeState: stateWrites,
+  }),
+});
+
 export const approvalNode = z.object({
   type: z.literal('approval'),
   config: z.object({
@@ -189,6 +241,7 @@ const nodeBody = z.discriminatedUnion('type', [
   foreachNode,
   loopNode,
   subworkflowNode,
+  codeNode,
   approvalNode,
   outputNode,
   noteNode,

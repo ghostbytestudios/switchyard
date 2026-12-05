@@ -21,6 +21,7 @@ For local development, copy `.env.example` to `.env`. Do not commit `.env`.
 | `WORKER_CONCURRENCY` | The number of runs the worker does at the same time. Optional, default 4. | No | Yes |
 | `WORKER_URL` | The URL that the web tier uses to start the worker. Production: the Render URL. Set it after the worker deploys. | Yes | No |
 | `SWITCHYARD_ALLOW_PRIVATE_HOSTS` | `1` to let the worker call private, loopback and link-local addresses. Use it only when a model server or an API is on the same private network as the worker. Leave it empty in production. | No | Yes |
+| `CODE_RUNNER_URL`, `CODE_RUNNER_TOKEN` | The address and the token of the code runner. Leave them empty in the hosted setup. The hosted setup has no code runner, so code nodes are available only in the self-host package. | No | No |
 | `SWITCHYARD_DEMO_AUTH` | `1` to make the demo available at `/demo`. Real sign-in still works next to it. Leave it empty to turn the demo off. | Yes | No |
 | `DEMO_USER_EMAIL` | The demo user, `demo@switchyard.dev`. Needs `SWITCHYARD_DEMO_AUTH=1`. | Yes | No |
 | `SWITCHYARD_DEMO_EXTERNAL` | `1` to let the demo workspaces use connections, HTTP requests, custom tools and MCP servers. Use it for local development only. Leave it empty in production, because each visitor can change the demo workspace. | Yes | Yes |

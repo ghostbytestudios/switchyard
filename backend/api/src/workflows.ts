@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { nextOccurrences, schema, syncSchedule, type TenantTx } from '@switchyard/db';
 import { GraphError, scheduleOf, templates, validateGraph } from '@switchyard/engine';
 import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
-import { requireExternal } from './connections';
+import { codeNodesEnabled, requireExternal } from './connections';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
 
 export function listTemplates() {
@@ -241,12 +241,27 @@ async function applySchedule(t: TenantTx, ctx: Ctx, workflowId: string, graph: W
 
 async function checkExternal(t: TenantTx, ctx: Ctx, graph: WorkflowGraph) {
   const requests = graph.nodes.filter((n) => n.type === 'http');
-  if (requests.length === 0) return;
+  const hasCode = graph.nodes.some((n) => n.type === 'code');
+  if (requests.length === 0 && !hasCode) return;
+  if (hasCode && !codeNodesEnabled()) {
+    throw new ApiError(403, 'Code nodes are off. They are available only in a self-hosted installation that has the code runner.');
+  }
   await requireExternal(t, ctx);
   const known = new Set((await t.select({ id: schema.connections.id }).from(schema.connections)).map((c) => c.id));
   for (const node of requests) {
     if (node.config.connectionId && !known.has(node.config.connectionId)) {
       throw new ApiError(400, `The node "${node.name}" uses a connection that does not exist.`);
+    }
+  }
+  const secrets = graph.nodes.flatMap((n) => (n.type === 'code' ? n.config.secrets.map((secret) => ({ node: n.name, ...secret })) : []));
+  if (secrets.length === 0) return;
+  const keys = new Set((await t.select({ id: schema.providerKeys.id }).from(schema.providerKeys)).map((k) => k.id));
+  for (const secret of secrets) {
+    if (secret.kind === 'connection' && !known.has(secret.id)) {
+      throw new ApiError(400, `The node "${secret.node}" uses a connection that does not exist for the secret ${secret.name}.`);
+    }
+    if (secret.kind === 'model' && !keys.has(secret.id)) {
+      throw new ApiError(400, `The node "${secret.node}" uses a model key that does not exist for the secret ${secret.name}.`);
     }
   }
 }

@@ -33,6 +33,7 @@ a { color: #b7c1ff; }
 a:hover { color: #dde2ff; }
 h1, h2, h3 { margin: 0; font-weight: 600; }
 .mono { font-family: var(--font-mono); font-size: 11px; }
+.code-editor { font-size: 12px; line-height: 1.5; tab-size: 4; white-space: pre; overflow-x: auto; min-height: 220px; }
 .muted { color: var(--muted); }
 
 :where(a, button, input, select, textarea, [tabindex]):focus-visible {

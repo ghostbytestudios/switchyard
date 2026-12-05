@@ -87,6 +87,14 @@ describe('features that only the Rust engine runs', () => {
       ],
     });
     expect(rustOnlyFeature(subworkflow)).toBe('a sub-workflow node');
+    const code = workflowGraph.parse({
+      nodes: [start, { id: 'work', name: 'Work', position: at, type: 'code', config: { code: 'def main(ctx):\n    return 1' } }, done],
+      edges: [
+        { id: 'e1', source: 'start', target: 'work' },
+        { id: 'e2', source: 'work', target: 'done' },
+      ],
+    });
+    expect(rustOnlyFeature(code)).toBe('a code node');
   });
 
   it('runs a router that has only exact values', async () => {

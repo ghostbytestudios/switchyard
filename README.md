@@ -23,7 +23,7 @@ A team can also use real models with its own key. The browser-facing API seals e
 
 ## Functions
 
-- **Workflow canvas** with trigger, schedule, agent, tool, HTTP request, router, model router, for-each, loop, sub-workflow, approval, output and sticky-note nodes. The API validates the graph before each run.
+- **Workflow canvas** with trigger, schedule, agent, tool, HTTP request, code, router, model router, for-each, loop, sub-workflow, approval, output and sticky-note nodes. The API validates the graph before each run.
 - **Live runs** over server-sent events: node states, streamed tokens, tool calls, retries and a timeline for each node.
 - **Scheduled workflows.** A schedule node starts a run from a cron expression in a time zone.
 - **Human approval.** A run stops at an approval node and saves a snapshot. It continues when a person with the Approver role makes a decision.
@@ -42,6 +42,7 @@ A team can also use real models with its own key. The browser-facing API seals e
 - **Real models with your own key.** Eleven provider entries, a model picker on the agent node and fallback models. See [Model providers](#model-providers).
 - **Connectors.** A connection holds a sealed secret for one API host. An HTTP request node calls an API. A custom tool lets an agent call your API. An MCP server gives its tools to agents and tool nodes. See the **Connectors** page.
 - **Routing and control flow.** A router tests conditions with text, number, empty-value and regular expression operators. A model router lets a model select the route. A for-each node and a loop node repeat a group of nodes. An error branch continues the run after a node fails. A sub-workflow node runs a different workflow as one step, also one time for each item of a list with a limit on parallel runs. See [Routing and control flow](docs/architecture.md#routing-and-control-flow).
+- **Custom code.** A code node runs your Python, JavaScript or TypeScript with pip and npm packages, for example LangChain. An agent can call a code node as a tool. The code runs in the code runner, which is a container that you host. The hosted app does not have a code runner. See [Custom code](docs/architecture.md#custom-code).
 - **Agent control.** An agent node has a temperature, an output token limit, a tool turn limit, a JSON Schema for its output and a list of fallback models.
 - **Privacy policy and terms of service** pages at `/privacy` and `/terms`. The sign-in page and the demo page link to them.
 - **A responsive layout** that you can use on a phone.
@@ -73,6 +74,7 @@ For the full description, see [docs/architecture.md](docs/architecture.md).
 | `backend/keyvault-rs/` | Rust port of the key vault. The worker opens sealed keys with it. |
 | `backend/providers/` | Reference model adapters (Anthropic, OpenAI) in TypeScript. The adapters that run are in `backend/worker-rs/src/providers`. |
 | `backend/worker-rs/` | Long-running Rust service: polls the queue, runs the engine, starts scheduled runs |
+| `backend/runner-rs/` | Rust service that runs the code of code nodes in the self-host package |
 | `backend/integration/` | Integration tests for the API, the queue and row-level security against Postgres |
 | `shared/` | Zod schemas, event types and the model provider catalog for the frontend and the backend |
 | `e2e/` | Browser tests with Playwright against the web app, the worker and Postgres |
@@ -124,6 +126,16 @@ You must have Node 22.12 or later, Docker, and the Rust toolchain (`rustup`).
    npm run dev
    ```
 
+### Code nodes on your computer
+
+Code nodes need the code runner. This step is optional. Set `CODE_RUNNER_URL=http://localhost:8788` and a `CODE_RUNNER_TOKEN` of 16 characters or more in `.env`. Then start the code runner in a third terminal, and start the worker and the web app again:
+
+```bash
+env $(grep -v '^#' .env | xargs) RUNNER_WORK_DIR=/tmp/switchyard-runner/work RUNNER_CACHE_DIR=/tmp/switchyard-runner/cache cargo run --manifest-path backend/runner-rs/Cargo.toml
+```
+
+Use this only for development. The code runner on your computer runs the code as your user, with no container. The self-host package runs the code in a container. Code nodes are not available in the demo workspace, so sign in with an account.
+
 ### Do a first run
 
 1. Open http://localhost:3000/demo and click **Enter the demo**.
@@ -157,6 +169,8 @@ To see a scheduled workflow, click **Use template** on **Daily incident digest**
 | `SWITCHYARD_DEMO_AUTH` | Web | No | Makes the demo available at `/demo` |
 | `DEMO_USER_EMAIL` | Web | No | The user of the demo workspace |
 | `SWITCHYARD_DEMO_EXTERNAL` | Web, worker | No | Lets the demo workspace use the connectors. For local development only. |
+| `CODE_RUNNER_URL` | Web, worker | No | The address of the code runner. Code nodes are available only when it is set. |
+| `CODE_RUNNER_TOKEN` | Worker, code runner | No | The token that the worker sends to the code runner. At least 16 characters. |
 | `SWITCHYARD_ALLOW_PRIVATE_HOSTS` | Worker | No | Lets the worker call private addresses, for example a local model server |
 | `DATABASE_POOL_MAX` | Web | No | The maximum number of database connections |
 | `WORKER_CONCURRENCY` | Worker | No | The number of runs at the same time |
@@ -231,7 +245,7 @@ DATABASE_URL=... cargo test --manifest-path backend/worker-rs/Cargo.toml -- --te
 
 ### Browser tests
 
-The browser tests in `e2e/` use Playwright. They open the demo, run the triage workflow through a rejection and an approval, run a for-each workflow, add a sub-workflow node and save a new version of a workflow. They use the local Postgres, the worker and the web app.
+The browser tests in `e2e/` use Playwright. They open the demo, run the triage workflow through a rejection and an approval, run a for-each workflow, add a sub-workflow node, save a new version of a workflow and run Python and TypeScript code nodes. They use the local Postgres, the worker, the code runner and the web app.
 
 ```bash
 npx playwright install chromium
@@ -241,7 +255,7 @@ npx playwright install chromium
 npm run build && npm run e2e
 ```
 
-Playwright starts the worker and the web app if they do not run. The tests need `DATABASE_URL` and the key vault keys in `.env` or in the environment.
+Playwright starts the code runner, the worker and the web app if they do not run. The tests need `DATABASE_URL` and the key vault keys in `.env` or in the environment. The code node tests need `python3` and Node.js 22.18 or later.
 
 ## Pipeline
 
@@ -300,13 +314,15 @@ The hosted setup uses free tiers:
 | Worker | Render, free web service. The blueprint is in `infra/render/render.yaml`. |
 | Database | Neon Postgres |
 
+The hosted setup has no code runner, because a code runner needs a paid service. Thus code nodes are available only in the self-host package.
+
 A free Render service stops when it gets no requests. The builder starts the worker again when you open it, and the jobs stay in Postgres until the worker runs.
 
 For the procedure, see [docs/deployment.md](docs/deployment.md).
 
 ## Self-hosting and on-premises
 
-You can run the full stack with Docker on your own computer or server. The stack is Postgres, the migrations, the Rust worker and the web app. It needs no internet connection after the images are on the computer.
+You can run the full stack with Docker on your own computer or server. The stack is Postgres, the migrations, the Rust worker, the code runner and the web app. It needs no internet connection after the images are on the computer.
 
 ```bash
 ./infra/selfhost/setup.sh
@@ -318,9 +334,10 @@ docker compose -f infra/selfhost/docker-compose.yml up -d
 
 Then open http://localhost:3000 and select **Create an account**.
 
-- `setup.sh` builds the two images and writes `infra/selfhost/.env` with new secrets.
+- `setup.sh` builds the three images and writes `infra/selfhost/.env` with new secrets.
 - `bundle.sh` makes one archive with the images for a computer with no internet.
 - Local accounts and OpenID Connect sign-in work with no internet connection.
+- The code runner runs the code of code nodes in a container with limits. Read the [security notes](docs/self-hosting.md#code-nodes) before you let other persons write code.
 - The `ollama` profile adds a local model server. The worker also reaches each OpenAI-compatible server on your network.
 
 For the full procedure, see [docs/self-hosting.md](docs/self-hosting.md).

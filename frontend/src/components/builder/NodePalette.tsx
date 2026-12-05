@@ -9,15 +9,16 @@ export const NODE_DRAG_TYPE = 'application/x-switchyard-node';
 
 type Props = {
   external: boolean;
+  codeNodes: boolean;
   hasEntry: boolean;
   focusSearch: boolean;
   onAdd: (type: NodeType) => void;
   onClose: () => void;
 };
 
-export function NodePalette({ external, hasEntry, focusSearch, onAdd, onClose }: Props) {
+export function NodePalette({ external, codeNodes, hasEntry, focusSearch, onAdd, onClose }: Props) {
   const [query, setQuery] = useState('');
-  const groups = useMemo(() => paletteGroups(query, external), [query, external]);
+  const groups = useMemo(() => paletteGroups(query, external, codeNodes), [query, external, codeNodes]);
 
   function startDrag(e: DragEvent<HTMLDivElement>, type: NodeType) {
     e.dataTransfer.setData(NODE_DRAG_TYPE, type);

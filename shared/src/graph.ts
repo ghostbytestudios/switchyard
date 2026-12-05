@@ -1,4 +1,4 @@
-import type { NodeType, WorkflowEdge, WorkflowGraph } from './workflow';
+import type { NodeType, WorkflowEdge, WorkflowGraph, WorkflowNode } from './workflow';
 
 export class GraphError extends Error {
   constructor(message: string) {
@@ -15,7 +15,7 @@ export function isErrorEdge(edge: Pick<WorkflowEdge, 'when'>): boolean {
   return edge.when === 'error';
 }
 
-const failable: NodeType[] = ['agent', 'tool', 'http', 'model_router', 'subworkflow'];
+const failable: NodeType[] = ['agent', 'tool', 'http', 'model_router', 'subworkflow', 'code'];
 
 export function canFail(type: NodeType): boolean {
   return failable.includes(type);
@@ -25,8 +25,23 @@ export function isLoopType(type: NodeType | undefined): boolean {
   return type === 'foreach' || type === 'loop';
 }
 
+export function isCodeTool(node: WorkflowNode): boolean {
+  return node.type === 'code' && node.config.tool !== undefined;
+}
+
+export function isFlowNode(node: WorkflowNode): boolean {
+  return node.type !== 'note' && !isCodeTool(node);
+}
+
 export function validateGraph(graph: WorkflowGraph): string[] {
-  const nodes = graph.nodes.filter((n) => n.type !== 'note');
+  const nodes = graph.nodes.filter(isFlowNode);
+  const tools = graph.nodes.filter(isCodeTool);
+  const toolNames = tools.map((n) => (n.type === 'code' ? n.config.tool?.name : undefined));
+  if (new Set(toolNames).size !== toolNames.length) throw new GraphError('Two code nodes are tools with the same name.');
+  for (const e of graph.edges) {
+    const tool = tools.find((n) => n.id === e.source || n.id === e.target);
+    if (tool) throw new GraphError(`The node "${tool.name}" is a tool for agents. A tool cannot have connections.`);
+  }
   const ids = new Set(nodes.map((n) => n.id));
   const typeOf = new Map(nodes.map((n) => [n.id, n.type]));
   if (ids.size !== nodes.length) throw new GraphError('Two nodes share an id.');

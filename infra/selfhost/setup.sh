@@ -14,8 +14,13 @@ have_image() {
 
 web_image="${SWITCHYARD_WEB_IMAGE:-$(default_of SWITCHYARD_WEB_IMAGE)}"
 worker_image="${SWITCHYARD_WORKER_IMAGE:-$(default_of SWITCHYARD_WORKER_IMAGE)}"
+runner_image="${SWITCHYARD_RUNNER_IMAGE:-$(default_of SWITCHYARD_RUNNER_IMAGE)}"
 
-if ! have_image "$web_image" || ! have_image "$worker_image"; then
+new_token() {
+  docker run --rm --network none "$web_image" node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
+}
+
+if ! have_image "$web_image" || ! have_image "$worker_image" || ! have_image "$runner_image"; then
   if [ -f "$dir/images.tar" ]; then
     echo "Loading the images from $dir/images.tar."
     docker load -i "$dir/images.tar"
@@ -23,17 +28,41 @@ if ! have_image "$web_image" || ! have_image "$worker_image"; then
     echo "Getting the images from the registry."
     docker pull "$web_image"
     docker pull "$worker_image"
+    if [ "${runner_image#*/}" != "$runner_image" ]; then
+      docker pull "$runner_image"
+    elif ! have_image "$runner_image" && [ -f "$dir/runner.Dockerfile" ]; then
+      echo "Building the image of the code runner from the source."
+      "$dir/build.sh" runner
+    fi
   elif [ -f "$dir/web.Dockerfile" ]; then
     echo "Building the images from the source."
     "$dir/build.sh"
   else
-    echo "The images $web_image and $worker_image are not on this computer."
+    echo "The images $web_image, $worker_image and $runner_image are not on this computer."
     exit 1
   fi
 fi
 
 if [ -f "$env_file" ]; then
-  echo "$env_file is already there. The secrets did not change."
+  if grep -q '^CODE_RUNNER_TOKEN=..*' "$env_file"; then
+    echo "$env_file is already there. The secrets did not change."
+    exit 0
+  fi
+  runner_token="$(new_token)"
+  if [ -z "$runner_token" ]; then
+    echo "Could not make the token of the code runner."
+    exit 1
+  fi
+  grep -v -e '^CODE_RUNNER_TOKEN=' -e '^CODE_RUNNER_URL=' -e '^SWITCHYARD_RUNNER_IMAGE=' "$env_file" > "$env_file.new" || true
+  {
+    echo ""
+    echo "SWITCHYARD_RUNNER_IMAGE=$runner_image"
+    echo "CODE_RUNNER_URL=$(default_of CODE_RUNNER_URL)"
+    echo "CODE_RUNNER_TOKEN=$runner_token"
+  } >> "$env_file.new"
+  chmod 600 "$env_file.new"
+  mv "$env_file.new" "$env_file"
+  echo "$env_file is already there. The other secrets did not change. It now has a token for the code runner."
   exit 0
 fi
 
@@ -44,7 +73,9 @@ secrets="$(docker run --rm --network none "$web_image" node -e "const c=require(
 postgres_password="$(printf '%s\n' "$secrets" | sed -n 1p)"
 auth_secret="$(printf '%s\n' "$secrets" | sed -n 2p)"
 
-if [ -z "$public_key" ] || [ -z "$private_key" ] || [ -z "$postgres_password" ] || [ -z "$auth_secret" ]; then
+runner_token="$(new_token)"
+
+if [ -z "$public_key" ] || [ -z "$private_key" ] || [ -z "$postgres_password" ] || [ -z "$auth_secret" ] || [ -z "$runner_token" ]; then
   echo "Could not make the secrets."
   exit 1
 fi
@@ -58,6 +89,8 @@ while IFS= read -r line; do
     KEYVAULT_PRIVATE_KEY=*) echo "KEYVAULT_PRIVATE_KEY=$private_key" ;;
     SWITCHYARD_WEB_IMAGE=*) echo "SWITCHYARD_WEB_IMAGE=$web_image" ;;
     SWITCHYARD_WORKER_IMAGE=*) echo "SWITCHYARD_WORKER_IMAGE=$worker_image" ;;
+    SWITCHYARD_RUNNER_IMAGE=*) echo "SWITCHYARD_RUNNER_IMAGE=$runner_image" ;;
+    CODE_RUNNER_TOKEN=*) echo "CODE_RUNNER_TOKEN=$runner_token" ;;
     *) echo "$line" ;;
   esac
 done < "$dir/.env.example" > "$env_file"

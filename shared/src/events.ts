@@ -16,6 +16,7 @@ export type RunEventBody =
   | { type: 'loop.revise'; approvalId: string; targetId: string; revision: number }
   | { type: 'loop.iteration'; nodeId: string; index: number; count?: number }
   | { type: 'subworkflow.node'; nodeId: string; name: string; status: NodeStatus; index?: number }
+  | { type: 'node.log'; nodeId: string; stream: 'stdout' | 'stderr'; text: string }
   | { type: 'state.updated'; key: string; value: unknown }
   | { type: 'run.completed'; status: RunStatus; output?: unknown; error?: string; tokens: number; costUsd: number };
 
