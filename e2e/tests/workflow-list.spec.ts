@@ -189,3 +189,35 @@ test('undo, redo and duplicate change the canvas', async ({ page }) => {
   await page.keyboard.press('Control+z');
   await expect(nodes).toHaveCount(2);
 });
+
+test('the version history puts an old version on the canvas, and a save restores it', async ({ page }) => {
+  await enterDemo(page);
+  await createBlank(page, `Versions ${Date.now()}`);
+  const nodes = page.locator('.react-flow__node');
+  await page.getByRole('button', { name: 'Output', exact: true }).click();
+  await page.getByRole('button', { name: 'Save version' }).click();
+  await expect(page.getByText('Saved as v2')).toBeVisible();
+  await expect(nodes).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'History', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Version history' });
+  await expect(dialog.getByRole('listitem')).toHaveCount(2);
+  await expect(dialog.getByRole('listitem').first()).toContainText('2 nodes, current version');
+  await dialog.getByRole('button', { name: 'Put version 1 on the canvas' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(nodes).toHaveCount(1);
+  await expect(page.getByText('Version 1 is on the canvas. Select Save version to restore it, or Discard to go back.')).toBeVisible();
+  await expect(page.getByText('Unsaved changes')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(nodes).toHaveCount(2);
+  await expect(page.getByText('Saved as v2')).toBeVisible();
+
+  await page.getByRole('button', { name: 'History', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Put version 1 on the canvas' }).click();
+  await page.getByRole('button', { name: 'Save version' }).click();
+  await expect(page.getByText('Saved as v3')).toBeVisible();
+  await page.getByRole('button', { name: 'History', exact: true }).click();
+  await expect(dialog.getByRole('listitem')).toHaveCount(3);
+  await expect(dialog.getByRole('listitem').first()).toContainText('1 node, current version');
+});

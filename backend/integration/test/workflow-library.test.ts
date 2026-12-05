@@ -8,8 +8,10 @@ import {
   deleteWorkflow,
   duplicateWorkflow,
   exportWorkflow,
+  getVersion,
   getWorkflow,
   importWorkflow,
+  listVersions,
   listWorkflows,
   provisionUser,
   renameWorkflow,
@@ -159,6 +161,45 @@ suite('the workflow list against Postgres', () => {
     await deleteWorkflow(own, parent.id);
     await deleteWorkflow(own, child.id);
     await expect(getWorkflow(own, child.id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('lists the versions of a workflow and gives the graph of an old version', async () => {
+    const wf = await createBlank(own, { name: 'Versions' });
+    const first = await getWorkflow(own, wf.id);
+    const graph = structuredClone(first.version.graph);
+    graph.nodes.push({ id: 'note_1', name: 'Note', type: 'note', position: { x: 200, y: 0 }, config: { text: 'Second version' } });
+    await saveVersion(own, wf.id, graph);
+
+    const history = await listVersions(own, wf.id);
+    expect(history.currentVersion).toBe(2);
+    expect(history.versions.map((v) => [v.version, v.nodes, v.createdBy])).toEqual([
+      [2, 2, 'Library Person'],
+      [1, 1, 'Library Person'],
+    ]);
+    const old = await getVersion(own, wf.id, 1);
+    expect(old.graph).toEqual(first.version.graph);
+
+    await saveVersion(own, wf.id, old.graph);
+    const restored = await getWorkflow(own, wf.id);
+    expect(restored.workflow.currentVersion).toBe(3);
+    expect(restored.version.graph).toEqual(first.version.graph);
+    expect((await listVersions(own, wf.id)).versions).toHaveLength(3);
+
+    await expect(getVersion(own, wf.id, 9)).rejects.toMatchObject({ status: 404 });
+    await expect(getVersion(own, wf.id, 1.5)).rejects.toMatchObject({ status: 400 });
+    await expect(listVersions(other, wf.id)).rejects.toMatchObject({ status: 404 });
+    await expect(getVersion(other, wf.id, 1)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('shows a seeded version without a user name', async () => {
+    const [example] = await withTenant(db, demo.tenantId, (t) =>
+      t
+        .select({ id: schema.workflowVersions.workflowId })
+        .from(schema.workflowVersions)
+        .where(and(eq(schema.workflowVersions.version, 1), isNull(schema.workflowVersions.createdBy))),
+    );
+    const history = await listVersions(approver, example!.id);
+    expect(history.versions.at(-1)).toMatchObject({ version: 1, createdBy: null });
   });
 
   it('keeps the examples of the demo workspace and lets a visitor delete a workflow that a visitor made', async () => {
