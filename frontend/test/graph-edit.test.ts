@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { NodeOf, WorkflowGraph } from '@switchyard/shared';
 import {
+  codeTools,
   connectionProblem,
   defaultNode,
   duplicateNodes,
   edgeFromConnection,
   graphProblems,
+  hasTarget,
   nextNodeId,
   nodeCatalog,
   nodeCategories,
@@ -329,5 +331,25 @@ describe('code nodes', () => {
     expect(graphProblems(toGraph(nodes({ ...code, config: { ...code.config, packages: ['langchain; rm -rf /'] } }), links, {}))).toEqual([
       'Run code (config.packages): A package has a name and an optional version rule, without spaces.',
     ]);
+  });
+
+  it('can be a tool for agents, with no connections', () => {
+    const tool: NodeOf<'code'> = {
+      ...code,
+      config: { ...code.config, tool: { name: 'word_count', description: 'Count the words.', parameters: { type: 'object', properties: {} } } },
+    };
+    const withTool: WorkflowGraph = { ...graph, nodes: [...graph.nodes, tool] };
+    expect(graphProblems(withTool)).toEqual([]);
+    expect(codeTools(withTool.nodes)).toEqual([{ name: 'word_count', description: 'Count the words.' }]);
+    expect(sourceHandles(tool)).toEqual([]);
+    expect(hasTarget(tool)).toBe(false);
+    expect(hasTarget(code)).toBe(true);
+    const nodes = toFlowNodes(withTool);
+    expect(connectionProblem({ source: 'start', target: tool.id, sourceHandle: null }, nodes, [])).toMatch(/tool for agents/);
+    expect(graphProblems({ ...withTool, edges: [...withTool.edges, { id: 'x', source: 'start', target: tool.id }] })).toEqual([
+      'The node "Run code" is a tool for agents. A tool cannot have connections.',
+    ]);
+    expect(graphProblems({ ...withTool, nodes: [...withTool.nodes, { ...tool, id: 'code_2' }] })).toEqual(['Two code nodes are tools with the same name.']);
+    expect(graphProblems({ ...graph, nodes: [...graph.nodes, { ...tool, config: { ...tool.config, tool: { ...tool.config.tool!, name: 'Bad Name' } } }] })[0]).toMatch(/small letters/);
   });
 });

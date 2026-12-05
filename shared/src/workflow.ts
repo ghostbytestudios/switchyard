@@ -184,6 +184,12 @@ export const codeSecret = z.object({
   id: z.string().min(1, 'Select a connection or a model key.').max(64),
 });
 
+export const codeTool = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_]{0,47}$/, 'The name of a tool has small letters, digits and underscores, and starts with a letter.'),
+  description: z.string().min(1, 'A tool needs a description. The model reads it.').max(500),
+  parameters: z.record(z.string(), z.unknown()).default({ type: 'object', properties: {} }),
+});
+
 export const codeNode = z.object({
   type: z.literal('code'),
   config: z.object({
@@ -195,6 +201,7 @@ export const codeNode = z.object({
       .max(10)
       .default([])
       .refine((list) => new Set(list.map((item) => item.name)).size === list.length, 'Each secret needs a different name.'),
+    tool: codeTool.optional(),
     retries: z.number().int().min(0).max(5).default(0),
     timeoutMs: z.number().int().min(1000).max(300_000).default(60_000),
     memoryMb: z.number().int().min(128).max(4096).default(512),

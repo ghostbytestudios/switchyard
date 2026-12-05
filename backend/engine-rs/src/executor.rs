@@ -8,10 +8,12 @@ use serde_json::{json, Map, Number, Value};
 use crate::code::{CodeEvent, CodeFeed, CodeRequest, CodeRunner, CodeSecret};
 use crate::conditions::{conditions_of, test_group};
 use crate::graph::{
-    is_error_edge, is_loop_edge, is_loop_kind, loop_body, validate_graph, GraphError,
+    code_tool_name, is_error_edge, is_flow_node, is_loop_edge, is_loop_kind, loop_body,
+    validate_graph, GraphError,
 };
 use crate::provider::{
     approx_tokens, ChatMessage, GenerateRequest, Provider, ProviderMap, RetryableErr, Simulated,
+    ToolSpec,
 };
 use crate::rng::{between, derive_seed, mulberry32, SeedPart};
 use crate::schema::{ChaosSettings, WorkflowEdge, WorkflowGraph, WorkflowNode};
@@ -253,11 +255,11 @@ fn start<'a>(
         .graph
         .nodes
         .iter()
-        .filter(|n| n.kind() != "note")
+        .filter(|n| is_flow_node(n))
         .collect();
     let mut node_index: HashMap<String, usize> = HashMap::new();
     for (i, n) in opts.graph.nodes.iter().enumerate() {
-        if n.kind() != "note" {
+        if is_flow_node(n) {
             node_index.insert(n.id().to_string(), i);
         }
     }
@@ -841,9 +843,21 @@ impl Engine<'_, '_> {
         }
     }
 
-    fn run_code(&mut self, id: &str) -> Result<Outcome, RunErr> {
-        let node = self.node(id).clone();
-        let WorkflowNode::Code { config, .. } = &node else {
+    fn code_tool(&self, name: &str) -> Option<WorkflowNode> {
+        self.graph
+            .nodes
+            .iter()
+            .find(|node| code_tool_name(node) == Some(name))
+            .cloned()
+    }
+
+    fn exec_code(
+        &mut self,
+        id: &str,
+        code: &WorkflowNode,
+        args: Option<&Value>,
+    ) -> Result<Value, RunErr> {
+        let WorkflowNode::Code { config, .. } = code else {
             unreachable!()
         };
         let runner = self.shared.code.ok_or_else(|| RunErr {
@@ -856,9 +870,12 @@ impl Engine<'_, '_> {
                 let value = map.remove(from).unwrap_or(Value::Null);
                 map.insert(to.into(), value);
             }
+            if let Some(args) = args {
+                map.insert("input".into(), args.clone());
+            }
         }
         let request = CodeRequest {
-            node_id: id.to_string(),
+            node_id: code.id().to_string(),
             language: config.language.to_string(),
             code: config.code.to_string(),
             packages: config.packages.iter().map(|p| p.to_string()).collect(),
@@ -876,7 +893,12 @@ impl Engine<'_, '_> {
             memory_mb: config.memory_mb,
         };
         let mut feed = CodeFeed::default();
-        let finished = runner.run(&request, &mut |event| self.code_event(id, &mut feed, event));
+        let live = args.is_none();
+        let finished = runner.run(&request, &mut |event| {
+            if live || !matches!(event, CodeEvent::Text(_)) {
+                self.code_event(id, &mut feed, event)
+            }
+        });
         let (logs, finished) = match finished {
             Ok(result) => (result.logs, Ok(result.output)),
             Err(failure) => (
@@ -896,7 +918,15 @@ impl Engine<'_, '_> {
                 retryable: false,
             });
         }
-        let output = finished?;
+        finished
+    }
+
+    fn run_code(&mut self, id: &str) -> Result<Outcome, RunErr> {
+        let node = self.node(id).clone();
+        let WorkflowNode::Code { config, .. } = &node else {
+            unreachable!()
+        };
+        let output = self.exec_code(id, &node, None)?;
         self.write_state(&config.write_state.clone(), &Some(output.clone()));
         Ok(Outcome::Done {
             output: Some(output),
@@ -1348,7 +1378,24 @@ impl Engine<'_, '_> {
             }
             system.push_str(&schema_instruction(schema));
         }
-        let specs = tool_specs(&config.tools, self.shared.tool_host);
+        let mut specs = Vec::new();
+        for name in config.tools.iter() {
+            match self.code_tool(name) {
+                Some(WorkflowNode::Code { config: code, .. }) => {
+                    if let Some(tool) = &code.tool {
+                        specs.push(ToolSpec {
+                            name: tool.name.to_string(),
+                            description: tool.description.to_string(),
+                            parameters: Some(Value::Object(tool.parameters.clone())),
+                        });
+                    }
+                }
+                _ => specs.extend(tool_specs(
+                    std::slice::from_ref(name),
+                    self.shared.tool_host,
+                )),
+            }
+        }
         let revision: i64 = self.snap.revisions.values().sum();
         let mut messages = vec![ChatMessage::User {
             content: resolve_string(&config.prompt, &scope),
@@ -1662,11 +1709,12 @@ impl Engine<'_, '_> {
         args: &Value,
         seed: u32,
     ) -> Result<Value, RunErr> {
+        let code_tool = self.code_tool(name);
         let hosted = self
             .shared
             .tool_host
             .is_some_and(|h| h.spec(name).is_some());
-        if !is_builtin(name) && !hosted {
+        if code_tool.is_none() && !is_builtin(name) && !hosted {
             return Err(RunErr {
                 message: format!("Unknown tool \"{name}\"."),
                 retryable: false,
@@ -1699,7 +1747,9 @@ impl Engine<'_, '_> {
                 retryable: true,
             });
         }
-        let outcome = if is_builtin(name) {
+        let outcome = if let Some(code) = &code_tool {
+            self.exec_code(id, code, Some(args))
+        } else if is_builtin(name) {
             run_tool(name, args).map_err(|e| RunErr {
                 message: e.0,
                 retryable: false,

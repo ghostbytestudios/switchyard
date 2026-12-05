@@ -1141,6 +1141,37 @@
                       "additionalProperties": false
                     }
                   },
+                  "tool": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,47}$"
+                      },
+                      "description": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
+                      "parameters": {
+                        "default": {
+                          "type": "object",
+                          "properties": {}
+                        },
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {}
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "description",
+                      "parameters"
+                    ],
+                    "additionalProperties": false
+                  },
                   "retries": {
                     "default": 0,
                     "type": "integer",

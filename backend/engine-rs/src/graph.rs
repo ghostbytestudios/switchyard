@@ -72,6 +72,17 @@ impl WorkflowNode {
     }
 }
 
+pub fn code_tool_name(node: &WorkflowNode) -> Option<&str> {
+    match node {
+        WorkflowNode::Code { config, .. } => config.tool.as_ref().map(|tool| tool.name.as_str()),
+        _ => None,
+    }
+}
+
+pub fn is_flow_node(node: &WorkflowNode) -> bool {
+    node.kind() != "note" && code_tool_name(node).is_none()
+}
+
 pub fn is_loop_edge(edge: &WorkflowEdge) -> bool {
     edge.loop_ == Some(true)
 }
@@ -113,7 +124,29 @@ pub fn can_fail(kind: &str) -> bool {
 }
 
 pub fn validate_graph(graph: &WorkflowGraph) -> Result<Vec<String>, GraphError> {
-    let nodes: Vec<&WorkflowNode> = graph.nodes.iter().filter(|n| n.kind() != "note").collect();
+    let nodes: Vec<&WorkflowNode> = graph.nodes.iter().filter(|n| is_flow_node(n)).collect();
+    let tools: Vec<&WorkflowNode> = graph
+        .nodes
+        .iter()
+        .filter(|n| code_tool_name(n).is_some())
+        .collect();
+    let tool_names: HashSet<&str> = tools.iter().filter_map(|n| code_tool_name(n)).collect();
+    if tool_names.len() != tools.len() {
+        return Err(GraphError(
+            "Two code nodes are tools with the same name.".into(),
+        ));
+    }
+    for e in &graph.edges {
+        if let Some(tool) = tools
+            .iter()
+            .find(|n| n.id() == e.source || n.id() == e.target)
+        {
+            return Err(GraphError(format!(
+                "The node \"{}\" is a tool for agents. A tool cannot have connections.",
+                tool.name()
+            )));
+        }
+    }
     let mut ids: Vec<String> = Vec::new();
     let mut id_set: HashSet<String> = HashSet::new();
     let mut type_of: HashMap<String, &str> = HashMap::new();

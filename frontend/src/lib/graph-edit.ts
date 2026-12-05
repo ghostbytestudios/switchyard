@@ -4,6 +4,8 @@ import {
   canFail,
   defaultCode,
   isLoopType,
+  isCodeTool,
+  isFlowNode,
   validateGraph,
   workflowGraph,
   type NodeOf,
@@ -21,6 +23,11 @@ export type EditorNode = SyNode | NoteNode;
 export type EdgeData = { route?: string; when?: 'approved' | 'rejected' | 'error'; loop?: boolean };
 export type EditorEdge = Edge<EdgeData>;
 export type ToolOption = { name: string; description: string };
+
+export function codeTools(nodes: WorkflowNode[]): ToolOption[] {
+  return nodes.flatMap((n) => (n.type === 'code' && n.config.tool ? [{ name: n.config.tool.name, description: n.config.tool.description }] : []));
+}
+
 export type ConnectionOption = { id: string; name: string; host: string };
 export type WorkflowOption = { id: string; name: string };
 export type ModelOption = { id: string; label: string; provider: string; model: string | null };
@@ -163,12 +170,13 @@ export function sourceHandles(node: WorkflowNode): SourceHandle[] {
     case 'note':
       return [];
     default:
+      if (isCodeTool(node)) return [];
       return canFail(node.type) ? [{ id: null }, errorHandle] : [{ id: null }];
   }
 }
 
-export function hasTarget(type: NodeType): boolean {
-  return !isEntry(type) && type !== 'note';
+export function hasTarget(node: WorkflowNode): boolean {
+  return !isEntry(node.type) && isFlowNode(node);
 }
 
 function edgeData(source: WorkflowNode, handle: string | null | undefined, loop = false): EdgeData {
@@ -214,7 +222,8 @@ export function connectionProblem(
   const target = nodes.find((n) => n.id === conn.target)?.data.node;
   if (!source || !target) return 'Both ends must be nodes.';
   if (source.id === target.id) return 'A node cannot connect to itself.';
-  if (!hasTarget(target.type)) return `A ${kindLabel[target.type].toLowerCase()} node cannot have an input.`;
+  if (isCodeTool(source) || isCodeTool(target)) return 'A code node that is a tool for agents cannot have connections.';
+  if (!hasTarget(target)) return `A ${kindLabel[target.type].toLowerCase()} node cannot have an input.`;
   if (sourceHandles(source).length === 0) return `A ${kindLabel[source.type].toLowerCase()} node cannot have an output.`;
   const back = backEdge(target.id, source.id, edges);
   const loop = isLoopConnection(source, target, conn.sourceHandle, back);

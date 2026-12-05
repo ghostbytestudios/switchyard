@@ -42,7 +42,7 @@ function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: s
       }
       return { text: kind };
     default:
-      if (node.type === 'code') return { text: `Code, ${codeLanguageLabel[node.config.language]}` };
+      if (node.type === 'code') return { text: `${node.config.tool ? `Tool ${node.config.tool.name}` : 'Code'}, ${codeLanguageLabel[node.config.language]}` };
       if (node.type === 'subworkflow') return { text: node.config.items === undefined ? kind : `${kind}, for each item` };
       if (node.type === 'tool') return { text: node.config.tool ? `Tool, ${node.config.tool}` : 'Tool, none chosen' };
       if (node.type === 'http') return { text: `${node.config.method} ${hostOf(node.config.url)}` };
@@ -69,7 +69,7 @@ export function FlowNode({ id, data, selected }: NodeProps<SyNode>) {
 
   return (
     <div className="sy-node" data-status={status} data-selected={selected || undefined}>
-      {hasTarget(node.type) && <Handle type="target" position={Position.Top} />}
+      {hasTarget(node) && <Handle type="target" position={Position.Top} />}
       <NodeIcon type={node.type} color={status === 'running' ? 'var(--accent)' : 'var(--muted)'} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="name">{node.name}</div>

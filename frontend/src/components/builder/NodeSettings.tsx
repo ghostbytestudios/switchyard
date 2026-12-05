@@ -706,6 +706,77 @@ function SecretFields({
   );
 }
 
+type CodeConfig = NodeOf<'code'>['config'];
+
+const emptyParameters = { type: 'object', properties: {} };
+
+function ToolModeFields({ config, set }: { config: CodeConfig; set: (c: CodeConfig) => void }) {
+  const tool = config.tool;
+  const [text, setText] = useState(JSON.stringify(tool?.parameters ?? emptyParameters, null, 2));
+  const [problem, setProblem] = useState('');
+  return (
+    <fieldset className="kv">
+      <legend>Tool for agents</legend>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={tool !== undefined}
+          onChange={(e) => {
+            const { tool: _tool, ...rest } = config;
+            set(e.target.checked ? { ...rest, tool: { name: 'my_tool', description: 'Describe what the tool does.', parameters: emptyParameters } } : rest);
+          }}
+        />
+        Use this code as a tool
+      </label>
+      {tool ? (
+        <>
+          <Field label="Tool name" hint="Small letters, digits and underscores. Agents of this workflow show the tool in their tool list.">
+            {(id) => (
+              <input
+                id={id}
+                type="text"
+                className="mono"
+                value={tool.name}
+                maxLength={48}
+                onChange={(e) => set({ ...config, tool: { ...tool, name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') } })}
+              />
+            )}
+          </Field>
+          <Field label="Description" hint="The model reads this text to decide when to call the tool.">
+            {(id) => <textarea id={id} rows={2} value={tool.description} maxLength={500} onChange={(e) => set({ ...config, tool: { ...tool, description: e.target.value } })} />}
+          </Field>
+          <Field label="Parameters" hint={problem || 'A JSON Schema of the arguments. The code gets the arguments as ctx input.'}>
+            {(id) => (
+              <textarea
+                id={id}
+                rows={6}
+                className="mono"
+                spellCheck={false}
+                value={text}
+                aria-invalid={problem ? true : undefined}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  try {
+                    const parsed: unknown = JSON.parse(e.target.value);
+                    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
+                    setProblem('');
+                    set({ ...config, tool: { ...tool, parameters: parsed as Record<string, unknown> } });
+                  } catch {
+                    setProblem('This text is not a JSON object. The last correct schema stays.');
+                  }
+                }}
+              />
+            )}
+          </Field>
+          <p className="hint">A tool does not run in the flow and has no connections. An agent that has this tool calls the code when the model asks for it.</p>
+        </>
+      ) : (
+        <p className="hint">Off. The code runs as a step of the flow.</p>
+      )}
+    </fieldset>
+  );
+}
+
 function CodeFields({
   node,
   models,
@@ -789,6 +860,7 @@ function CodeFields({
           />
         )}
       </Field>
+      <ToolModeFields config={c} set={set} />
       <SecretFields value={c.secrets} language={c.language} models={models} connections={connections} onChange={(secrets) => set({ ...c, secrets })} />
       <div className="field-row">
         <Field label="Time limit in seconds" hint="From 1 to 300.">
@@ -801,10 +873,11 @@ function CodeFields({
       <Field label="Retries" hint="The node tries again only after a sandbox problem. An error in your code does not start a retry.">
         {(id) => <input id={id} type="number" min={0} max={5} value={c.retries} onChange={(e) => set({ ...c, retries: Number(e.target.value) })} />}
       </Field>
-      <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />
+      {!c.tool && <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />}
       <p className="hint">
-        The code runs in an isolated sandbox, not on the worker. The output of the node is the value that main returns. Use {'{{ nodes.' + node.id + '.output }}'} in a later node. The text that the
-        code prints shows in the events of the run.
+        {c.tool
+          ? 'The code runs in an isolated sandbox, not on the worker. The value that main returns goes back to the model. The text that the code prints shows in the events of the agent.'
+          : `The code runs in an isolated sandbox, not on the worker. The output of the node is the value that main returns. Use {{ nodes.${node.id}.output }} in a later node. The text that the code prints shows in the events of the run.`}
       </p>
       <p className="hint">
         {c.language === 'python'

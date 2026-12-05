@@ -3,8 +3,11 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 use switchyard_engine::code::{MAX_LOG_LINES, MAX_TEXT_CHARS};
 use switchyard_engine::executor::{execute_run_with, ExecuteOptions, Hooks, Limits, RunResult};
-use switchyard_engine::schema::WorkflowGraph;
-use switchyard_engine::{CodeEvent, CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner};
+use switchyard_engine::schema::{ChaosSettings, WorkflowGraph};
+use switchyard_engine::{
+    ChatMessage, CodeEvent, CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner,
+    GenerateRequest, Provider, ProviderMap, RetryableErr, StreamEvent, ToolCall,
+};
 
 fn at() -> Value {
     json!({ "x": 0, "y": 0 })
@@ -349,4 +352,179 @@ fn a_code_node_names_the_language_of_its_code() {
         assert_eq!(seen[0].language, language);
         assert_eq!(seen[0].packages, vec!["@langchain/core@^0.3.0".to_string()]);
     }
+}
+
+type SeenTool = (String, String, Option<Value>);
+
+struct Caller {
+    tools: Mutex<Vec<Vec<SeenTool>>>,
+}
+
+impl Provider for &'static Caller {
+    fn generate(
+        &self,
+        req: &GenerateRequest,
+        _chaos: &ChaosSettings,
+    ) -> Result<Vec<StreamEvent>, RetryableErr> {
+        self.tools.lock().unwrap().push(
+            req.tools
+                .iter()
+                .map(|t| (t.name.clone(), t.description.clone(), t.parameters.clone()))
+                .collect(),
+        );
+        let result = req.messages.iter().rev().find_map(|m| match m {
+            ChatMessage::Tool { content, .. } => Some(content.clone()),
+            _ => None,
+        });
+        Ok(match result {
+            None => vec![
+                StreamEvent::ToolCall(ToolCall {
+                    id: "call_1".into(),
+                    name: "word_count".into(),
+                    args: json!({ "text": "one two three" }),
+                }),
+                StreamEvent::Done,
+            ],
+            Some(content) => vec![
+                StreamEvent::Text(format!("The tool gave {content}")),
+                StreamEvent::Done,
+            ],
+        })
+    }
+}
+
+fn tool_graph(edge_to_tool: bool, second_tool: bool) -> Value {
+    let tool = |id: &str| {
+        json!({ "type": "code", "id": id, "name": "Count words", "position": at(), "config": {
+            "language": "python", "code": "def main(ctx):\n    return {'words': len(ctx['input']['text'].split())}",
+            "packages": [], "secrets": [{ "name": "CRM_TOKEN", "kind": "connection", "id": "c1" }],
+            "tool": { "name": "word_count", "description": "Count the words in a text.",
+                      "parameters": { "type": "object", "required": ["text"], "properties": { "text": { "type": "string" } } } },
+            "retries": 0, "timeoutMs": 30000, "memoryMb": 256, "writeState": {} } })
+    };
+    let mut nodes = vec![
+        json!({ "type": "trigger", "id": "start", "name": "Start", "position": at(), "config": { "kind": "manual" } }),
+        json!({ "type": "agent", "id": "writer", "name": "Writer", "position": at(), "config": {
+            "persona": "writer", "instructions": "", "prompt": "{{ $input.text }}", "tools": ["word_count"],
+            "model": "fake", "retries": 0, "timeoutMs": 20000, "writeState": {} } }),
+        json!({ "type": "output", "id": "end", "name": "End", "position": at(), "config": { "template": "{{ nodes.writer.output.text }}" } }),
+        tool("counter"),
+    ];
+    if second_tool {
+        nodes.push(tool("counter_2"));
+    }
+    let mut edges = vec![
+        json!({ "id": "e0", "source": "start", "target": "writer" }),
+        json!({ "id": "e1", "source": "writer", "target": "end" }),
+    ];
+    if edge_to_tool {
+        edges.push(json!({ "id": "e2", "source": "start", "target": "counter" }));
+    }
+    json!({ "nodes": nodes, "edges": edges, "state": {} })
+}
+
+fn run_tool_graph(
+    graph: Value,
+    runner: &'static Fake,
+) -> Result<(RunResult, &'static Caller), String> {
+    let graph: WorkflowGraph = serde_json::from_value(graph).unwrap();
+    let caller: &'static Caller = Box::leak(Box::new(Caller {
+        tools: Mutex::new(Vec::new()),
+    }));
+    let mut providers = ProviderMap::new();
+    providers.insert("fake".into(), Box::new(caller) as Box<dyn Provider>);
+    execute_run_with(
+        ExecuteOptions {
+            graph: &graph,
+            input: json!({ "text": "hello" }),
+            vars: json!({}),
+            snapshot: None,
+            approvals: Default::default(),
+            seed: 7,
+            chaos: serde_json::from_value(
+                json!({ "failureRate": 0, "malformedRate": 0, "latencyMs": [0, 0] }),
+            )
+            .unwrap(),
+            limits: Limits::default(),
+        },
+        Hooks {
+            providers,
+            code: Some(Box::new(runner) as Box<dyn CodeRunner>),
+            ..Hooks::default()
+        },
+    )
+    .map(|result| (result, caller))
+    .map_err(|error| error.to_string())
+}
+
+#[test]
+fn an_agent_can_call_a_code_node_as_a_tool() {
+    let fake = Fake::live(
+        vec![Ok(CodeResult {
+            output: json!({ "words": 3 }),
+            logs: vec![],
+        })],
+        vec![
+            CodeEvent::Log(log("stdout", "counting")),
+            CodeEvent::Text("not shown".into()),
+            CodeEvent::Usage {
+                input_tokens: 7,
+                output_tokens: 1,
+            },
+        ],
+    );
+    let (result, caller) = run_tool_graph(tool_graph(false, false), fake).unwrap();
+    assert_eq!(result.status, "succeeded", "{:?}", result.error);
+    assert_eq!(result.output, Some(json!("The tool gave {\"words\":3}")));
+
+    let seen = fake.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].node_id, "counter");
+    assert_eq!(seen[0].context["input"], json!({ "text": "one two three" }));
+    assert_eq!(seen[0].secrets.len(), 1);
+    let tools = caller.tools.lock().unwrap();
+    assert_eq!(
+        tools[0],
+        vec![(
+            "word_count".to_string(),
+            "Count the words in a text.".to_string(),
+            Some(
+                json!({ "type": "object", "required": ["text"], "properties": { "text": { "type": "string" } } })
+            )
+        )]
+    );
+
+    let kinds: Vec<(&str, &str)> = result
+        .events
+        .iter()
+        .filter(|e| e.get("nodeId").is_some())
+        .map(|e| (e["nodeId"].as_str().unwrap(), e["type"].as_str().unwrap()))
+        .collect();
+    assert!(kinds.contains(&("writer", "node.tool_call")));
+    assert!(kinds.contains(&("writer", "node.log")));
+    assert!(kinds.contains(&("writer", "node.tool_result")));
+    assert!(kinds.iter().all(|(node, _)| *node != "counter"));
+    assert!(!result
+        .events
+        .iter()
+        .any(|e| e["type"] == "node.token" && e["text"] == "not shown"));
+    assert_eq!(result.snapshot.tokens.input, 7);
+    assert!(result.snapshot.nodes.get("counter").is_none());
+}
+
+#[test]
+fn a_code_node_that_is_a_tool_has_no_connections_and_a_name_of_its_own() {
+    let fake = || Fake::new(vec![]);
+    assert_eq!(
+        run_tool_graph(tool_graph(true, false), fake())
+            .err()
+            .unwrap(),
+        "The node \"Count words\" is a tool for agents. A tool cannot have connections."
+    );
+    assert_eq!(
+        run_tool_graph(tool_graph(false, true), fake())
+            .err()
+            .unwrap(),
+        "Two code nodes are tools with the same name."
+    );
 }

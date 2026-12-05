@@ -14,9 +14,10 @@ import {
   type NodeChangeset,
   type OnConnectEnd,
 } from '@xyflow/react';
-import type { NodeType, WorkflowGraph, WorkflowNode } from '@switchyard/shared';
+import { isFlowNode, type NodeType, type WorkflowGraph, type WorkflowNode } from '@switchyard/shared';
 import { useRun } from '@/lib/use-run';
 import {
+  codeTools,
   connectionProblem,
   defaultNode,
   duplicateNodes,
@@ -124,7 +125,8 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   const dirty = currentJson !== saved;
   const problems = useMemo(() => graphProblems(current), [current]);
   const positions = useMemo(() => Object.fromEntries(layout.map((n) => [n.id, n.position])), [layout]);
-  const executable = useMemo(() => current.nodes.filter((n) => n.type !== 'note'), [current.nodes]);
+  const executable = useMemo(() => current.nodes.filter(isFlowNode), [current.nodes]);
+  const allTools = useMemo(() => [...codeTools(current.nodes), ...tools], [current.nodes, tools]);
   const hasEntry = current.nodes.some((n) => isEntry(n.type));
   const selected = layout.filter((n) => n.selected);
   const selectedNode = selected.length === 1 ? selected[0]!.data.node : undefined;
@@ -416,7 +418,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
     <NodeSettings
       key={selectedNode.id}
       node={selectedNode}
-      tools={tools}
+      tools={allTools}
       models={models}
       connections={connections}
       workflows={workflows}
