@@ -52,13 +52,12 @@ export function createApi({ token, repo, config, fetchImpl = fetch, retryDelayMs
 
     getPull: (number) => expect("GET", `/pulls/${number}`),
 
-    async latestCiRun(sha) {
-      const runs = await paged(
-        `/actions/workflows/${config.ciWorkflow}/runs?head_sha=${sha}`,
-        (data) => data.workflow_runs,
-      );
-      runs.sort((a, b) => b.run_number - a.run_number);
-      return runs[0] ?? null;
+    ciRuns: (sha) =>
+      paged(`/actions/workflows/${config.ciWorkflow}/runs?head_sha=${sha}`, (data) => data.workflow_runs),
+
+    async deleteRun(runId) {
+      const result = await request("DELETE", `/actions/runs/${runId}`);
+      return result.ok;
     },
 
     runJobs: (runId) => paged(`/actions/runs/${runId}/jobs?filter=latest`, (data) => data.jobs),

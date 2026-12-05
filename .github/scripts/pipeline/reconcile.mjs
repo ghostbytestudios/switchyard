@@ -7,7 +7,9 @@ import {
   isApprovalComment,
   isReworkComment,
   isStaleRun,
+  latestRun,
   protectedFiles,
+  unapprovedBotRuns,
 } from "./decide.mjs";
 
 const HEAD_POLL_ATTEMPTS = 30;
@@ -20,14 +22,20 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
     .sort((a, b) => a.number - b.number);
 
   const summary = { merged: [], rework: [], approval: [], updated: [], waiting: [], stale: [] };
-  const behind = [];
-  let inFlight = false;
+  const queue = [];
+  const standing = [];
+  let pending = false;
 
   for (const pull of pulls) {
     const labels = pull.labels.map((label) => label.name);
     const sha = pull.head.sha;
     const blocked = pull.draft || labels.includes(hold);
-    const run = await api.latestCiRun(sha);
+    const runs = await api.ciRuns(sha);
+    for (const stray of unapprovedBotRuns(runs)) {
+      const removed = await api.deleteRun(stray.id);
+      log(`#${pull.number}: CI run ${stray.id} waits for an approval, ${removed ? "removed" : "not removed"}`);
+    }
+    const run = latestRun(runs);
     const jobs = run ? await api.runJobs(run.id) : [];
     const gate = jobs.find((job) => job.name === config.gateJob) ?? null;
     const state = ciState(run, gate);
@@ -39,15 +47,22 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
         summary.rework.push(pull.number);
         continue;
       }
-      behind.push({ pull, comments, untested: true });
+      const target = (await isRisky(api, pull, config)) ? standing : queue;
+      target.push({ pull, comments, untested: true });
       summary.stale.push(pull.number);
       log(`#${pull.number}: behind ${config.baseBranch}, the full checks did not run`);
       continue;
     }
 
     if (state === "running") {
-      if (!blocked) inFlight = true;
       summary.waiting.push(pull.number);
+      if (blocked) continue;
+      if (!(await isRisky(api, pull, config))) {
+        pending = true;
+        continue;
+      }
+      const comments = await api.listComments(pull.number);
+      if (!hasReworkComment(comments, sha, "conflict")) standing.push({ pull, comments });
       continue;
     }
 
@@ -84,6 +99,7 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
       }
       if (!labels.includes(approval)) await api.addLabel(pull.number, approval);
       summary.approval.push(pull.number);
+      standing.push({ pull, comments });
       log(`#${pull.number}: changes protected paths, waits for the owner`);
       continue;
     }
@@ -92,7 +108,7 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
 
     const behindBy = summary.merged.length > 0 ? 1 : await api.behindBy(sha);
     if (behindBy > 0) {
-      behind.push({ pull, comments });
+      queue.push({ pull, comments });
       continue;
     }
 
@@ -109,38 +125,60 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
     if (config.deployWorkflow) await api.dispatchDeploy(config.baseBranch);
   }
 
-  if (!inFlight) {
-    for (const { pull, comments, untested } of behind) {
-      const result = await api.updateBranch(pull.number, pull.head.sha);
-      if (result === "conflict") {
-        const body = conflictReworkBody({ sha: pull.head.sha, baseBranch: config.baseBranch });
-        await replaceReworkComment(api, pull, comments, body);
-        await api.addLabel(pull.number, rework);
-        summary.rework.push(pull.number);
-        log(`#${pull.number}: merge conflict, sent back for rework`);
-        continue;
+  if (!pending) {
+    for (const entry of queue) {
+      const result = await update(entry);
+      if (result === "started") pending = true;
+      if (result === "updated" || result === "timeout") {
+        pending = true;
+        break;
       }
-      if (result !== "updated") {
-        if (untested) {
-          await api.dispatchCi(pull.head.ref);
-          log(`#${pull.number}: branch update skipped, CI started on the branch`);
-        } else {
-          log(`#${pull.number}: branch update skipped`);
-        }
-        continue;
-      }
-      if (await headMoved(api, pull, sleep)) {
-        await api.dispatchCi(pull.head.ref);
-        summary.updated.push(pull.number);
-        log(`#${pull.number}: branch updated, CI started`);
-      } else {
-        log(`#${pull.number}: branch update did not finish in time`);
-      }
-      break;
     }
   }
 
+  if (!pending) {
+    for (const entry of standing) {
+      const { pull, untested } = entry;
+      const behind = untested || summary.merged.length > 0 || (await api.behindBy(pull.head.sha)) > 0;
+      if (behind) await update(entry);
+    }
+  }
+
+  async function update({ pull, comments, untested }) {
+    const result = await api.updateBranch(pull.number, pull.head.sha);
+    if (result === "conflict") {
+      const body = conflictReworkBody({ sha: pull.head.sha, baseBranch: config.baseBranch });
+      await replaceReworkComment(api, pull, comments, body);
+      await api.addLabel(pull.number, rework);
+      summary.rework.push(pull.number);
+      log(`#${pull.number}: merge conflict, sent back for rework`);
+      return "conflict";
+    }
+    if (result !== "updated") {
+      if (untested) {
+        await api.dispatchCi(pull.head.ref);
+        log(`#${pull.number}: branch update skipped, CI started on the branch`);
+        return "started";
+      }
+      log(`#${pull.number}: branch update skipped`);
+      return "skipped";
+    }
+    if (await headMoved(api, pull, sleep)) {
+      await api.dispatchCi(pull.head.ref);
+      summary.updated.push(pull.number);
+      log(`#${pull.number}: branch updated, CI started`);
+      return "updated";
+    }
+    log(`#${pull.number}: branch update did not finish in time`);
+    return "timeout";
+  }
+
   return summary;
+}
+
+async function isRisky(api, pull, config) {
+  const files = await api.changedFiles(pull.number);
+  return protectedFiles(files, config.protectedPaths).length > 0;
 }
 
 async function replaceReworkComment(api, pull, comments, body) {

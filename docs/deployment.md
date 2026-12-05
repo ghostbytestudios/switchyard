@@ -160,15 +160,15 @@ A new push to a branch stops the CI run that is in progress for that branch.
 
 ## Merge pipeline
 
-`.github/workflows/merge.yml` runs after each CI run. It looks at all the open pull requests against `main` and does one of these actions for each pull request:
+`.github/workflows/merge.yml` runs after each CI run and after each push to `main`. It looks at all the open pull requests against `main` and does one of these actions for each pull request:
 
 | Condition | Action |
 | --- | --- |
 | CI stopped because the branch is stale | Merges `main` into the branch and starts the full checks on the branch. If the pipeline cannot update the branch and there is no merge conflict, it starts the full checks on the branch as it is. |
 | CI failed | Adds the `needs-rework` label and a comment with links to the failed jobs. A new push starts CI again. |
 | The branch has a merge conflict with `main` | Adds the `needs-rework` label and a comment. |
-| CI passed and the pull request changes a protected path | Adds the `needs-approval` label and a comment. The owner examines the changes and merges the pull request. |
-| CI passed and the branch is behind `main` | Merges `main` into the branch and starts CI on the branch. The pipeline updates only one branch at a time. |
+| CI passed and the pull request changes a protected path | Adds the `needs-approval` label and a comment. The owner examines the changes and merges the pull request. The pipeline keeps the branch up to date with `main`. |
+| CI passed and the branch is behind `main` | Merges `main` into the branch and starts CI on the branch. Refer to **Branch updates**. |
 | CI passed and the branch is up to date | Merges the pull request with a squash merge. Then starts CI on `main`. |
 
 Netlify and Render deploy `main` after each merge. The merge workflow also starts the deploy pipeline.
@@ -190,7 +190,22 @@ When you remove the `hold` label or mark a draft as ready, the pipeline runs aga
 - `backend/keyvault/` and `backend/keyvault-rs/`
 - `backend/api/src/auth.ts`, `frontend/src/auth.ts`, `frontend/src/app/api/auth/` and `frontend/src/app/login/`
 
-After CI passes, the pipeline does not update the branch of a pull request that needs approval. If GitHub shows that the branch is behind `main`, select **Update branch** before you merge.
+The pipeline keeps the branch of a pull request that needs approval up to date with `main`. Refer to **Branch updates**. You do not have to select **Update branch** before you merge.
+
+### Branch updates
+
+When `main` moves, the open pull requests are behind `main`. The pipeline merges `main` into their branches and starts CI on each updated branch. There are two groups:
+
+- **Automatic pull requests.** These do not change a protected path. The pipeline updates only one branch at a time, and only when no CI run is in progress for a different automatic pull request. Each merge moves `main`, so an update of all the branches at the same time would use CI runs that the pipeline must then do again.
+- **Pull requests that need approval.** These change a protected path, so they do not merge by themselves. The pipeline updates all of them in the same run. It does this only when no automatic pull request has a CI run in progress or got an update in that run. If a CI run is in progress on a branch that is behind, the update stops that run and starts a new one.
+
+The pipeline does not update a draft pull request or a pull request with the `hold` label.
+
+If an update has a merge conflict, the pipeline adds the `needs-rework` label and a comment.
+
+GitHub makes a second CI run for each update by the pipeline. That run does not start. It waits for an approval, and the pull request shows a prompt to approve it. The pipeline does not use that run, because the CI run that the pipeline starts gives the result. The next run of the pipeline removes the run that waits. Do not approve that run. An approval stops the CI run of the pipeline and starts the same checks again.
+
+After you merge a pull request, the other pull requests that need approval get the update immediately. Their CI runs take some minutes. Thus a second merge is possible only after CI passes on the updated branch.
 
 ### Branch protection
 

@@ -1,5 +1,24 @@
 const MARKER = "switchyard-pipeline";
 
+const BOT = "github-actions[bot]";
+
+function startTime(run) {
+  return Date.parse(run.run_started_at ?? run.created_at ?? "") || 0;
+}
+
+export function latestRun(runs) {
+  const started = runs.filter((run) => run.conclusion !== "action_required");
+  started.sort((a, b) => startTime(b) - startTime(a) || b.run_number - a.run_number);
+  return started[0] ?? null;
+}
+
+export function unapprovedBotRuns(runs) {
+  return runs.filter(
+    (run) =>
+      run.conclusion === "action_required" && run.event === "pull_request" && run.actor?.login === BOT,
+  );
+}
+
 export function ciState(run, gate = null) {
   if (!run) return "none";
   if (gate?.status === "completed") {
@@ -50,7 +69,7 @@ export function hasReworkComment(comments, sha, kind) {
 }
 
 function isPipelineComment(comment) {
-  return comment.user?.login === "github-actions[bot]" && typeof comment.body === "string";
+  return comment.user?.login === BOT && typeof comment.body === "string";
 }
 
 export function ciReworkBody({ sha, run, jobs }) {
