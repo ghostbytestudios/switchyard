@@ -9,6 +9,7 @@ You can run Switchyard on your own computer or server with Docker. The stack nee
 | `postgres` | `postgres:17-alpine` | The database. The data is in the `postgres-data` volume. |
 | `migrate` | `switchyard-web` | Applies the SQL migrations, then stops. It runs before the worker and the web app each time you start the stack. |
 | `worker` | `switchyard-worker` | The Rust worker. It runs the workflows and the schedules. |
+| `runner` | `switchyard-runner` | The code runner. It runs the code of code nodes in a container with limits. See [Code nodes](#code-nodes). |
 | `web` | `switchyard-web` | The web app and the API, on port 3000. |
 | `seed` | `switchyard-web` | Optional. Adds the demo workspaces. Only the `demo` profile starts it. |
 | `ollama` | `ollama/ollama` | Optional. A local model server. Only the `ollama` profile starts it. |
@@ -20,10 +21,11 @@ The files are in `infra/selfhost/`.
 | `docker-compose.yml` | The services |
 | `.env.example` | The template for the settings |
 | `setup.sh` | Gets the images and writes `.env` with new secrets |
-| `build.sh` | Builds the two Switchyard images from the source |
+| `build.sh` | Builds the three Switchyard images from the source. `build.sh runner` builds only one image. |
 | `bundle.sh` | Makes one archive for a computer with no internet |
-| `smoke.sh` | Makes sure that the web app and the worker answer |
-| `web.Dockerfile`, `worker.Dockerfile` | The image definitions |
+| `smoke.sh` | Makes sure that the web app and the worker answer and that the code runner runs code |
+| `web.Dockerfile`, `worker.Dockerfile`, `runner.Dockerfile` | The image definitions |
+| `wheels/` | Optional. Python wheel files for the code runner on a computer with no internet |
 
 ## Before you start
 
@@ -59,7 +61,7 @@ Each release has two images in the GitHub Container Registry and one bundle on t
 | Web | `ghcr.io/ghostbytestudios/switchyard-web:<version>` |
 | Worker | `ghcr.io/ghostbytestudios/switchyard-worker:<version>` |
 
-To use the images with the source, set the names before you run the setup script. The script gets the images from the registry and does not build them:
+To use the images with the source, set the names before you run the setup script. The script gets the two images from the registry and does not build them. The registry does not have the image of the code runner. The script builds that image from the source. The bundle on the release page has all three images.
 
 ```bash
 SWITCHYARD_WEB_IMAGE=ghcr.io/ghostbytestudios/switchyard-web:<version> SWITCHYARD_WORKER_IMAGE=ghcr.io/ghostbytestudios/switchyard-worker:<version> ./infra/selfhost/setup.sh
@@ -114,7 +116,12 @@ The settings are in `infra/selfhost/.env`. After a change, run the `up -d` comma
 | `SWITCHYARD_BIND` | The address that the port listens on. Default `0.0.0.0`. Set `127.0.0.1` when a reverse proxy is on the same computer. |
 | `WORKER_CONCURRENCY` | The number of runs that the worker does at the same time. Default `4`. |
 | `SWITCHYARD_ALLOW_PRIVATE_HOSTS` | `1` lets the worker call private and loopback addresses, for example a model server on your network. Default `1`. Set it to empty if the worker must call only public addresses. |
-| `SWITCHYARD_WEB_IMAGE`, `SWITCHYARD_WORKER_IMAGE` | The image names. Change them when you get the images from your own registry. |
+| `CODE_RUNNER_URL` | The address of the code runner. Default `http://runner:8788`. Set it to empty to turn off the code nodes. |
+| `CODE_RUNNER_TOKEN` | The token that the worker sends to the code runner. `setup.sh` makes it. The code runner refuses all code if the token is shorter than 16 characters. |
+| `RUNNER_SLOTS` | The number of code runs at the same time. Default `4`. |
+| `RUNNER_MEMORY` | The memory limit of the `runner` container. Default `2g`. |
+| `PIP_INDEX_URL`, `PIP_TRUSTED_HOST`, `PIP_NO_INDEX`, `PIP_FIND_LINKS`, `NPM_CONFIG_REGISTRY` | Where the code runner gets packages. See [Packages with no internet](#packages-with-no-internet). |
+| `SWITCHYARD_WEB_IMAGE`, `SWITCHYARD_WORKER_IMAGE`, `SWITCHYARD_RUNNER_IMAGE` | The image names. Change them when you get the images from your own registry. |
 | `OLLAMA_IMAGE` | The image of the optional model server. |
 | `AUTH_LOCAL` | `1` turns on sign-in with an email and a password. Default `1`. |
 | `AUTH_LOCAL_SIGNUP` | `1` lets a person make an account on the sign-in page. Default `1`. |
@@ -258,6 +265,48 @@ A person who can change a workflow can make the worker send a request to each ad
 
 The demo account cannot use the connectors, because each person who opens `/demo` can change the demo workspace. Sign in with your own account to use them.
 
+## Code nodes
+
+A code node runs Python, JavaScript or TypeScript that a person writes in the builder. The `runner` service runs that code. The service has Python 3.12 and Node.js 24. It is a part of this package only. The hosted app has no code runner.
+
+`setup.sh` makes `CODE_RUNNER_TOKEN` and sets `CODE_RUNNER_URL`. Thus code nodes are available after the first start. For the node itself, see [Custom code](architecture.md#custom-code).
+
+### Turn off the code nodes
+
+Set `CODE_RUNNER_URL` to empty in `.env` and run the `up -d` command again. The builder then hides the code node, the API refuses to save a workflow with a code node and the worker refuses to run one. You can also stop the service:
+
+```bash
+docker compose -f infra/selfhost/docker-compose.yml stop runner
+```
+
+### Security
+
+Code from a person runs on your computer. These are the protections:
+
+- The code runs in the `runner` container, not in the worker. The container has a read-only file system, a small set of capabilities, a process limit and a memory limit (`RUNNER_MEMORY`).
+- Each run has its own user that is not root and its own folder. The code runner stops all processes of the run and deletes the folder when the run ends.
+- Each run has a time limit and a memory limit from the node.
+- The code gets only the secrets that the node names. It does not get `KEYVAULT_PRIVATE_KEY`, the database password or the token of the code runner.
+- The `runner` service is only on the `sandbox` network. It cannot reach Postgres or the web app. It has no port on the computer.
+
+These are the limits of the protections:
+
+- The isolation is a container. It is not a virtual machine. A fault in the Linux kernel or in Docker can let code get out of the container. Let only persons that you trust write code.
+- The code has a network connection. It can call the internet, your network and the port of the worker. To stop this, add `internal: true` to the `sandbox` network in `docker-compose.yml`. The code runner then also cannot download packages, so use a wheel folder or your own image.
+- Code that gets a secret can send it to an address on the network. Give a code node only the secrets that it needs.
+- A person with the editor role can add a code node. A person with the viewer role cannot.
+- The demo account cannot use code nodes.
+
+### Packages with no internet
+
+The code runner downloads pip and npm packages the first time that a node uses them. The `runner-cache` volume keeps them. On a network with no internet, use one of these methods:
+
+- **A package index on your network.** Set `PIP_INDEX_URL` (and `PIP_TRUSTED_HOST` for an HTTP index) for pip, and `NPM_CONFIG_REGISTRY` for npm.
+- **A wheel folder for Python.** Put the wheel files in `infra/selfhost/wheels/`. Set `PIP_NO_INDEX=1` and `PIP_FIND_LINKS=/wheels`. To get the wheels on a connected computer, use `pip download --dest wheels --only-binary=:all: --platform manylinux2014_x86_64 --python-version 3.12 <package>`.
+- **Your own image.** Make an image from `switchyard-runner` that has the packages, and set `SWITCHYARD_RUNNER_IMAGE` to its name. This is the only method for npm packages when you have no registry on your network.
+
+Code that uses only the standard library of Python or Node.js needs no packages and no network.
+
 ## What needs the internet
 
 | Function | Internet |
@@ -270,8 +319,10 @@ The demo account cannot use the connectors, because each person who opens `/demo
 | Cloud model providers | Yes |
 | Connectors to an API on your network | No |
 | Connectors to an API on the internet | Yes |
+| Code nodes with no packages | No |
+| Code nodes with pip or npm packages | Yes, the first time, unless you use an index on your network, a wheel folder or your own image |
 
-The web app has its fonts in the image. The images turn off the Next.js telemetry. The web app and the worker make no other requests to the internet.
+The web app has its fonts in the image. The images turn off the Next.js telemetry. The web app, the worker and the code runner make no other requests to the internet. Code in a code node can make its own requests.
 
 ## HTTPS
 
