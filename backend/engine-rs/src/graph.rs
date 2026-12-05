@@ -26,6 +26,7 @@ impl WorkflowNode {
             WorkflowNode::Foreach { id, .. } => id,
             WorkflowNode::Loop { id, .. } => id,
             WorkflowNode::Subworkflow { id, .. } => id,
+            WorkflowNode::Code { id, .. } => id,
             WorkflowNode::Approval { id, .. } => id,
             WorkflowNode::Output { id, .. } => id,
             WorkflowNode::Note { id, .. } => id,
@@ -44,6 +45,7 @@ impl WorkflowNode {
             WorkflowNode::Foreach { name, .. } => name,
             WorkflowNode::Loop { name, .. } => name,
             WorkflowNode::Subworkflow { name, .. } => name,
+            WorkflowNode::Code { name, .. } => name,
             WorkflowNode::Approval { name, .. } => name,
             WorkflowNode::Output { name, .. } => name,
             WorkflowNode::Note { name, .. } => name,
@@ -62,6 +64,7 @@ impl WorkflowNode {
             WorkflowNode::Foreach { .. } => "foreach",
             WorkflowNode::Loop { .. } => "loop",
             WorkflowNode::Subworkflow { .. } => "subworkflow",
+            WorkflowNode::Code { .. } => "code",
             WorkflowNode::Approval { .. } => "approval",
             WorkflowNode::Output { .. } => "output",
             WorkflowNode::Note { .. } => "note",
@@ -105,7 +108,7 @@ pub fn loop_body(forward: &[&WorkflowEdge], loop_id: &str) -> Vec<String> {
 pub fn can_fail(kind: &str) -> bool {
     matches!(
         kind,
-        "agent" | "tool" | "http" | "model_router" | "subworkflow"
+        "agent" | "tool" | "http" | "model_router" | "subworkflow" | "code"
     )
 }
 

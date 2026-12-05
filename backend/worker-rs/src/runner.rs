@@ -124,6 +124,7 @@ pub async fn process_run(
                 providers,
                 tools: Some(Box::new(tools)),
                 workflows,
+                code: None,
                 on_event: Some(&mut sink),
                 cancel: Some(cancel),
             },

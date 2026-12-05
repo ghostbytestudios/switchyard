@@ -241,10 +241,10 @@ describe('sub-workflow nodes', () => {
 });
 
 describe('the node palette', () => {
-  const typesOf = (query: string, external = true) => paletteGroups(query, external).flatMap((g) => g.types);
+  const typesOf = (query: string, external = true, codeNodes = true) => paletteGroups(query, external, codeNodes).flatMap((g) => g.types);
 
   it('shows each node type one time, in the sequence of the categories', () => {
-    const groups = paletteGroups('', true);
+    const groups = paletteGroups('', true, true);
     expect(groups.map((g) => g.category)).toEqual([...nodeCategories]);
     expect(typesOf('').sort()).toEqual(Object.keys(nodeCatalog).sort());
     expect(groups.find((g) => g.category === 'Logic')!.types).toEqual(['router', 'foreach', 'loop', 'subworkflow']);
@@ -257,6 +257,12 @@ describe('the node palette', () => {
     expect(typesOf('model route')).toEqual(['model_router']);
     expect(typesOf('logic')).toEqual(['router', 'foreach', 'loop', 'subworkflow']);
     expect(paletteGroups('no such node', true)).toEqual([]);
+  });
+
+  it('shows the code node only when the installation has the code runner', () => {
+    expect(typesOf('python')).toEqual(['code']);
+    expect(typesOf('python', true, false)).toEqual([]);
+    expect(typesOf('', true, false)).not.toContain('code');
   });
 
   it('hides the HTTP request node when connectors are off', () => {
@@ -301,5 +307,27 @@ describe('duplicateNodes', () => {
     expect(second.nodes[0]!.id).toBe('agent_2');
     expect(second.nodes[0]!.data.node.name).toBe('New agent copy');
     expect(duplicateNodes(pick('note_1'), edges, nodes).nodes[0]!.data.node.name).toBe('Note');
+  });
+});
+
+describe('code nodes', () => {
+  const code = defaultNode('code', 'code_1', at, tools) as NodeOf<'code'>;
+  const nodes = (node: NodeOf<'code'>) => toFlowNodes({ state: {}, nodes: [defaultNode('trigger', 'start', at, tools), node, defaultNode('output', 'done', at, tools)], edges: [] });
+  const links = [
+    { id: 'e0', source: 'start', target: 'code_1', data: {} },
+    { id: 'e1', source: 'code_1', target: 'done', data: {} },
+  ];
+
+  it('starts with a Python function and has an error output', () => {
+    expect(code.config.code).toContain('def main(ctx):');
+    expect(sourceHandles(code).map((h) => h.id)).toEqual([null, 'error']);
+    expect(graphProblems(toGraph(nodes(code), links, {}))).toEqual([]);
+  });
+
+  it('reports empty code and a package with a space', () => {
+    expect(graphProblems(toGraph(nodes({ ...code, config: { ...code.config, code: '' } }), links, {}))).toEqual(['Run code (config.code): A code node needs code.']);
+    expect(graphProblems(toGraph(nodes({ ...code, config: { ...code.config, packages: ['langchain; rm -rf /'] } }), links, {}))).toEqual([
+      'Run code (config.packages): A package has a name and an optional version rule, without spaces.',
+    ]);
   });
 });

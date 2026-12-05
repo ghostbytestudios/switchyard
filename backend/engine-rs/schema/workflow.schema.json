@@ -1079,6 +1079,116 @@
               },
               "type": {
                 "type": "string",
+                "const": "code"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "language": {
+                    "default": "python",
+                    "type": "string",
+                    "enum": [
+                      "python"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50000
+                  },
+                  "packages": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120,
+                      "pattern": "^[@A-Za-z0-9][A-Za-z0-9._/@[\\],=<>~!^*+-]*$"
+                    }
+                  },
+                  "retries": {
+                    "default": 0,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "timeoutMs": {
+                    "default": 60000,
+                    "type": "integer",
+                    "minimum": 1000,
+                    "maximum": 300000
+                  },
+                  "memoryMb": {
+                    "default": 512,
+                    "type": "integer",
+                    "minimum": 128,
+                    "maximum": 4096
+                  },
+                  "writeState": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "language",
+                  "code",
+                  "packages",
+                  "retries",
+                  "timeoutMs",
+                  "memoryMb",
+                  "writeState"
+                ],
+                "additionalProperties": false,
+                "title": "CodeConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "CodeNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
                 "const": "approval"
               },
               "config": {

@@ -1,0 +1,196 @@
+use std::sync::Mutex;
+
+use serde_json::{json, Value};
+use switchyard_engine::code::{trim_logs, MAX_LOG_LINES};
+use switchyard_engine::executor::{execute_run_with, ExecuteOptions, Hooks, Limits, RunResult};
+use switchyard_engine::schema::WorkflowGraph;
+use switchyard_engine::{CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner};
+
+fn at() -> Value {
+    json!({ "x": 0, "y": 0 })
+}
+
+fn code_graph(retries: u64, error_branch: bool) -> WorkflowGraph {
+    let mut edges = vec![
+        json!({ "id": "e0", "source": "start", "target": "work" }),
+        json!({ "id": "e1", "source": "work", "target": "end" }),
+    ];
+    if error_branch {
+        edges.push(json!({ "id": "e2", "source": "work", "target": "rescue", "when": "error" }));
+    }
+    serde_json::from_value(json!({
+        "nodes": [
+            { "type": "trigger", "id": "start", "name": "Start", "position": at(), "config": { "kind": "manual" } },
+            { "type": "code", "id": "work", "name": "Work", "position": at(), "config": {
+                "language": "python", "code": "def main(ctx):\n    return ctx", "packages": ["langchain==0.3.1"],
+                "retries": retries, "timeoutMs": 30000, "memoryMb": 256, "writeState": { "answer": "{{ output.text }}" } } },
+            { "type": "output", "id": "end", "name": "End", "position": at(), "config": { "template": "{{ nodes.work.output.text }} / {{ $state.answer }}" } },
+            { "type": "output", "id": "rescue", "name": "Rescue", "position": at(), "config": { "template": "Problem: {{ nodes.work.output.error }}" } }
+        ],
+        "edges": edges,
+        "state": { "answer": null }
+    }))
+    .unwrap()
+}
+
+struct Fake {
+    replies: Mutex<Vec<Result<CodeResult, CodeFailure>>>,
+    seen: Mutex<Vec<CodeRequest>>,
+}
+
+impl Fake {
+    fn new(mut replies: Vec<Result<CodeResult, CodeFailure>>) -> &'static Fake {
+        replies.reverse();
+        Box::leak(Box::new(Fake {
+            replies: Mutex::new(replies),
+            seen: Mutex::new(Vec::new()),
+        }))
+    }
+}
+
+impl CodeRunner for &'static Fake {
+    fn run(&self, request: &CodeRequest) -> Result<CodeResult, CodeFailure> {
+        self.seen.lock().unwrap().push(request.clone());
+        self.replies.lock().unwrap().pop().expect("a reply")
+    }
+}
+
+fn log(stream: &str, text: &str) -> CodeLog {
+    CodeLog {
+        stream: stream.into(),
+        text: text.into(),
+    }
+}
+
+fn run(graph: &WorkflowGraph, runner: Option<&'static Fake>) -> RunResult {
+    execute_run_with(
+        ExecuteOptions {
+            graph,
+            input: json!({ "text": "hello" }),
+            vars: json!({ "company_name": "Acme" }),
+            snapshot: None,
+            approvals: Default::default(),
+            seed: 7,
+            chaos: serde_json::from_value(
+                json!({ "failureRate": 0, "malformedRate": 0, "latencyMs": [0, 0] }),
+            )
+            .unwrap(),
+            limits: Limits::default(),
+        },
+        Hooks {
+            code: runner.map(|r| Box::new(r) as Box<dyn CodeRunner>),
+            ..Hooks::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_code_node_sends_the_code_and_the_context_to_the_runner() {
+    let fake = Fake::new(vec![Ok(CodeResult {
+        output: json!({ "text": "HELLO" }),
+        logs: vec![log("stdout", "started"), log("stderr", "a warning")],
+    })]);
+    let result = run(&code_graph(0, false), Some(fake));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(result.output, Some(json!("HELLO / HELLO")));
+
+    let seen = fake.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].node_id, "work");
+    assert_eq!(seen[0].language, "python");
+    assert_eq!(seen[0].packages, vec!["langchain==0.3.1".to_string()]);
+    assert_eq!(seen[0].timeout_ms, 30000);
+    assert_eq!(seen[0].memory_mb, 256);
+    assert_eq!(seen[0].context["input"], json!({ "text": "hello" }));
+    assert_eq!(seen[0].context["vars"], json!({ "company_name": "Acme" }));
+    assert_eq!(seen[0].context["state"], json!({ "answer": null }));
+    assert_eq!(
+        seen[0].context["nodes"]["start"]["output"],
+        json!({ "text": "hello" })
+    );
+    assert_eq!(seen[0].context.get("$input"), None);
+
+    let logs: Vec<(&str, &str)> = result
+        .events
+        .iter()
+        .filter(|e| e["type"] == "node.log")
+        .map(|e| (e["stream"].as_str().unwrap(), e["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(logs, vec![("stdout", "started"), ("stderr", "a warning")]);
+}
+
+#[test]
+fn a_code_node_fails_without_a_runner() {
+    let result = run(&code_graph(0, false), None);
+    assert_eq!(result.status, "failed");
+    assert_eq!(
+        result.error.as_deref(),
+        Some("Work: Code nodes are not available. The worker has no sandbox service.")
+    );
+}
+
+#[test]
+fn a_code_node_tries_again_only_after_a_failure_that_can_be_tried_again() {
+    let fake = Fake::new(vec![
+        Err(CodeFailure {
+            message: "The sandbox did not start.".into(),
+            retryable: true,
+            logs: vec![],
+        }),
+        Ok(CodeResult {
+            output: json!({ "text": "ok" }),
+            logs: vec![],
+        }),
+    ]);
+    let result = run(&code_graph(1, false), Some(fake));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(fake.seen.lock().unwrap().len(), 2);
+
+    let fake = Fake::new(vec![Err(CodeFailure {
+        message: "NameError: name 'x' is not defined".into(),
+        retryable: false,
+        logs: vec![log("stderr", "Traceback (most recent call last):")],
+    })]);
+    let result = run(&code_graph(3, false), Some(fake));
+    assert_eq!(result.status, "failed");
+    assert_eq!(
+        result.error.as_deref(),
+        Some("Work: NameError: name 'x' is not defined")
+    );
+    assert_eq!(fake.seen.lock().unwrap().len(), 1);
+    assert!(result
+        .events
+        .iter()
+        .any(|e| e["type"] == "node.log" && e["text"] == "Traceback (most recent call last):"));
+}
+
+#[test]
+fn a_failed_code_node_can_take_an_error_branch() {
+    let fake = Fake::new(vec![Err(CodeFailure {
+        message: "The code ran longer than 30 seconds.".into(),
+        retryable: false,
+        logs: vec![],
+    })]);
+    let result = run(&code_graph(0, true), Some(fake));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(
+        result.output,
+        Some(json!("Problem: The code ran longer than 30 seconds."))
+    );
+}
+
+#[test]
+fn long_logs_are_cut() {
+    let many: Vec<CodeLog> = (0..MAX_LOG_LINES + 50)
+        .map(|i| log("stdout", &format!("line {i}")))
+        .collect();
+    let kept = trim_logs(many);
+    assert_eq!(kept.len(), MAX_LOG_LINES + 1);
+    assert_eq!(
+        kept.last().unwrap().text,
+        "The log has 250 lines. Only the first 200 lines are shown."
+    );
+    let long = trim_logs(vec![log("stdout", &"x".repeat(5000))]);
+    assert_eq!(long[0].text.chars().count(), 2001);
+}

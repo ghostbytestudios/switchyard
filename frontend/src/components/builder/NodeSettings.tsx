@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, useMemo, useState, type ReactNode } from 'react';
-import { modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
+import { codeLanguages, modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
 import { describeCron } from '@/lib/cron';
 import { kindLabel, type ConnectionOption, type ModelOption, type ToolOption, type WorkflowOption } from '@/lib/graph-edit';
 import { NodeIcon } from '../icons';
@@ -601,6 +601,92 @@ function HttpFields({ node, connections, set }: { node: NodeOf<'http'>; connecti
   );
 }
 
+const languageLabel: Record<NodeOf<'code'>['config']['language'], string> = { python: 'Python' };
+
+function CodeFields({ node, set }: { node: NodeOf<'code'>; set: (c: NodeOf<'code'>['config']) => void }) {
+  const c = node.config;
+  const [packages, setPackages] = useState(c.packages.join('\n'));
+  return (
+    <>
+      <Field label="Language">
+        {(id) => (
+          <select id={id} value={c.language} onChange={(e) => set({ ...c, language: e.target.value as typeof c.language })}>
+            {codeLanguages.map((language) => (
+              <option key={language} value={language}>
+                {languageLabel[language]}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <Field
+        label="Code"
+        hint="Write a function with the name main. It gets ctx and returns a value that JSON can hold. ctx has input, state, vars and nodes. For example, ctx['nodes']['triage']['output'] is the output of the node triage."
+      >
+        {(id) => (
+          <textarea
+            id={id}
+            rows={14}
+            className="mono code-editor"
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            value={c.code}
+            maxLength={50_000}
+            onChange={(e) => set({ ...c, code: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key !== 'Tab' || e.shiftKey) return;
+              e.preventDefault();
+              const area = e.currentTarget;
+              const { selectionStart, selectionEnd } = area;
+              const next = `${c.code.slice(0, selectionStart)}    ${c.code.slice(selectionEnd)}`;
+              set({ ...c, code: next });
+              requestAnimationFrame(() => area.setSelectionRange(selectionStart + 4, selectionStart + 4));
+            }}
+          />
+        )}
+      </Field>
+      <Field label="Packages" hint="One package on each line, for example langchain or langchain==0.3.1. The sandbox installs them before the code runs.">
+        {(id) => (
+          <textarea
+            id={id}
+            rows={3}
+            className="mono"
+            spellCheck={false}
+            value={packages}
+            onChange={(e) => {
+              setPackages(e.target.value);
+              set({
+                ...c,
+                packages: e.target.value
+                  .split('\n')
+                  .map((line) => line.trim())
+                  .filter(Boolean),
+              });
+            }}
+          />
+        )}
+      </Field>
+      <div className="field-row">
+        <Field label="Time limit in seconds" hint="From 1 to 300.">
+          {(id) => <input id={id} type="number" min={1} max={300} value={Math.round(c.timeoutMs / 1000)} onChange={(e) => set({ ...c, timeoutMs: Number(e.target.value) * 1000 })} />}
+        </Field>
+        <Field label="Memory limit in MB" hint="From 128 to 4096.">
+          {(id) => <input id={id} type="number" min={128} max={4096} step={128} value={c.memoryMb} onChange={(e) => set({ ...c, memoryMb: Number(e.target.value) })} />}
+        </Field>
+      </div>
+      <Field label="Retries" hint="The node tries again only after a sandbox problem. An error in your code does not start a retry.">
+        {(id) => <input id={id} type="number" min={0} max={5} value={c.retries} onChange={(e) => set({ ...c, retries: Number(e.target.value) })} />}
+      </Field>
+      <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />
+      <p className="hint">
+        The code runs in an isolated sandbox, not on the worker. The output of the node is the value that main returns. Use {'{{ nodes.' + node.id + '.output }}'} in a later node. The text that the
+        code prints shows in the events of the run.
+      </p>
+    </>
+  );
+}
+
 function SubworkflowFields({ node, workflows, set }: { node: NodeOf<'subworkflow'>; workflows: WorkflowOption[]; set: (c: NodeOf<'subworkflow'>['config']) => void }) {
   const c = node.config;
   const selected = workflows.find((w) => w.id === c.workflowId);
@@ -770,6 +856,8 @@ function ConfigFields({
       );
     case 'subworkflow':
       return <SubworkflowFields node={node} workflows={workflows} set={(config) => onChange({ ...node, config })} />;
+    case 'code':
+      return <CodeFields node={node} set={(config) => onChange({ ...node, config })} />;
     case 'approval':
       return (
         <>

@@ -1,5 +1,5 @@
 import { notFound, redirect } from 'next/navigation';
-import { ApiError, getWorkflow, listConnections, listProviderKeys, listWorkflows, listWorkspaceTools, workspaceExternal } from '@switchyard/api';
+import { ApiError, codeNodesEnabled, getWorkflow, listConnections, listProviderKeys, listWorkflows, listWorkspaceTools, workspaceExternal } from '@switchyard/api';
 import { AppShell } from '@/components/AppShell';
 import { Builder } from '@/components/builder/Builder';
 import { getCtx, tryGetSession } from '@/lib/server';
@@ -43,6 +43,7 @@ export default async function WorkflowPage({ params }: { params: Promise<{ id: s
         connections={connections}
         workflows={workflows}
         external={external}
+        codeNodes={external && codeNodesEnabled()}
         sampleInput={data.workflow.sampleInput}
         latestRunId={data.recentRuns[0]?.id ?? null}
         canEdit={role === 'owner' || role === 'editor'}

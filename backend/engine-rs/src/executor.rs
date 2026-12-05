@@ -5,6 +5,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use serde_json::{json, Map, Number, Value};
 
+use crate::code::{trim_logs, CodeLog, CodeRequest, CodeRunner};
 use crate::conditions::{conditions_of, test_group};
 use crate::graph::{
     is_error_edge, is_loop_edge, is_loop_kind, loop_body, validate_graph, GraphError,
@@ -119,6 +120,7 @@ pub struct Hooks<'a> {
     pub providers: ProviderMap,
     pub tools: Option<Box<dyn ToolHost>>,
     pub workflows: HashMap<String, WorkflowGraph>,
+    pub code: Option<Box<dyn CodeRunner>>,
     pub on_event: Option<&'a mut dyn FnMut(&Value)>,
     pub cancel: Option<Arc<AtomicBool>>,
 }
@@ -139,6 +141,7 @@ struct Shared<'s> {
     providers: &'s ProviderMap,
     tool_host: Option<&'s dyn ToolHost>,
     workflows: &'s HashMap<String, WorkflowGraph>,
+    code: Option<&'s dyn CodeRunner>,
     cancel: Option<&'s AtomicBool>,
 }
 
@@ -223,6 +226,7 @@ pub fn execute_run_with<'a>(
         providers,
         tools,
         workflows,
+        code,
         on_event,
         cancel,
     } = hooks;
@@ -230,6 +234,7 @@ pub fn execute_run_with<'a>(
         providers: &providers,
         tool_host: tools.as_deref(),
         workflows: &workflows,
+        code: code.as_deref(),
         cancel: cancel.as_deref(),
     };
     start(opts, shared, on_event, 0)
@@ -803,6 +808,63 @@ impl Engine<'_, '_> {
         }
     }
 
+    fn emit_logs(&mut self, id: &str, logs: Vec<CodeLog>) {
+        for log in trim_logs(logs) {
+            self.emit(
+                "node.log",
+                vec![
+                    ("nodeId", json!(id)),
+                    ("stream", json!(log.stream)),
+                    ("text", json!(log.text)),
+                ],
+            );
+        }
+    }
+
+    fn run_code(&mut self, id: &str) -> Result<Outcome, RunErr> {
+        let node = self.node(id).clone();
+        let WorkflowNode::Code { config, .. } = &node else {
+            unreachable!()
+        };
+        let runner = self.shared.code.ok_or_else(|| RunErr {
+            message: "Code nodes are not available. The worker has no sandbox service.".into(),
+            retryable: false,
+        })?;
+        let mut context = self.scope();
+        if let Some(map) = context.as_object_mut() {
+            for (from, to) in [("$input", "input"), ("$state", "state"), ("$vars", "vars")] {
+                let value = map.remove(from).unwrap_or(Value::Null);
+                map.insert(to.into(), value);
+            }
+        }
+        let request = CodeRequest {
+            node_id: id.to_string(),
+            language: config.language.to_string(),
+            code: config.code.to_string(),
+            packages: config.packages.iter().map(|p| p.to_string()).collect(),
+            context,
+            timeout_ms: config.timeout_ms,
+            memory_mb: config.memory_mb,
+        };
+        match runner.run(&request) {
+            Ok(result) => {
+                self.emit_logs(id, result.logs);
+                self.write_state(&config.write_state.clone(), &Some(result.output.clone()));
+                Ok(Outcome::Done {
+                    output: Some(result.output),
+                    taken: Taken::All,
+                })
+            }
+            Err(failure) => {
+                self.emit_logs(id, failure.logs);
+                Err(RunErr {
+                    message: failure.message,
+                    retryable: failure.retryable,
+                })
+            }
+        }
+    }
+
     fn run_subworkflow(&mut self, id: &str, attempt: i64) -> Result<Outcome, RunErr> {
         let node = self.node(id).clone();
         let WorkflowNode::Subworkflow { config, .. } = &node else {
@@ -1179,6 +1241,7 @@ impl Engine<'_, '_> {
             WorkflowNode::Foreach { .. } => self.run_foreach(id),
             WorkflowNode::Loop { .. } => Ok(self.run_loop(id)),
             WorkflowNode::Subworkflow { .. } => self.run_subworkflow(id, attempt),
+            WorkflowNode::Code { .. } => self.run_code(id),
             WorkflowNode::Approval { config, .. } => {
                 let decision = self.approvals.get(id);
                 let current = self.snap.revisions.get(id).copied().unwrap_or(0);
@@ -1783,6 +1846,7 @@ fn retries_of(node: &WorkflowNode) -> i64 {
         WorkflowNode::Tool { config, .. } => config.retries,
         WorkflowNode::Http { config, .. } => config.retries,
         WorkflowNode::ModelRouter { config, .. } => config.retries,
+        WorkflowNode::Code { config, .. } => config.retries,
         _ => 0,
     }
 }

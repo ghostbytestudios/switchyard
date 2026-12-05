@@ -1,3 +1,4 @@
+pub mod code;
 pub mod conditions;
 pub mod executor;
 pub mod graph;
@@ -9,6 +10,7 @@ pub mod schema_check;
 pub mod template;
 pub mod tools;
 
+pub use code::{CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner};
 pub use executor::{
     execute_run, execute_run_with, ExecuteOptions, Hooks, LoopState, NodeRecord, RunResult,
     RunSnapshot,

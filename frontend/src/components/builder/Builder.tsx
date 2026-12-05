@@ -59,6 +59,7 @@ type Props = {
   connections: ConnectionOption[];
   workflows: WorkflowOption[];
   external: boolean;
+  codeNodes: boolean;
 };
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
@@ -93,7 +94,7 @@ export function Builder(props: Props) {
   );
 }
 
-function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, workflows, external }: Props) {
+function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, workflows, external, codeNodes }: Props) {
   const router = useRouter();
   const flow = useReactFlow<EditorNode, EditorEdge>();
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -514,6 +515,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
           {showPalette && (
             <NodePalette
               external={external}
+              codeNodes={codeNodes}
               hasEntry={hasEntry}
               focusSearch={paletteFocus}
               onAdd={addFromPalette}

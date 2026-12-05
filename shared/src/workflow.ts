@@ -157,6 +157,32 @@ export const subworkflowNode = z.object({
   }),
 });
 
+const packageSpec = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .regex(/^[@A-Za-z0-9][A-Za-z0-9._/@[\],=<>~!^*+-]*$/, 'A package has a name and an optional version rule, without spaces.');
+
+export const codeLanguages = ['python'] as const;
+
+export const defaultCode: Record<(typeof codeLanguages)[number], string> = {
+  python: 'def main(ctx):\n    text = ctx["input"].get("text", "")\n    return {"text": text.upper()}\n',
+};
+
+export const codeNode = z.object({
+  type: z.literal('code'),
+  config: z.object({
+    language: z.enum(codeLanguages).default('python'),
+    code: z.string().min(1, 'A code node needs code.').max(50_000),
+    packages: z.array(packageSpec).max(20).default([]),
+    retries: z.number().int().min(0).max(5).default(0),
+    timeoutMs: z.number().int().min(1000).max(300_000).default(60_000),
+    memoryMb: z.number().int().min(128).max(4096).default(512),
+    writeState: stateWrites,
+  }),
+});
+
 export const approvalNode = z.object({
   type: z.literal('approval'),
   config: z.object({
@@ -189,6 +215,7 @@ const nodeBody = z.discriminatedUnion('type', [
   foreachNode,
   loopNode,
   subworkflowNode,
+  codeNode,
   approvalNode,
   outputNode,
   noteNode,

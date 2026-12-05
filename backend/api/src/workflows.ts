@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { nextOccurrences, schema, syncSchedule, type TenantTx } from '@switchyard/db';
 import { GraphError, scheduleOf, templates, validateGraph } from '@switchyard/engine';
 import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
-import { requireExternal } from './connections';
+import { codeNodesEnabled, requireExternal } from './connections';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
 
 export function listTemplates() {
@@ -241,7 +241,11 @@ async function applySchedule(t: TenantTx, ctx: Ctx, workflowId: string, graph: W
 
 async function checkExternal(t: TenantTx, ctx: Ctx, graph: WorkflowGraph) {
   const requests = graph.nodes.filter((n) => n.type === 'http');
-  if (requests.length === 0) return;
+  const hasCode = graph.nodes.some((n) => n.type === 'code');
+  if (requests.length === 0 && !hasCode) return;
+  if (hasCode && !codeNodesEnabled()) {
+    throw new ApiError(403, 'Code nodes are off. They are available only in a self-hosted installation that has the code runner.');
+  }
   await requireExternal(t, ctx);
   const known = new Set((await t.select({ id: schema.connections.id }).from(schema.connections)).map((c) => c.id));
   for (const node of requests) {

@@ -42,6 +42,7 @@ function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: s
       }
       return { text: kind };
     default:
+      if (node.type === 'code') return { text: `Code, ${node.config.language}` };
       if (node.type === 'subworkflow') return { text: node.config.items === undefined ? kind : `${kind}, for each item` };
       if (node.type === 'tool') return { text: node.config.tool ? `Tool, ${node.config.tool}` : 'Tool, none chosen' };
       if (node.type === 'http') return { text: `${node.config.method} ${hostOf(node.config.url)}` };

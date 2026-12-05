@@ -15,7 +15,7 @@ export function isErrorEdge(edge: Pick<WorkflowEdge, 'when'>): boolean {
   return edge.when === 'error';
 }
 
-const failable: NodeType[] = ['agent', 'tool', 'http', 'model_router', 'subworkflow'];
+const failable: NodeType[] = ['agent', 'tool', 'http', 'model_router', 'subworkflow', 'code'];
 
 export function canFail(type: NodeType): boolean {
   return failable.includes(type);
