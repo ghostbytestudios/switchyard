@@ -28,6 +28,7 @@ jobs:
           echo "IMAGE_PREFIX=ghcr.io/$owner" >> "$GITHUB_ENV"
           echo "SWITCHYARD_WEB_IMAGE=ghcr.io/$owner/switchyard-web:$SWITCHYARD_VERSION" >> "$GITHUB_ENV"
           echo "SWITCHYARD_WORKER_IMAGE=ghcr.io/$owner/switchyard-worker:$SWITCHYARD_VERSION" >> "$GITHUB_ENV"
+          echo "SWITCHYARD_RUNNER_IMAGE=ghcr.io/$owner/switchyard-runner:$SWITCHYARD_VERSION" >> "$GITHUB_ENV"
       - name: Build the images
         run: ./infra/selfhost/build.sh
       - name: Start the stack
@@ -58,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for name in switchyard-web switchyard-worker; do
+          for name in switchyard-web switchyard-worker switchyard-runner; do
             docker push "$IMAGE_PREFIX/$name:$SWITCHYARD_VERSION"
             docker tag "$IMAGE_PREFIX/$name:$SWITCHYARD_VERSION" "$IMAGE_PREFIX/$name:latest"
             docker push "$IMAGE_PREFIX/$name:latest"

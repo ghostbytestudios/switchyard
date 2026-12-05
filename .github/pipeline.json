@@ -42,6 +42,7 @@
         "backend/providers/",
         "frontend/",
         "e2e/",
+        "sdk/",
         "infra/db/",
         "package.json",
         "package-lock.json",
@@ -51,6 +52,7 @@
       "rust": [
         "backend/engine-rs/",
         "backend/keyvault-rs/",
+        "backend/runner-rs/",
         "backend/worker-rs/"
       ],
       "worker": [
@@ -74,6 +76,7 @@
         "backend/",
         "frontend/",
         "e2e/",
+        "sdk/",
         "infra/db/",
         "package.json",
         "package-lock.json",
@@ -81,6 +84,7 @@
       ],
       "selfhost": [
         "infra/selfhost/",
+        "backend/runner-rs/",
         ".dockerignore"
       ],
       "pipeline": [
