@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 
-type Props = { open: boolean; title: string; onClose: () => void; children: ReactNode };
+type Props = { open: boolean; title: string; wide?: boolean; onClose: () => void; children: ReactNode };
 
-export function Modal({ open, title, onClose, children }: Props) {
+export function Modal({ open, title, wide, onClose, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -17,7 +17,7 @@ export function Modal({ open, title, onClose, children }: Props) {
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className={wide ? 'modal modal-wide' : 'modal'}
       aria-label={title}
       onClose={onClose}
       onClick={(e) => {
