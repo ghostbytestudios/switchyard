@@ -372,3 +372,202 @@ test("starts the full checks on a stale branch that the pipeline cannot update",
     ["dispatchCi", "branch-2"],
   ]);
 });
+
+const protectedChange = ["infra/db/migrations/0009_new.sql"];
+const approvalLabel = [{ name: "needs-approval" }];
+const approvalComment = { id: 7, user: bot, body: "<!-- switchyard-pipeline:approval -->" };
+
+test("updates a pull request that waits for the owner when it is behind", async () => {
+  const api = fakeApi({
+    pulls: [pull(1)],
+    runs: { "sha-1": passed },
+    files: { 1: protectedChange },
+    behind: { "sha-1": 1 },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.approval, [1]);
+  assert.deepEqual(summary.updated, [1]);
+  assert.deepEqual(summary.merged, []);
+  assert.deepEqual(names(api).slice(-3), [
+    ["addLabel", 1, "needs-approval"],
+    ["updateBranch", 1, "sha-1"],
+    ["dispatchCi", "branch-1"],
+  ]);
+});
+
+test("does not update a pull request that waits for the owner when it is up to date", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { labels: approvalLabel })],
+    runs: { "sha-1": passed },
+    files: { 1: protectedChange },
+    comments: { 1: [approvalComment] },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.approval, [1]);
+  assert.deepEqual(api.calls, []);
+});
+
+test("updates all the pull requests that wait for the owner in one run", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { labels: approvalLabel }), pull(2, { labels: approvalLabel })],
+    runs: { "sha-1": passed, "sha-2": passed },
+    files: { 1: protectedChange, 2: protectedChange },
+    comments: { 1: [approvalComment], 2: [approvalComment] },
+    behind: { "sha-1": 2, "sha-2": 2 },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.updated, [1, 2]);
+  assert.deepEqual(names(api), [
+    ["updateBranch", 1, "sha-1"],
+    ["dispatchCi", "branch-1"],
+    ["updateBranch", 2, "sha-2"],
+    ["dispatchCi", "branch-2"],
+  ]);
+});
+
+test("does not update a pull request that waits for the owner while CI runs on an automatic one", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { labels: approvalLabel }), pull(2)],
+    runs: { "sha-1": passed, "sha-2": running },
+    files: { 1: protectedChange },
+    comments: { 1: [approvalComment] },
+    behind: { "sha-1": 1 },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.updated, []);
+  assert.deepEqual(api.calls, []);
+});
+
+test("updates the automatic pull request first and leaves the one that waits for the owner", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { labels: approvalLabel }), pull(2)],
+    runs: { "sha-1": passed, "sha-2": passed },
+    files: { 1: protectedChange },
+    comments: { 1: [approvalComment] },
+    behind: { "sha-1": 1, "sha-2": 1 },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.updated, [2]);
+  assert.deepEqual(names(api), [
+    ["updateBranch", 2, "sha-2"],
+    ["dispatchCi", "branch-2"],
+  ]);
+});
+
+test("updates a pull request that waits for the owner after the pipeline merges a different one", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { labels: approvalLabel }), pull(2)],
+    runs: { "sha-1": passed, "sha-2": passed },
+    files: { 1: protectedChange },
+    comments: { 1: [approvalComment] },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.merged, [2]);
+  assert.deepEqual(summary.updated, [1]);
+  assert.deepEqual(names(api), [
+    ["merge", 2, "sha-2"],
+    ["dispatchCi", "main"],
+    ["dispatchDeploy", "main"],
+    ["updateBranch", 1, "sha-1"],
+    ["dispatchCi", "branch-1"],
+  ]);
+});
+
+test("updates a pull request that waits for the owner while its CI run is in progress", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { labels: approvalLabel })],
+    runs: { "sha-1": running },
+    files: { 1: protectedChange },
+    behind: { "sha-1": 1 },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.waiting, [1]);
+  assert.deepEqual(summary.updated, [1]);
+});
+
+test("does not touch a CI run in progress on an up to date pull request that waits for the owner", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { labels: approvalLabel })],
+    runs: { "sha-1": running },
+    files: { 1: protectedChange },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.waiting, [1]);
+  assert.deepEqual(api.calls, []);
+});
+
+test("CI on a pull request that waits for the owner does not stop the update of an automatic one", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { labels: approvalLabel }), pull(2)],
+    runs: { "sha-1": running, "sha-2": passed },
+    files: { 1: protectedChange },
+    behind: { "sha-2": 1 },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.updated, [2]);
+});
+
+test("sends a pull request that waits for the owner back when the update has a merge conflict", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { labels: approvalLabel })],
+    runs: { "sha-1": passed },
+    files: { 1: protectedChange },
+    comments: { 1: [approvalComment] },
+    behind: { "sha-1": 1 },
+    update: { 1: "conflict" },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.rework, [1]);
+  assert.deepEqual(summary.updated, []);
+  const comment = api.calls.find(([name]) => name === "createComment");
+  assert.match(comment[2], /merge conflict with `main`/);
+  assert.deepEqual(api.calls.at(-1), ["addLabel", 1, "needs-rework"]);
+});
+
+test("does not try the update again for a known merge conflict while CI runs", async () => {
+  const body = conflictReworkBody({ sha: "sha-1", baseBranch: "main" });
+  const api = fakeApi({
+    pulls: [pull(1, { labels: approvalLabel })],
+    runs: { "sha-1": running },
+    files: { 1: protectedChange },
+    comments: { 1: [{ id: 4, user: bot, body }] },
+    behind: { "sha-1": 1 },
+  });
+  await run(api);
+  assert.deepEqual(api.calls, []);
+});
+
+test("does not update a draft or a held pull request that changes protected paths", async () => {
+  const api = fakeApi({
+    pulls: [pull(1, { draft: true }), pull(2, { labels: [{ name: "hold" }] })],
+    runs: { "sha-1": passed, "sha-2": running },
+    files: { 1: protectedChange, 2: protectedChange },
+    behind: { "sha-1": 1, "sha-2": 1 },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.updated, []);
+  assert.deepEqual(api.calls, []);
+});
+
+test("a stale pull request that changes protected paths waits while CI runs on an automatic one", async () => {
+  const api = fakeApi({
+    pulls: [pull(1), pull(2)],
+    runs: { "sha-1": staleRun, "sha-2": running },
+    files: { 1: protectedChange },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.stale, [1]);
+  assert.deepEqual(api.calls, []);
+});
+
+test("updates a stale pull request that changes protected paths together with the others that wait", async () => {
+  const api = fakeApi({
+    pulls: [pull(1), pull(2, { labels: approvalLabel })],
+    runs: { "sha-1": staleRun, "sha-2": passed },
+    files: { 1: protectedChange, 2: protectedChange },
+    comments: { 2: [approvalComment] },
+    behind: { "sha-2": 1 },
+  });
+  const summary = await run(api);
+  assert.deepEqual(summary.updated, [1, 2]);
+});
