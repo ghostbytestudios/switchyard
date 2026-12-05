@@ -28,7 +28,12 @@ if ! have_image "$web_image" || ! have_image "$worker_image" || ! have_image "$r
     echo "Getting the images from the registry."
     docker pull "$web_image"
     docker pull "$worker_image"
-    docker pull "$runner_image"
+    if [ "${runner_image#*/}" != "$runner_image" ]; then
+      docker pull "$runner_image"
+    elif ! have_image "$runner_image" && [ -f "$dir/runner.Dockerfile" ]; then
+      echo "Building the image of the code runner from the source."
+      "$dir/build.sh" runner
+    fi
   elif [ -f "$dir/web.Dockerfile" ]; then
     echo "Building the images from the source."
     "$dir/build.sh"

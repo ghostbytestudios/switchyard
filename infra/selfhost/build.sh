@@ -11,6 +11,15 @@ default_of() {
 web_image="${SWITCHYARD_WEB_IMAGE:-$(default_of SWITCHYARD_WEB_IMAGE)}"
 worker_image="${SWITCHYARD_WORKER_IMAGE:-$(default_of SWITCHYARD_WORKER_IMAGE)}"
 runner_image="${SWITCHYARD_RUNNER_IMAGE:-$(default_of SWITCHYARD_RUNNER_IMAGE)}"
+only="${1:-all}"
+
+case "$only" in
+  all|web|worker|runner) ;;
+  *)
+    echo "Usage: build.sh [web|worker|runner]"
+    exit 1
+    ;;
+esac
 
 set --
 if [ -n "${SWITCHYARD_CA_BUNDLE:-}" ]; then
@@ -25,8 +34,18 @@ if [ -n "${SWITCHYARD_BUILD_NETWORK:-}" ]; then
   set -- "$@" --network "$SWITCHYARD_BUILD_NETWORK"
 fi
 
-docker build "$@" -f "$dir/web.Dockerfile" -t "$web_image" "$root"
-docker build "$@" -f "$dir/worker.Dockerfile" -t "$worker_image" "$root"
-docker build "$@" -f "$dir/runner.Dockerfile" -t "$runner_image" "$root"
+built=""
+if [ "$only" = all ] || [ "$only" = web ]; then
+  docker build "$@" -f "$dir/web.Dockerfile" -t "$web_image" "$root"
+  built="$built $web_image"
+fi
+if [ "$only" = all ] || [ "$only" = worker ]; then
+  docker build "$@" -f "$dir/worker.Dockerfile" -t "$worker_image" "$root"
+  built="$built $worker_image"
+fi
+if [ "$only" = all ] || [ "$only" = runner ]; then
+  docker build "$@" -f "$dir/runner.Dockerfile" -t "$runner_image" "$root"
+  built="$built $runner_image"
+fi
 
-echo "Built $web_image, $worker_image and $runner_image."
+echo "Built:$built"
