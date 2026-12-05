@@ -108,11 +108,11 @@ The **changes** job reads the files that the branch changes and selects the lane
 
 | Lane | Job | Runs when these paths change |
 | --- | --- | --- |
-| `node` | **check** | The TypeScript packages, `frontend/`, `e2e/`, `infra/db/`, the root package files |
+| `node` | **check** | The TypeScript packages, `frontend/`, `e2e/`, `sdk/`, `infra/db/`, the root package files |
 | `rust` | **rust** | The Rust crates in `backend/*-rs/` |
 | `worker` | **worker-rs** | The Rust crates, `backend/db/`, `infra/db/`, the root package files |
 | `schema` | **engine-rs-schema** | `shared/`, `backend/engine/`, `backend/engine-rs/`, the root package files |
-| `e2e` | **e2e** | `shared/`, `backend/`, `frontend/`, `e2e/`, `infra/db/`, the root package files |
+| `e2e` | **e2e** | `shared/`, `backend/`, `frontend/`, `e2e/`, `sdk/`, `infra/db/`, the root package files |
 | `selfhost` | **selfhost** | `infra/selfhost/`, `backend/runner-rs/`, `.dockerignore` |
 | `pipeline` | **pipeline** | `.github/` |
 

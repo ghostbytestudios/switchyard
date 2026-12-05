@@ -36,6 +36,10 @@ test("a code runner change runs the Rust lane, the browser tests and the self-ho
   assert.deepEqual(on(selectLanes(["backend/runner-rs/src/exec.rs"], ci)), ["e2e", "rust", "selfhost"]);
 });
 
+test("a client package change runs the Node lane and the browser tests", () => {
+  assert.deepEqual(on(selectLanes(["sdk/python/switchyard_client/client.py"], ci)), ["e2e", "node"]);
+});
+
 test("a Rust engine change also runs the schema check", () => {
   assert.deepEqual(on(selectLanes(["backend/engine-rs/src/lib.rs"], ci)), ["e2e", "rust", "schema", "worker"]);
 });
