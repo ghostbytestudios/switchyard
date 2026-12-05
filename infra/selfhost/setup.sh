@@ -19,6 +19,10 @@ if ! have_image "$web_image" || ! have_image "$worker_image"; then
   if [ -f "$dir/images.tar" ]; then
     echo "Loading the images from $dir/images.tar."
     docker load -i "$dir/images.tar"
+  elif [ "${web_image#*/}" != "$web_image" ] && [ "${worker_image#*/}" != "$worker_image" ]; then
+    echo "Getting the images from the registry."
+    docker pull "$web_image"
+    docker pull "$worker_image"
   elif [ -f "$dir/web.Dockerfile" ]; then
     echo "Building the images from the source."
     "$dir/build.sh"

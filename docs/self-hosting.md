@@ -22,6 +22,7 @@ The files are in `infra/selfhost/`.
 | `setup.sh` | Gets the images and writes `.env` with new secrets |
 | `build.sh` | Builds the two Switchyard images from the source |
 | `bundle.sh` | Makes one archive for a computer with no internet |
+| `smoke.sh` | Makes sure that the web app and the worker answer |
 | `web.Dockerfile`, `worker.Dockerfile` | The image definitions |
 
 ## Before you start
@@ -49,9 +50,26 @@ Do this procedure on a computer with an internet connection.
 
 4. Open http://localhost:3000 and select **Create an account**. You get a workspace of your own.
 
+## Install from the published images
+
+Each release has two images in the GitHub Container Registry and one bundle on the release page. The images are for `linux/amd64`. On a computer with a different processor type, install from the source.
+
+| Image | Name |
+| --- | --- |
+| Web | `ghcr.io/ghostbytestudios/switchyard-web:<version>` |
+| Worker | `ghcr.io/ghostbytestudios/switchyard-worker:<version>` |
+
+To use the images with the source, set the names before you run the setup script. The script gets the images from the registry and does not build them:
+
+```bash
+SWITCHYARD_WEB_IMAGE=ghcr.io/ghostbytestudios/switchyard-web:<version> SWITCHYARD_WORKER_IMAGE=ghcr.io/ghostbytestudios/switchyard-worker:<version> ./infra/selfhost/setup.sh
+```
+
+Then start the stack as in [Install from the source](#install-from-the-source).
+
 ## Install on a computer with no internet
 
-1. On a computer with an internet connection, make the bundle:
+1. On a computer with an internet connection, download `switchyard-selfhost-<version>.tar.gz` from the release page. As an alternative, make the bundle from the source:
 
    ```bash
    ./infra/selfhost/bundle.sh
