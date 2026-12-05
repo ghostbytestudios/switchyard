@@ -23,6 +23,7 @@
 
 ## Ideas we changed
 
+- **A version history.** Each save makes a new version. **History** in the builder lists the versions and puts an old version on the canvas. A save then restores it as a new version.
 - **Multi-tenant from the start**, with Postgres row-level security. Flowise is mostly for one tenant on a self-hosted server.
 - **A separate worker and a durable queue (native in Postgres).** Runs continue after the serverless time limit, and after a free-tier worker stops for some time.
 - **Deterministic simulated models with fault injection.** You do not need provider credentials.

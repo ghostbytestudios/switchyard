@@ -44,6 +44,7 @@ import { NODE_DRAG_TYPE, NodePalette } from './NodePalette';
 import { NodeSettings } from './NodeSettings';
 import { RunPanel, type PanelTab } from './RunPanel';
 import { TimelineLane } from './TimelineLane';
+import { VersionHistory } from './VersionHistory';
 
 type Props = {
   workflowId: string;
@@ -114,7 +115,9 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   const [tab, setTab] = useState<PanelTab>('Output');
   const [layout, setLayout] = useState<EditorNode[]>(() => toFlowNodes(graph));
   const [links, setLinks] = useState<EditorEdge[]>(() => toFlowEdges(graph));
+  const [flowState, setFlowState] = useState<WorkflowGraph['state']>(graph.state);
   const [saved, setSaved] = useState(() => JSON.stringify(toGraph(toFlowNodes(graph), toFlowEdges(graph), graph.state)));
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [version, setVersion] = useState(initialVersion);
   const [saving, setSaving] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(() => canEdit && graph.nodes.length <= 1);
@@ -123,7 +126,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   const clipboard = useRef<Clip | null>(null);
   const showPalette = canEdit && paletteOpen;
 
-  const current = useMemo(() => toGraph(layout, links, graph.state), [layout, links, graph.state]);
+  const current = useMemo(() => toGraph(layout, links, flowState), [layout, links, flowState]);
   const currentJson = useMemo(() => JSON.stringify(current), [current]);
   const dirty = currentJson !== saved;
   const problems = useMemo(() => graphProblems(current), [current]);
@@ -159,7 +162,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(undefined), 4000);
+    const timer = setTimeout(() => setNotice(undefined), 6000);
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -288,15 +291,32 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
     clipboard.current = { ...clip, nodes: clip.nodes.map((n) => ({ ...n, position: { x: n.position.x + 40, y: n.position.y + 40 } }) as EditorNode) };
   }
 
+  function showGraph(g: WorkflowGraph) {
+    setLayout(toFlowNodes(g));
+    setLinks(toFlowEdges(g));
+    setFlowState(g.state ?? {});
+  }
+
+  function loadVersion(g: WorkflowGraph, loaded: number) {
+    checkpoint();
+    showGraph(g);
+    setHistoryOpen(false);
+    setError(undefined);
+    setNotice(
+      !canEdit || loaded === version
+        ? `Version ${loaded} is on the canvas.`
+        : `Version ${loaded} is on the canvas. Select Save version to restore it, or Discard to go back.`,
+    );
+    setTimeout(() => void flow.fitView({ padding: 0.15, maxZoom: 1 }), 50);
+  }
+
   function travel(step: -1 | 1) {
     const pending = past.stack[past.index] !== currentJson;
     const stack = pending ? [...past.stack.slice(0, past.index + 1), currentJson] : past.stack;
     const index = (pending ? stack.length - 1 : past.index) + step;
     if (index < 0 || index >= stack.length) return;
-    const g = JSON.parse(stack[index]!) as WorkflowGraph;
     setPast({ stack, index });
-    setLayout(toFlowNodes(g));
-    setLinks(toFlowEdges(g));
+    showGraph(JSON.parse(stack[index]!) as WorkflowGraph);
   }
 
   const canUndo = past.index > 0 || past.stack[past.index] !== currentJson;
@@ -309,9 +329,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   }
 
   function discard() {
-    const g = JSON.parse(saved) as WorkflowGraph;
-    setLayout(toFlowNodes(g));
-    setLinks(toFlowEdges(g));
+    showGraph(JSON.parse(saved) as WorkflowGraph);
     setError(undefined);
   }
 
@@ -457,6 +475,9 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
               </button>
             </div>
           )}
+          <button type="button" className="btn btn-sm" onClick={() => setHistoryOpen(true)} title="See the saved versions of this workflow">
+            History
+          </button>
           <div className="toolbar-end">
             <span className="pill muted" aria-live="polite">
               {engine === 'ready' ? 'Engine ready' : engine === 'offline' ? 'Engine offline: start the worker' : 'Engine warming up…'}
@@ -571,6 +592,8 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
         </div>
         {demo && <ChaosStrip value={chaos} onChange={setChaos} />}
       </main>
+
+      <VersionHistory workflowId={workflowId} open={historyOpen} canEdit={canEdit} onClose={() => setHistoryOpen(false)} onLoad={loadVersion} />
 
       <RunPanel
         runId={runId}

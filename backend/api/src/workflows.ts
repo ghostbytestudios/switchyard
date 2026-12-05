@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { nextOccurrences, schema, syncSchedule, type TenantTx } from '@switchyard/db';
 import { GraphError, scheduleOf, templates, validateGraph } from '@switchyard/engine';
 import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
@@ -282,6 +282,45 @@ export async function saveVersion(ctx: Ctx, workflowId: string, graphInput: unkn
     await applySchedule(t, ctx, workflowId, graph);
     await audit(t, ctx, 'workflow.version_saved', workflowId, { version });
     return row!;
+  });
+}
+
+const VERSION_LIST_MAX = 200;
+
+export async function listVersions(ctx: Ctx, workflowId: string) {
+  requireRole(ctx, 'read');
+  return tx(ctx, async (t) => {
+    const [wf] = await t
+      .select({ currentVersion: schema.workflows.currentVersion })
+      .from(schema.workflows)
+      .where(eq(schema.workflows.id, workflowId));
+    if (!wf) throw new ApiError(404, 'Workflow not found.');
+    const versions = await t
+      .select({
+        version: schema.workflowVersions.version,
+        createdAt: schema.workflowVersions.createdAt,
+        createdBy: schema.users.name,
+        nodes: sql<number>`jsonb_array_length(${schema.workflowVersions.graph}->'nodes')`.mapWith(Number),
+      })
+      .from(schema.workflowVersions)
+      .leftJoin(schema.users, eq(schema.users.id, schema.workflowVersions.createdBy))
+      .where(eq(schema.workflowVersions.workflowId, workflowId))
+      .orderBy(desc(schema.workflowVersions.version))
+      .limit(VERSION_LIST_MAX);
+    return { currentVersion: wf.currentVersion, versions };
+  });
+}
+
+export async function getVersion(ctx: Ctx, workflowId: string, version: number) {
+  requireRole(ctx, 'read');
+  if (!Number.isInteger(version) || version < 1) throw new ApiError(400, 'The version must be a whole number, 1 or more.');
+  return tx(ctx, async (t) => {
+    const [row] = await t
+      .select({ version: schema.workflowVersions.version, graph: schema.workflowVersions.graph, createdAt: schema.workflowVersions.createdAt })
+      .from(schema.workflowVersions)
+      .where(and(eq(schema.workflowVersions.workflowId, workflowId), eq(schema.workflowVersions.version, version)));
+    if (!row) throw new ApiError(404, 'Version not found.');
+    return row;
   });
 }
 
