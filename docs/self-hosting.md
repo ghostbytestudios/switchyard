@@ -115,6 +115,7 @@ The settings are in `infra/selfhost/.env`. After a change, run the `up -d` comma
 | `SWITCHYARD_PORT` | The port of the web app on the computer. Default `3000`. |
 | `SWITCHYARD_BIND` | The address that the port listens on. Default `0.0.0.0`. Set `127.0.0.1` when a reverse proxy is on the same computer. |
 | `WORKER_CONCURRENCY` | The number of runs that the worker does at the same time. Default `4`. |
+| `API_WAIT_MAX_SECONDS` | The maximum time that a request to the REST API waits for a run, up to `300`. Default `120`. See [API](api.md). |
 | `SWITCHYARD_ALLOW_PRIVATE_HOSTS` | `1` lets the worker call private and loopback addresses, for example a model server on your network. Default `1`. Set it to empty if the worker must call only public addresses. |
 | `CODE_RUNNER_URL` | The address of the code runner. Default `http://runner:8788`. Set it to empty to turn off the code nodes. |
 | `CODE_RUNNER_TOKEN` | The token that the worker sends to the code runner. `setup.sh` makes it. The code runner refuses all code if the token is shorter than 16 characters. |
