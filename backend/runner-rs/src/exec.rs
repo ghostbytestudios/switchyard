@@ -19,6 +19,7 @@ pub struct Log {
 pub struct Limits {
     pub timeout: Duration,
     pub memory_mb: u64,
+    pub limit_address_space: bool,
     pub uid: Option<u32>,
     pub max_log_bytes: usize,
 }
@@ -28,6 +29,7 @@ pub enum Exit {
     Code(i32),
     Signal(i32),
     TimedOut,
+    Memory,
 }
 
 #[derive(Clone, Debug)]
@@ -113,6 +115,44 @@ pub fn kill_uid(uid: u32) {
     }
 }
 
+fn group_of(pid: i32) -> Option<i32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(2)?.parse().ok()
+}
+
+fn private_pages(pid: i32) -> u64 {
+    let Ok(statm) = std::fs::read_to_string(format!("/proc/{pid}/statm")) else {
+        return 0;
+    };
+    let mut fields = statm.split_whitespace().skip(1);
+    let resident: u64 = fields.next().and_then(|f| f.parse().ok()).unwrap_or(0);
+    let shared: u64 = fields.next().and_then(|f| f.parse().ok()).unwrap_or(0);
+    resident.saturating_sub(shared)
+}
+
+pub fn memory_in_use(group: i32, uid: Option<u32>) -> u64 {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return 0;
+    };
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as u64;
+    let mut pages = 0u64;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|n| n.parse::<i32>().ok()) else {
+            continue;
+        };
+        let member = match uid {
+            Some(uid) => entry.metadata().is_ok_and(|meta| meta.uid() == uid),
+            None => group_of(pid) == Some(group),
+        };
+        if member {
+            pages += private_pages(pid);
+        }
+    }
+    pages * page
+}
+
 pub fn run(
     program: &str,
     args: &[String],
@@ -136,9 +176,12 @@ pub fn run(
     let memory = limits.memory_mb.saturating_mul(1024 * 1024);
     let cpu_seconds = limits.timeout.as_secs() + 5;
     let own_uid = limits.uid.is_some();
+    let limit_address_space = limits.limit_address_space;
     unsafe {
         command.pre_exec(move || {
-            limit(libc::RLIMIT_DATA, memory)?;
+            if limit_address_space {
+                limit(libc::RLIMIT_DATA, memory)?;
+            }
             limit(libc::RLIMIT_FSIZE, 256 * 1024 * 1024)?;
             limit(libc::RLIMIT_NOFILE, 512)?;
             limit(libc::RLIMIT_CORE, 0)?;
@@ -176,9 +219,22 @@ pub fn run(
 
     let deadline = Instant::now() + limits.timeout;
     let mut timed_out = false;
+    let mut over_memory = false;
+    let mut next_check = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
+        }
+        let check = Instant::now() >= next_check;
+        if check {
+            next_check = Instant::now() + Duration::from_millis(100);
+        }
+        if check && memory_in_use(pid, limits.uid) > memory {
+            over_memory = true;
+            unsafe {
+                libc::kill(-pid, libc::SIGKILL);
+            }
+            break child.wait()?;
         }
         if Instant::now() >= deadline {
             timed_out = true;
@@ -203,7 +259,9 @@ pub fn run(
         }
     }
 
-    let exit = if timed_out {
+    let exit = if over_memory {
+        Exit::Memory
+    } else if timed_out {
         Exit::TimedOut
     } else if let Some(code) = status.code() {
         Exit::Code(code)

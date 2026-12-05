@@ -18,15 +18,38 @@ pub fn valid_package(language: &str, spec: &str) -> bool {
     if spec.is_empty() || spec.len() > 120 {
         return false;
     }
-    let first = spec.chars().next().unwrap_or(' ');
-    let allowed: &str = match language {
-        "python" => "._-[],=<>~!*+",
-        _ => "",
+    let plain = |text: &str, allowed: &str| {
+        text.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || allowed.contains(c))
     };
-    first.is_ascii_alphanumeric()
-        && spec
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || allowed.contains(c))
+    match language {
+        "python" => plain(spec, "._-[],=<>~!*+"),
+        "javascript" | "typescript" => {
+            let name = match spec.strip_prefix('@') {
+                Some(scoped) => match scoped.split_once('/') {
+                    Some((scope, name)) if plain(scope, "._-") => name,
+                    _ => return false,
+                },
+                None => spec,
+            };
+            let (name, version) = name.split_once('@').unwrap_or((name, "1"));
+            plain(name, "._-")
+                && !version.is_empty()
+                && version
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-^~<>=*".contains(c))
+        }
+        _ => false,
+    }
+}
+
+pub fn family(language: &str) -> &str {
+    match language {
+        "javascript" | "typescript" => "node",
+        other => other,
+    }
 }
 
 pub fn cache_key(language: &str, packages: &[String]) -> String {
@@ -84,8 +107,9 @@ pub fn ensure(
             logs: Vec::new(),
         });
     }
-    let root = config.cache_dir.join(language);
-    let key = cache_key(language, packages);
+    let family = family(language);
+    let root = config.cache_dir.join(family);
+    let key = cache_key(family, packages);
     let ready = root.join(&key);
     if ready.join(".ready").exists() {
         return Ok(Some(ready));
@@ -110,18 +134,33 @@ pub fn ensure(
         }
     }
 
-    let mut args: Vec<String> = [
-        "-m",
-        "pip",
-        "install",
-        "--disable-pip-version-check",
-        "--no-input",
-        "--no-cache-dir",
-        "--target",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
+    let fixed: &[&str] = if family == "node" {
+        &[
+            "install",
+            "--no-audit",
+            "--no-fund",
+            "--no-update-notifier",
+            "--no-progress",
+            "--omit=dev",
+            "--prefix",
+        ]
+    } else {
+        &[
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "--no-input",
+            "--no-cache-dir",
+            "--target",
+        ]
+    };
+    let program = if family == "node" {
+        &config.npm
+    } else {
+        &config.python
+    };
+    let mut args: Vec<String> = fixed.iter().map(|s| s.to_string()).collect();
     args.push(target.to_string_lossy().to_string());
     args.push("--".to_string());
     args.extend(packages.iter().cloned());
@@ -143,6 +182,9 @@ pub fn ensure(
             "PIP_NO_INDEX",
             "PIP_FIND_LINKS",
             "PIP_CERT",
+            "NPM_CONFIG_REGISTRY",
+            "NPM_CONFIG_CAFILE",
+            "NPM_CONFIG_STRICT_SSL",
             "HTTPS_PROXY",
             "HTTP_PROXY",
             "NO_PROXY",
@@ -152,10 +194,11 @@ pub fn ensure(
     let limits = Limits {
         timeout: config.install_timeout,
         memory_mb: 4096,
+        limit_address_space: family != "node",
         uid,
         max_log_bytes: config.max_log_bytes,
     };
-    let finished = exec::run(&config.python, &args, &staging, &env, &limits)
+    let finished = exec::run(program, &args, &staging, &env, &limits)
         .map_err(|e| problem(format!("The package installer did not start. {e}"), vec![]))?;
     if finished.exit != Exit::Code(0) {
         let _ = std::fs::remove_dir_all(&staging);
@@ -164,6 +207,7 @@ pub fn ensure(
                 "The installation ran longer than {} seconds.",
                 config.install_timeout.as_secs()
             ),
+            Exit::Memory => "The installation used more than 4096 MB of memory.".to_string(),
             _ => finished
                 .logs
                 .iter()

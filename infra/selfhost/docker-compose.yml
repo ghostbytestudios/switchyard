@@ -68,6 +68,7 @@ services:
       PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-}
       PIP_NO_INDEX: ${PIP_NO_INDEX:-}
       PIP_FIND_LINKS: ${PIP_FIND_LINKS:-}
+      NPM_CONFIG_REGISTRY: ${NPM_CONFIG_REGISTRY:-}
     networks:
       - sandbox
     read_only: true

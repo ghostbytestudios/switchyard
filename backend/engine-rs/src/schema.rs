@@ -656,11 +656,17 @@ impl<'de> ::serde::Deserialize<'de> for CodeConfigCode {
 pub enum CodeConfigLanguage {
     #[serde(rename = "python")]
     Python,
+    #[serde(rename = "javascript")]
+    Javascript,
+    #[serde(rename = "typescript")]
+    Typescript,
 }
 impl ::std::fmt::Display for CodeConfigLanguage {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Python => f.write_str("python"),
+            Self::Javascript => f.write_str("javascript"),
+            Self::Typescript => f.write_str("typescript"),
         }
     }
 }
@@ -669,6 +675,8 @@ impl ::std::str::FromStr for CodeConfigLanguage {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "python" => Ok(Self::Python),
+            "javascript" => Ok(Self::Javascript),
+            "typescript" => Ok(Self::Typescript),
             _ => Err("invalid value".into()),
         }
     }

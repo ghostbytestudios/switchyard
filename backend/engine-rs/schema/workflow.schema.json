@@ -1088,7 +1088,9 @@
                     "default": "python",
                     "type": "string",
                     "enum": [
-                      "python"
+                      "python",
+                      "javascript",
+                      "typescript"
                     ]
                   },
                   "code": {

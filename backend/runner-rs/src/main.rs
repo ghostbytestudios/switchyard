@@ -24,22 +24,30 @@ fn main() {
         }
     }
     if std::env::args().any(|arg| arg == "--selftest") {
-        let request = RunRequest {
-            language: "python".to_string(),
-            code: "import os\n\ndef main(ctx):\n    return {'sum': ctx['input']['a'] + ctx['input']['b'], 'root': os.getuid() == 0}\n".to_string(),
-            packages: Vec::new(),
-            context: serde_json::json!({ "input": { "a": 2, "b": 3 } }),
-            timeout_ms: 20_000,
-            memory_mb: 256,
-            env: BTreeMap::new(),
-        };
-        let response = run(&config, config.slots - 1, &request);
+        let jobs = [
+            ("python", "import os\n\ndef main(ctx):\n    return {'sum': ctx['input']['a'] + ctx['input']['b'], 'root': os.getuid() == 0}\n"),
+            ("javascript", "export const main = (ctx) => ({ sum: ctx.input.a + ctx.input.b, root: process.getuid() === 0 });\n"),
+            ("typescript", "export const main = (ctx: { input: { a: number; b: number } }) => ({ sum: ctx.input.a + ctx.input.b, root: process.getuid() === 0 });\n"),
+        ];
         let expected = serde_json::json!({ "sum": 5, "root": false });
-        let passed = response.ok && response.output.as_ref() == Some(&expected);
-        println!(
-            "{}",
-            serde_json::to_string(&response).unwrap_or_else(|_| "{}".to_string())
-        );
+        let mut passed = true;
+        for (language, code) in jobs {
+            let request = RunRequest {
+                language: language.to_string(),
+                code: code.to_string(),
+                packages: Vec::new(),
+                context: serde_json::json!({ "input": { "a": 2, "b": 3 } }),
+                timeout_ms: 20_000,
+                memory_mb: 256,
+                env: BTreeMap::new(),
+            };
+            let response = run(&config, config.slots - 1, &request);
+            passed = passed && response.ok && response.output.as_ref() == Some(&expected);
+            println!(
+                "{language}: {}",
+                serde_json::to_string(&response).unwrap_or_else(|_| "{}".to_string())
+            );
+        }
         std::process::exit(if passed { 0 } else { 1 });
     }
     let server = match bind(config.port) {

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::{chown, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,8 @@ use crate::exec::{self, Exit, Limits, Log};
 use crate::packages;
 
 const HARNESS_PY: &str = include_str!("harness.py");
+const HARNESS_JS: &str = include_str!("harness.mjs");
+const TYPESCRIPT_NODE: (u32, u32) = (22, 18);
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -73,6 +76,56 @@ fn valid_env_name(name: &str) -> bool {
         && !name.starts_with("NODE_")
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Language {
+    Python,
+    JavaScript,
+    TypeScript,
+}
+
+impl Language {
+    fn of(name: &str) -> Option<Language> {
+        match name {
+            "python" => Some(Language::Python),
+            "javascript" => Some(Language::JavaScript),
+            "typescript" => Some(Language::TypeScript),
+            _ => None,
+        }
+    }
+
+    fn file(self) -> &'static str {
+        match self {
+            Language::Python => "main.py",
+            Language::JavaScript => "main.mjs",
+            Language::TypeScript => "main.mts",
+        }
+    }
+
+    fn harness(self) -> (&'static str, &'static str) {
+        match self {
+            Language::Python => ("harness.py", HARNESS_PY),
+            _ => ("harness.mjs", HARNESS_JS),
+        }
+    }
+}
+
+pub fn node_version(node: &str) -> Option<(u32, u32)> {
+    static VERSION: OnceLock<Option<(u32, u32)>> = OnceLock::new();
+    *VERSION.get_or_init(|| {
+        let output = std::process::Command::new(node)
+            .arg("--version")
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut parts = text.trim().trim_start_matches('v').split('.');
+        Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+    })
+}
+
+pub fn typescript_ready(node: &str) -> bool {
+    node_version(node).is_some_and(|version| version >= TYPESCRIPT_NODE)
+}
+
 fn write_private(path: &Path, text: &str, uid: Option<u32>) -> std::io::Result<()> {
     std::fs::write(path, text)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
@@ -82,14 +135,24 @@ fn write_private(path: &Path, text: &str, uid: Option<u32>) -> std::io::Result<(
     Ok(())
 }
 
-fn prepare(dir: &Path, request: &RunRequest, uid: Option<u32>) -> std::io::Result<()> {
+fn prepare(
+    dir: &Path,
+    language: Language,
+    request: &RunRequest,
+    site: Option<&Path>,
+    uid: Option<u32>,
+) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     if let Some(uid) = uid {
         chown(dir, Some(uid), Some(uid))?;
     }
-    write_private(&dir.join("main.py"), &request.code, uid)?;
-    write_private(&dir.join("harness.py"), HARNESS_PY, uid)?;
+    let (harness, text) = language.harness();
+    write_private(&dir.join(language.file()), &request.code, uid)?;
+    write_private(&dir.join(harness), text, uid)?;
+    if let (Some(site), true) = (site, language != Language::Python) {
+        std::os::unix::fs::symlink(site.join("node_modules"), dir.join("node_modules"))?;
+    }
     write_private(
         &dir.join("ctx.json"),
         &serde_json::to_string(&request.context).unwrap_or_else(|_| "null".into()),
@@ -105,11 +168,21 @@ pub fn run(config: &Config, slot: usize, request: &RunRequest) -> RunResponse {
 }
 
 fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse {
-    if request.language != "python" {
+    let Some(language) = Language::of(&request.language) else {
         return failure(
             format!(
                 "The code runner does not support the language \"{}\".",
                 request.language
+            ),
+            false,
+            vec![],
+        );
+    };
+    if language == Language::TypeScript && !typescript_ready(&config.node) {
+        return failure(
+            format!(
+                "TypeScript needs Node.js {}.{} or later in the code runner.",
+                TYPESCRIPT_NODE.0, TYPESCRIPT_NODE.1
             ),
             false,
             vec![],
@@ -136,7 +209,7 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
         .work_dir
         .join(format!("run-{}-{slot}-{serial}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    if let Err(error) = prepare(&dir, request, uid) {
+    if let Err(error) = prepare(&dir, language, request, site.as_deref(), uid) {
         let _ = std::fs::remove_dir_all(&dir);
         return failure(
             format!("The work folder of the code runner is not available. {error}"),
@@ -145,10 +218,27 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
         );
     }
 
-    let mut args = vec!["-u".to_string(), "-B".to_string(), "harness.py".to_string()];
-    if let Some(site) = &site {
-        args.push(site.to_string_lossy().to_string());
-    }
+    let (program, args) = match language {
+        Language::Python => {
+            let mut args = vec!["-u".to_string(), "-B".to_string(), "harness.py".to_string()];
+            if let Some(site) = &site {
+                args.push(site.to_string_lossy().to_string());
+            }
+            (&config.python, args)
+        }
+        _ => {
+            let mut args = vec![
+                format!("--max-old-space-size={}", memory_mb * 3 / 4),
+                "--disable-warning=ExperimentalWarning".to_string(),
+            ];
+            if language == Language::TypeScript {
+                args.push("--experimental-transform-types".to_string());
+            }
+            args.push("harness.mjs".to_string());
+            args.push(language.file().to_string());
+            (&config.node, args)
+        }
+    };
     let home = dir.to_string_lossy().to_string();
     let mut env = vec![
         (
@@ -165,10 +255,11 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
     let limits = Limits {
         timeout,
         memory_mb,
+        limit_address_space: language == Language::Python,
         uid,
         max_log_bytes: config.max_log_bytes,
     };
-    let finished = exec::run(&config.python, &args, &dir, &env, &limits);
+    let finished = exec::run(program, &args, &dir, &env, &limits);
     let result = std::fs::metadata(dir.join("result.json"))
         .ok()
         .map(|meta| meta.len());
@@ -187,6 +278,13 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
         }
     };
     let logs = finished.logs;
+    if finished.exit == Exit::Memory {
+        return failure(
+            format!("The code used more than {memory_mb} MB of memory."),
+            false,
+            logs,
+        );
+    }
     if finished.exit == Exit::TimedOut {
         return failure(
             format!("The code ran longer than {} seconds.", timeout.as_secs()),

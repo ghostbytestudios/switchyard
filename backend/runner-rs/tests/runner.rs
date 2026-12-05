@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use switchyard_runner::config::Config;
 use switchyard_runner::packages::{cache_key, valid_package};
-use switchyard_runner::run::{run, RunRequest, RunResponse};
+use switchyard_runner::run::{run, typescript_ready, RunRequest, RunResponse};
 use switchyard_runner::server::{bind, serve};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -34,6 +34,8 @@ fn config() -> Config {
         cache_dir: scratch("cache"),
         uid_base: is_root().then_some(23000 + 10 * NEXT.fetch_add(1, Ordering::Relaxed)),
         python: "python3".into(),
+        node: "node".into(),
+        npm: "npm".into(),
         install_timeout: Duration::from_secs(120),
         max_output_bytes: 64 * 1024,
         max_log_bytes: 16 * 1024,
@@ -328,4 +330,241 @@ fn the_server_needs_the_token_and_refuses_work_when_all_slots_are_in_use() {
     assert_eq!(status, 429);
     assert_eq!(answer["error"], json!("The code runner is busy."));
     assert_eq!(busy.join().unwrap().1["output"], json!(1));
+}
+
+fn script(language: &str, code: &str) -> RunRequest {
+    let mut request = request(code);
+    request.language = language.into();
+    request
+}
+
+#[test]
+fn javascript_code_gives_the_value_that_main_returns_and_the_printed_lines() {
+    let response = run(
+        &config(),
+        0,
+        &script(
+            "javascript",
+            "export async function main(ctx) {\n  console.log('one');\n  console.error('two');\n  return { text: ctx.input.text.toUpperCase() };\n}\n",
+        ),
+    );
+    assert_eq!(response.error, None, "{:?}", response.logs);
+    assert_eq!(response.output, Some(json!({ "text": "HELLO" })));
+    let lines: Vec<(&str, &str)> = response
+        .logs
+        .iter()
+        .map(|log| (log.stream.as_str(), log.text.as_str()))
+        .collect();
+    assert!(lines.contains(&("stdout", "one")));
+    assert!(lines.contains(&("stderr", "two")));
+
+    let mut small = script("javascript", "export default (ctx) => [ctx.input.text];\n");
+    small.memory_mb = 128;
+    let default = run(&config(), 0, &small);
+    assert_eq!(default.error, None, "{:?}", default.logs);
+    assert_eq!(default.output, Some(json!(["hello"])));
+}
+
+#[test]
+fn javascript_errors_are_clear() {
+    let thrown = run(
+        &config(),
+        0,
+        &script(
+            "javascript",
+            "export function main() {\n  throw new RangeError('too far');\n}\n",
+        ),
+    );
+    assert_eq!(thrown.error.as_deref(), Some("RangeError: too far"));
+    assert!(thrown
+        .logs
+        .iter()
+        .any(|log| log.stream == "stderr" && log.text.contains("main.mjs")));
+
+    let no_main = run(
+        &config(),
+        0,
+        &script("javascript", "export const value = 1;\n"),
+    );
+    assert_eq!(
+        no_main.error.as_deref(),
+        Some("The code has no function with the name main.")
+    );
+
+    let not_json = run(
+        &config(),
+        0,
+        &script("javascript", "export const main = () => 10n;\n"),
+    );
+    assert!(not_json
+        .error
+        .as_deref()
+        .unwrap()
+        .starts_with("The value that main returned cannot be JSON."));
+}
+
+#[test]
+fn typescript_code_runs_when_node_can_remove_the_types() {
+    let config = config();
+    let response = run(
+        &config,
+        0,
+        &script(
+            "typescript",
+            "enum Level {\n  Low = 'low',\n  High = 'high',\n}\n\ninterface Context {\n  input: { text: string };\n}\n\nexport async function main(ctx: Context): Promise<{ level: Level; size: number }> {\n  const size: number = ctx.input.text.length;\n  return { level: size > 3 ? Level.High : Level.Low, size };\n}\n",
+        ),
+    );
+    if typescript_ready(&config.node) {
+        assert_eq!(response.error, None, "{:?}", response.logs);
+        assert_eq!(response.output, Some(json!({ "level": "high", "size": 5 })));
+        assert!(response.logs.is_empty(), "{:?}", response.logs);
+    } else {
+        assert_eq!(
+            response.error.as_deref(),
+            Some("TypeScript needs Node.js 22.18 or later in the code runner.")
+        );
+    }
+}
+
+#[test]
+fn the_limits_stop_javascript_code() {
+    let mut slow = script(
+        "javascript",
+        "export async function main() {\n  await new Promise(() => setInterval(() => {}, 50));\n}\n",
+    );
+    slow.timeout_ms = 1000;
+    assert_eq!(
+        run(&config(), 0, &slow).error.as_deref(),
+        Some("The code ran longer than 1 seconds.")
+    );
+
+    let mut hungry = script(
+        "javascript",
+        "export function main() {\n  const data = [];\n  while (true) data.push(new Array(1e6).fill(1.5));\n}\n",
+    );
+    hungry.memory_mb = 128;
+    let heap = run(&config(), 0, &hungry).error.unwrap_or_default();
+    assert!(
+        heap.starts_with("The code stopped before it gave a result.")
+            || heap == "The code used more than 128 MB of memory.",
+        "{heap}"
+    );
+
+    let mut buffers = script(
+        "javascript",
+        "export async function main() {\n  const data = Buffer.alloc(600 * 1024 * 1024, 1);\n  await new Promise((done) => setTimeout(done, 5000));\n  return data.length;\n}\n",
+    );
+    buffers.memory_mb = 128;
+    let started = Instant::now();
+    assert_eq!(
+        run(&config(), 0, &buffers).error.as_deref(),
+        Some("The code used more than 128 MB of memory.")
+    );
+    assert!(started.elapsed() < Duration::from_secs(4));
+
+    let mut children = request(
+        "import subprocess, time\n\ndef main(ctx):\n    jobs = [subprocess.Popen(['python3', '-c', 'import time; data = bytearray(90 * 1024 * 1024); time.sleep(5)']) for _ in range(4)]\n    time.sleep(5)\n    return 1\n",
+    );
+    children.memory_mb = 128;
+    assert_eq!(
+        run(&config(), 0, &children).error.as_deref(),
+        Some("The code used more than 128 MB of memory.")
+    );
+}
+
+fn make_tarball(dir: &std::path::Path) -> Vec<u8> {
+    let package = dir.join("package");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"sy-tiny","version":"1.0.0","type":"module","exports":"./index.js"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("index.js"),
+        "export const shout = (text) => text.toUpperCase() + '!';\n",
+    )
+    .unwrap();
+    let status = std::process::Command::new("tar")
+        .args(["-czf", "sy-tiny-1.0.0.tgz", "package"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::read(dir.join("sy-tiny-1.0.0.tgz")).unwrap()
+}
+
+fn registry(tarball: Vec<u8>) -> (String, std::sync::Arc<AtomicU32>) {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!(
+        "http://127.0.0.1:{}",
+        server.server_addr().to_ip().unwrap().port()
+    );
+    let hits = std::sync::Arc::new(AtomicU32::new(0));
+    let (counter, root) = (hits.clone(), base.clone());
+    std::thread::spawn(move || {
+        for request in server.incoming_requests() {
+            counter.fetch_add(1, Ordering::Relaxed);
+            let path = request.url().to_string();
+            let _ = if path == "/sy-tiny" {
+                let document = json!({
+                    "name": "sy-tiny",
+                    "dist-tags": { "latest": "1.0.0" },
+                    "versions": { "1.0.0": {
+                        "name": "sy-tiny",
+                        "version": "1.0.0",
+                        "dist": { "tarball": format!("{root}/sy-tiny/-/sy-tiny-1.0.0.tgz") }
+                    } }
+                });
+                request.respond(tiny_http::Response::from_string(document.to_string()))
+            } else if path == "/sy-tiny/-/sy-tiny-1.0.0.tgz" {
+                request.respond(tiny_http::Response::from_data(tarball.clone()))
+            } else {
+                request.respond(tiny_http::Response::from_string("{}").with_status_code(404))
+            };
+        }
+    });
+    (base, hits)
+}
+
+#[test]
+fn npm_packages_install_one_time_from_the_registry_and_the_code_can_import_them() {
+    assert!(valid_package("javascript", "langchain"));
+    assert!(valid_package("typescript", "@langchain/core@^0.3.0"));
+    assert!(valid_package("javascript", "zod@3.23.8"));
+    assert!(!valid_package("javascript", "user/repo"));
+    assert!(!valid_package("javascript", "name@user/repo"));
+    assert!(!valid_package("javascript", "name@npm:other"));
+    assert!(!valid_package("javascript", "--registry=http://x"));
+    assert!(!valid_package("javascript", "@scope"));
+    assert!(!valid_package("javascript", "../x"));
+
+    let (base, hits) = registry(make_tarball(&scratch("tarball")));
+    std::env::set_var("NPM_CONFIG_REGISTRY", &base);
+    let config = config();
+    let mut with_package = script(
+        "javascript",
+        "import { shout } from 'sy-tiny';\n\nexport const main = (ctx) => shout(ctx.input.text);\n",
+    );
+    with_package.packages = vec!["sy-tiny@1.0.0".into()];
+    let first = run(&config, 0, &with_package);
+    assert_eq!(first.error, None, "{:?}", first.logs);
+    assert_eq!(first.output, Some(json!("HELLO!")));
+
+    let before = hits.load(Ordering::Relaxed);
+    with_package.language = "typescript".into();
+    with_package.code = "import { shout } from 'sy-tiny';\n\nexport const main = (ctx: { input: { text: string } }) => shout(ctx.input.text);\n".into();
+    let second = run(&config, 1, &with_package);
+    if typescript_ready(&config.node) {
+        assert_eq!(second.output, Some(json!("HELLO!")));
+    }
+    assert_eq!(hits.load(Ordering::Relaxed), before);
+
+    let mut missing = script("javascript", "export const main = () => 1;\n");
+    missing.packages = vec!["sy-not-there".into()];
+    assert!(run(&config, 0, &missing)
+        .error
+        .as_deref()
+        .unwrap()
+        .starts_with("The packages did not install."));
 }

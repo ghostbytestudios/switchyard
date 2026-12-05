@@ -1,9 +1,9 @@
 'use client';
 
 import { useId, useMemo, useState, type ReactNode } from 'react';
-import { codeLanguages, modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
+import { codeLanguages, defaultCode, modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
 import { describeCron } from '@/lib/cron';
-import { kindLabel, type ConnectionOption, type ModelOption, type ToolOption, type WorkflowOption } from '@/lib/graph-edit';
+import { codeLanguageLabel, kindLabel, type ConnectionOption, type ModelOption, type ToolOption, type WorkflowOption } from '@/lib/graph-edit';
 import { NodeIcon } from '../icons';
 import { ConditionList } from './ConditionFields';
 
@@ -601,7 +601,19 @@ function HttpFields({ node, connections, set }: { node: NodeOf<'http'>; connecti
   );
 }
 
-const languageLabel: Record<NodeOf<'code'>['config']['language'], string> = { python: 'Python' };
+type CodeLanguage = NodeOf<'code'>['config']['language'];
+
+const codeHint: Record<CodeLanguage, string> = {
+  python: "Write a function with the name main. It gets ctx and returns a value that JSON can hold. ctx has input, state, vars and nodes. For example, ctx['nodes']['triage']['output'] is the output of the node triage.",
+  javascript: 'Export a function with the name main. It gets ctx and returns a value that JSON can hold. ctx has input, state, vars and nodes. For example, ctx.nodes.triage.output is the output of the node triage. The code is an ES module, thus use import and not require.',
+  typescript: 'Export a function with the name main. It gets ctx and returns a value that JSON can hold. ctx has input, state, vars and nodes. For example, ctx.nodes.triage.output is the output of the node triage. The sandbox removes the types and does not check them.',
+};
+
+const packageHint: Record<CodeLanguage, string> = {
+  python: 'One package on each line, for example langchain or langchain==0.3.1. The sandbox installs them with pip before the code runs.',
+  javascript: 'One package on each line, for example langchain or @langchain/core@0.3.0. The sandbox installs them with npm before the code runs.',
+  typescript: 'One package on each line, for example langchain or @langchain/core@0.3.0. The sandbox installs them with npm before the code runs.',
+};
 
 function CodeFields({ node, set }: { node: NodeOf<'code'>; set: (c: NodeOf<'code'>['config']) => void }) {
   const c = node.config;
@@ -610,10 +622,18 @@ function CodeFields({ node, set }: { node: NodeOf<'code'>; set: (c: NodeOf<'code
     <>
       <Field label="Language">
         {(id) => (
-          <select id={id} value={c.language} onChange={(e) => set({ ...c, language: e.target.value as typeof c.language })}>
+          <select
+            id={id}
+            value={c.language}
+            onChange={(e) => {
+              const language = e.target.value as CodeLanguage;
+              const untouched = !c.code.trim() || codeLanguages.some((known) => defaultCode[known] === c.code);
+              set({ ...c, language, code: untouched ? defaultCode[language] : c.code });
+            }}
+          >
             {codeLanguages.map((language) => (
               <option key={language} value={language}>
-                {languageLabel[language]}
+                {codeLanguageLabel[language]}
               </option>
             ))}
           </select>
@@ -621,7 +641,7 @@ function CodeFields({ node, set }: { node: NodeOf<'code'>; set: (c: NodeOf<'code
       </Field>
       <Field
         label="Code"
-        hint="Write a function with the name main. It gets ctx and returns a value that JSON can hold. ctx has input, state, vars and nodes. For example, ctx['nodes']['triage']['output'] is the output of the node triage."
+        hint={codeHint[c.language]}
       >
         {(id) => (
           <textarea
@@ -639,14 +659,15 @@ function CodeFields({ node, set }: { node: NodeOf<'code'>; set: (c: NodeOf<'code
               e.preventDefault();
               const area = e.currentTarget;
               const { selectionStart, selectionEnd } = area;
-              const next = `${c.code.slice(0, selectionStart)}    ${c.code.slice(selectionEnd)}`;
+              const indent = c.language === 'python' ? '    ' : '  ';
+              const next = `${c.code.slice(0, selectionStart)}${indent}${c.code.slice(selectionEnd)}`;
               set({ ...c, code: next });
-              requestAnimationFrame(() => area.setSelectionRange(selectionStart + 4, selectionStart + 4));
+              requestAnimationFrame(() => area.setSelectionRange(selectionStart + indent.length, selectionStart + indent.length));
             }}
           />
         )}
       </Field>
-      <Field label="Packages" hint="One package on each line, for example langchain or langchain==0.3.1. The sandbox installs them before the code runs.">
+      <Field label="Packages" hint={packageHint[c.language]}>
         {(id) => (
           <textarea
             id={id}

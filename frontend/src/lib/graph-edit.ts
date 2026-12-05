@@ -26,6 +26,8 @@ export type WorkflowOption = { id: string; name: string };
 export type ModelOption = { id: string; label: string; provider: string; model: string | null };
 export type SourceHandle = { id: string | null; label?: string };
 
+export const codeLanguageLabel: Record<NodeOf<'code'>['config']['language'], string> = { python: 'Python', javascript: 'JavaScript', typescript: 'TypeScript' };
+
 export const kindLabel: Record<NodeType, string> = {
   trigger: 'Trigger',
   schedule: 'Schedule',

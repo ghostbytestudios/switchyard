@@ -164,10 +164,13 @@ const packageSpec = z
   .max(120)
   .regex(/^[@A-Za-z0-9][A-Za-z0-9._/@[\],=<>~!^*+-]*$/, 'A package has a name and an optional version rule, without spaces.');
 
-export const codeLanguages = ['python'] as const;
+export const codeLanguages = ['python', 'javascript', 'typescript'] as const;
 
 export const defaultCode: Record<(typeof codeLanguages)[number], string> = {
   python: 'def main(ctx):\n    text = ctx["input"].get("text", "")\n    return {"text": text.upper()}\n',
+  javascript: 'export async function main(ctx) {\n  const text = String(ctx.input.text ?? "");\n  return { text: text.toUpperCase() };\n}\n',
+  typescript:
+    'type Context = {\n  input: Record<string, unknown>;\n  state: Record<string, unknown>;\n  vars: Record<string, unknown>;\n  nodes: Record<string, { output: unknown }>;\n};\n\nexport async function main(ctx: Context) {\n  const text = String(ctx.input.text ?? "");\n  return { text: text.toUpperCase() };\n}\n',
 };
 
 export const codeNode = z.object({

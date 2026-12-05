@@ -194,3 +194,21 @@ fn long_logs_are_cut() {
     let long = trim_logs(vec![log("stdout", &"x".repeat(5000))]);
     assert_eq!(long[0].text.chars().count(), 2001);
 }
+
+#[test]
+fn a_code_node_names_the_language_of_its_code() {
+    for language in ["javascript", "typescript"] {
+        let mut graph = serde_json::to_value(code_graph(0, false)).unwrap();
+        graph["nodes"][1]["config"]["language"] = json!(language);
+        graph["nodes"][1]["config"]["packages"] = json!(["@langchain/core@^0.3.0"]);
+        let graph: WorkflowGraph = serde_json::from_value(graph).unwrap();
+        let fake = Fake::new(vec![Ok(CodeResult {
+            output: json!({ "text": "ok" }),
+            logs: vec![],
+        })]);
+        assert_eq!(run(&graph, Some(fake)).status, "succeeded");
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].language, language);
+        assert_eq!(seen[0].packages, vec!["@langchain/core@^0.3.0".to_string()]);
+    }
+}
