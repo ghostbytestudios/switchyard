@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Background,
@@ -19,6 +19,7 @@ import { useRun } from '@/lib/use-run';
 import {
   connectionProblem,
   defaultNode,
+  duplicateNodes,
   edgeFromConnection,
   graphProblems,
   isEntry,
@@ -39,10 +40,10 @@ import {
 } from '@/lib/graph-edit';
 import { ChaosStrip, type ChaosForm } from './ChaosStrip';
 import { nodeTypes } from './FlowNode';
+import { NODE_DRAG_TYPE, NodePalette } from './NodePalette';
 import { NodeSettings } from './NodeSettings';
 import { RunPanel, type PanelTab } from './RunPanel';
 import { TimelineLane } from './TimelineLane';
-import { NodeIcon } from '../icons';
 
 type Props = {
   workflowId: string;
@@ -61,7 +62,14 @@ type Props = {
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
 
-const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'model_router', 'foreach', 'loop', 'subworkflow', 'approval', 'output', 'note'];
+const HISTORY_LIMIT = 100;
+
+type Clip = { nodes: EditorNode[]; edges: EditorEdge[] };
+
+function inField(target: EventTarget | null): boolean {
+  const el = target instanceof HTMLElement ? target : null;
+  return Boolean(el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)));
+}
 const deleteKeys = ['Backspace', 'Delete'];
 
 function freeSpot(nodes: EditorNode[], start: { x: number; y: number }) {
@@ -101,6 +109,11 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   const [saved, setSaved] = useState(() => JSON.stringify(toGraph(toFlowNodes(graph), toFlowEdges(graph), graph.state)));
   const [version, setVersion] = useState(initialVersion);
   const [saving, setSaving] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(() => canEdit && graph.nodes.length <= 1);
+  const [paletteFocus, setPaletteFocus] = useState(false);
+  const [past, setPast] = useState<{ stack: string[]; index: number }>(() => ({ stack: [saved], index: 0 }));
+  const clipboard = useRef<Clip | null>(null);
+  const showPalette = canEdit && paletteOpen;
 
   const current = useMemo(() => toGraph(layout, links, graph.state), [layout, links, graph.state]);
   const currentJson = useMemo(() => JSON.stringify(current), [current]);
@@ -176,13 +189,23 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   const onNodesChange = useCallback((changes: NodeChangeset<EditorNode>) => setLayout((cur) => changes.applyTo(cur)), []);
   const onEdgesChange = useCallback((changes: EdgeChangeset<EditorEdge>) => setLinks((cur) => changes.applyTo(cur)), []);
 
+  const checkpoint = useCallback(() => {
+    setPast((cur) => {
+      if (cur.stack[cur.index] === currentJson) return cur;
+      const stack = [...cur.stack.slice(0, cur.index + 1), currentJson].slice(-HISTORY_LIMIT);
+      return { stack, index: stack.length - 1 };
+    });
+  }, [currentJson]);
+
   const onConnect = useCallback(
-    (conn: Connection) =>
+    (conn: Connection) => {
+      checkpoint();
       setLinks((cur) => {
         const edge = edgeFromConnection(conn, layout, cur);
         return edge ? [...cur, edge] : cur;
-      }),
-    [layout],
+      });
+    },
+    [layout, checkpoint],
   );
 
   const isValidConnection = useCallback(
@@ -198,15 +221,77 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
     [layout, links],
   );
 
-  function addNode(type: NodeType) {
+  function addNode(type: NodeType, at?: { x: number; y: number }) {
+    if (isEntry(type) && hasEntry) return setNotice('The workflow already has a start node. Delete it to add a different one.');
     const rect = canvasRef.current?.getBoundingClientRect();
     const center = rect ? flow.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }) : { x: 0, y: 0 };
-    const pos = freeSpot(layout, { x: Math.round(center.x - 100), y: Math.round(center.y - 28) });
+    const pos = at ?? freeSpot(layout, { x: Math.round(center.x - 100), y: Math.round(center.y - 28) });
+    checkpoint();
     const node = defaultNode(type, nextNodeId(type, layout), pos, tools);
     setLayout((cur) => [...cur.map((n) => (n.selected ? { ...n, selected: false } : n)), { ...toFlowNode(node), selected: true }]);
     setLinks((cur) => cur.map((e) => (e.selected ? { ...e, selected: false } : e)));
     setTab('Node settings');
   }
+
+  function addFromPalette(type: NodeType) {
+    addNode(type);
+    if (window.matchMedia('(max-width: 768px)').matches) setPaletteOpen(false);
+  }
+
+  function onDragOver(e: DragEvent<HTMLDivElement>) {
+    if (!canEdit || !e.dataTransfer.types.includes(NODE_DRAG_TYPE)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function onDrop(e: DragEvent<HTMLDivElement>) {
+    const type = e.dataTransfer.getData(NODE_DRAG_TYPE) as NodeType;
+    if (!canEdit || !(type in kindLabel)) return;
+    e.preventDefault();
+    const point = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    addNode(type, { x: Math.round(point.x - 100), y: Math.round(point.y - 28) });
+  }
+
+  function insertCopy(source: EditorNode[], sourceEdges: EditorEdge[], offset: { x: number; y: number }) {
+    const copy = duplicateNodes(source, sourceEdges, layout, offset);
+    if (copy.skipped > 0) setNotice('A workflow has one start node. The copy does not include the start node.');
+    if (copy.nodes.length === 0) return;
+    checkpoint();
+    setLayout((cur) => [...cur.map((n) => (n.selected ? { ...n, selected: false } : n)), ...copy.nodes]);
+    setLinks((cur) => [...cur.map((e) => (e.selected ? { ...e, selected: false } : e)), ...copy.edges]);
+  }
+
+  function duplicateSelection() {
+    if (canEdit && selected.length > 0) insertCopy(selected, links, { x: 40, y: 40 });
+  }
+
+  function copySelection() {
+    if (selected.length === 0) return;
+    const ids = new Set(selected.map((n) => n.id));
+    clipboard.current = { nodes: selected, edges: links.filter((e) => ids.has(e.source) && ids.has(e.target)) };
+    setNotice(selected.length === 1 ? 'Copied 1 node.' : `Copied ${selected.length} nodes.`);
+  }
+
+  function pasteClipboard() {
+    const clip = clipboard.current;
+    if (!canEdit || !clip) return;
+    insertCopy(clip.nodes, clip.edges, { x: 40, y: 40 });
+    clipboard.current = { ...clip, nodes: clip.nodes.map((n) => ({ ...n, position: { x: n.position.x + 40, y: n.position.y + 40 } }) as EditorNode) };
+  }
+
+  function travel(step: -1 | 1) {
+    const pending = past.stack[past.index] !== currentJson;
+    const stack = pending ? [...past.stack.slice(0, past.index + 1), currentJson] : past.stack;
+    const index = (pending ? stack.length - 1 : past.index) + step;
+    if (index < 0 || index >= stack.length) return;
+    const g = JSON.parse(stack[index]!) as WorkflowGraph;
+    setPast({ stack, index });
+    setLayout(toFlowNodes(g));
+    setLinks(toFlowEdges(g));
+  }
+
+  const canUndo = past.index > 0 || past.stack[past.index] !== currentJson;
+  const canRedo = past.index < past.stack.length - 1 && past.stack[past.index] === currentJson;
 
   function updateNode(next: WorkflowNode) {
     const before = layout.find((n) => n.id === next.id)?.data.node;
@@ -238,15 +323,44 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   }, [canEdit, dirty, saving, problems.length, workflowId, current, currentJson, router]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        void save();
-      }
-    };
+    if (past.stack[past.index] === currentJson) return;
+    const timer = setTimeout(checkpoint, 350);
+    return () => clearTimeout(timer);
+  }, [currentJson, past, checkpoint]);
+
+  const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
+  const onShortcut = (e: KeyboardEvent) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    if (key === 's') {
+      e.preventDefault();
+      void save();
+      return;
+    }
+    if (!canEdit || inField(e.target)) return;
+    if (key === 'z' || key === 'y') {
+      e.preventDefault();
+      travel(key === 'y' || e.shiftKey ? 1 : -1);
+    } else if (key === 'd') {
+      e.preventDefault();
+      duplicateSelection();
+    } else if (key === 'c' && !window.getSelection()?.toString()) {
+      copySelection();
+    } else if (key === 'v' && clipboard.current) {
+      e.preventDefault();
+      pasteClipboard();
+    }
+  };
+
+  useEffect(() => {
+    shortcuts.current = onShortcut;
+  });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => shortcuts.current(e);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [save]);
+  }, []);
 
   async function run() {
     setError(undefined);
@@ -265,6 +379,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
     const body = await res.json();
     if (!res.ok) return setError(body.error);
     setRunId(body.id);
+    setPaletteOpen(false);
     setTab('Output');
   }
 
@@ -295,7 +410,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
       {selected.length > 1
         ? `${selected.length} nodes are selected. Select one node to change its settings.`
         : canEdit
-          ? 'Select a node to change its settings. Drag from an output dot to an input dot to connect two nodes. Select a node or a connection and press Delete to remove it.'
+          ? 'Select a node to change its settings. Use Add node to put a new node on the canvas. Drag from an output dot to an input dot to connect two nodes. Select a node or a connection and press Delete to remove it.'
           : 'Select a node to see its settings.'}
     </p>
   );
@@ -305,24 +420,27 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
       <main className="builder-main">
         <div className="toolbar">
           {canEdit && (
-            <div role="toolbar" aria-label="Add a node" className="add-bar">
-              <span className="muted" style={{ fontSize: 13, marginRight: 4 }}>Add</span>
-              {addable.filter((type) => external || type !== 'http').map((type) => {
-                const blocked = isEntry(type) && hasEntry;
-                return (
-                  <button
-                    key={type}
-                    type="button"
-                    className="btn btn-sm add-btn"
-                    disabled={blocked}
-                    title={blocked ? 'The workflow already has a start node. Delete it to add a different one.' : `Add a ${kindLabel[type].toLowerCase()} node`}
-                    onClick={() => addNode(type)}
-                  >
-                    <NodeIcon type={type} size={14} />
-                    {kindLabel[type]}
-                  </button>
-                );
-              })}
+            <div role="toolbar" aria-label="Edit the workflow" className="edit-bar">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                aria-expanded={showPalette}
+                onClick={() => {
+                  setPaletteFocus(true);
+                  setPaletteOpen((open) => !open);
+                }}
+              >
+                <span aria-hidden="true">+</span> Add node
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => travel(-1)} disabled={!canUndo} title="Undo (Ctrl+Z)">
+                Undo
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => travel(1)} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">
+                Redo
+              </button>
+              <button type="button" className="btn btn-sm" onClick={duplicateSelection} disabled={selected.length === 0} title="Duplicate the selected nodes (Ctrl+D)">
+                Duplicate
+              </button>
             </div>
           )}
           <div className="toolbar-end">
@@ -372,7 +490,24 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
         )}
 
         <div className="canvas-wrap">
-          <div ref={canvasRef} className="canvas" style={{ border: 0, borderRadius: 0 }} aria-label="Workflow graph" role="region">
+          {showPalette && (
+            <NodePalette
+              external={external}
+              hasEntry={hasEntry}
+              focusSearch={paletteFocus}
+              onAdd={addFromPalette}
+              onClose={() => setPaletteOpen(false)}
+            />
+          )}
+          <div
+            ref={canvasRef}
+            className="canvas"
+            style={{ border: 0, borderRadius: 0 }}
+            aria-label="Workflow graph"
+            role="region"
+            onDragOver={onDragOver}
+            onDrop={onDrop}
+          >
             <ReactFlow
               nodes={nodes}
               edges={edges}
@@ -401,9 +536,11 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
               </p>
             )}
           </div>
-          <div className="lane-slot">
-            <TimelineLane nodes={executable} positions={positions} view={view} />
-          </div>
+          {!showPalette && (
+            <div className="lane-slot">
+              <TimelineLane nodes={executable} positions={positions} view={view} />
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
