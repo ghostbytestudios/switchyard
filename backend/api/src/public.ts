@@ -7,6 +7,9 @@ import { cancelRun, decideApproval, listRunEvents, listRuns, startRun } from './
 import { listWorkflows } from './workflows';
 
 export const API_VERSION = 'v1';
+export const WAIT_DEFAULT_MAX_SECONDS = 20;
+export const WAIT_HARD_MAX_SECONDS = 300;
+const WAIT_POLL_MS = 250;
 const EVENT_PAGE_MAX = 500;
 
 export type PublicApproval = { nodeId: string; name: string; message: string };
@@ -39,6 +42,10 @@ const startBody = z.object({
   seed: z.number().int().optional(),
 });
 
+const waitBody = z.object({
+  wait: z.number({ error: 'wait must be a number of seconds.' }).min(0, 'wait cannot be less than 0.').max(WAIT_HARD_MAX_SECONDS, `wait cannot be more than ${WAIT_HARD_MAX_SECONDS}.`).optional(),
+});
+
 const approvalBody = z.object({
   nodeId: z.string().min(1, 'nodeId is necessary.'),
   decision: z.enum(['approved', 'rejected'], { error: 'decision must be "approved" or "rejected".' }),
@@ -47,6 +54,11 @@ const approvalBody = z.object({
 
 function requireId(id: string, what: string) {
   if (!isUuid(id)) throw new ApiError(404, `${what} not found.`);
+}
+
+export function waitSeconds(requested: number | undefined, maxSeconds: number): number {
+  if (requested === undefined || !Number.isFinite(requested) || requested <= 0) return 0;
+  return Math.min(requested, Math.max(0, Math.min(maxSeconds, WAIT_HARD_MAX_SECONDS)));
 }
 
 export async function listPublicWorkflows(ctx: Ctx): Promise<PublicWorkflow[]> {
@@ -102,6 +114,16 @@ export async function getPublicRun(ctx: Ctx, runId: string): Promise<PublicRun> 
   });
 }
 
+export async function waitForPublicRun(ctx: Ctx, runId: string, seconds: number, signal?: AbortSignal): Promise<PublicRun> {
+  const deadline = Date.now() + seconds * 1000;
+  let run = await getPublicRun(ctx, runId);
+  while (runIsActive(run.status) && Date.now() < deadline && !signal?.aborted) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now()))));
+    run = await getPublicRun(ctx, runId);
+  }
+  return run;
+}
+
 export async function startPublicRun(ctx: Ctx, workflowId: string, body: unknown): Promise<PublicRun> {
   requireId(workflowId, 'Workflow');
   const parsed = startBody.safeParse(body ?? {});
@@ -110,6 +132,20 @@ export async function startPublicRun(ctx: Ctx, workflowId: string, body: unknown
   const record = typeof input === 'string' ? { text: input } : { ...input, text: typeof input.text === 'string' ? input.text : '' };
   const started = await startRun(ctx, workflowId, { input: record, seed });
   return getPublicRun(ctx, started.id);
+}
+
+export async function startPublicRunAndWait(
+  ctx: Ctx,
+  workflowId: string,
+  body: unknown,
+  maxSeconds: number,
+  signal?: AbortSignal,
+): Promise<PublicRun> {
+  const parsed = waitBody.safeParse(body ?? {});
+  if (!parsed.success) throw new ApiError(400, `Invalid run request: ${parsed.error.issues[0]?.message}`);
+  const run = await startPublicRun(ctx, workflowId, body);
+  const seconds = waitSeconds(parsed.data.wait, maxSeconds);
+  return seconds > 0 ? waitForPublicRun(ctx, run.id, seconds, signal) : run;
 }
 
 export async function listPublicRuns(ctx: Ctx, workflowId: string, limit = 20): Promise<PublicRunSummary[]> {

@@ -14,6 +14,9 @@ import {
   provisionUser,
   sessionFor,
   startPublicRun,
+  startPublicRunAndWait,
+  waitForPublicRun,
+  waitSeconds,
   type Ctx,
 } from '@switchyard/api';
 import { createDb, schema, withTenant } from '@switchyard/db';
@@ -112,6 +115,58 @@ suite('the public API against Postgres', () => {
       expect(second.done).toBe(false);
       await setRun(api, run.id, { status: 'succeeded', finishedAt: new Date() });
       expect((await listPublicRunEvents(api, run.id, second.next, 2)).done).toBe(true);
+    });
+  });
+
+  describe('wait for the result', () => {
+    it('limits the wait time to the maximum of the installation', () => {
+      expect(waitSeconds(undefined, 20)).toBe(0);
+      expect(waitSeconds(0, 20)).toBe(0);
+      expect(waitSeconds(5, 20)).toBe(5);
+      expect(waitSeconds(60, 20)).toBe(20);
+      expect(waitSeconds(60, 0)).toBe(0);
+      expect(waitSeconds(600, 900)).toBe(300);
+    });
+
+    it('returns the run in its current state when the wait time ends', async () => {
+      const started = Date.now();
+      const run = await startPublicRunAndWait(api, workflowId, { wait: 0.6 }, 20);
+      expect(run.status).toBe('queued');
+      expect(Date.now() - started).toBeGreaterThanOrEqual(500);
+      expect(Date.now() - started).toBeLessThan(5000);
+    });
+
+    it('refuses a wait time that is not correct, and does not start a run then', async () => {
+      const before = (await listPublicRuns(api, workflowId, 100)).length;
+      await expect(startPublicRunAndWait(api, workflowId, { wait: -1 }, 20)).rejects.toMatchObject({ status: 400 });
+      await expect(startPublicRunAndWait(api, workflowId, { wait: 301 }, 20)).rejects.toMatchObject({ status: 400 });
+      await expect(startPublicRunAndWait(api, workflowId, { wait: 'long' }, 20)).rejects.toMatchObject({ status: 400 });
+      expect((await listPublicRuns(api, workflowId, 100)).length).toBe(before);
+    });
+
+    it('does not wait when the installation sets the maximum to 0', async () => {
+      const started = Date.now();
+      expect((await startPublicRunAndWait(api, workflowId, { wait: 30 }, 0)).status).toBe('queued');
+      expect(Date.now() - started).toBeLessThan(3000);
+    });
+
+    it('returns the output as soon as the run ends', async () => {
+      const run = await startPublicRun(api, workflowId, {});
+      const started = Date.now();
+      setTimeout(() => void setRun(api, run.id, { status: 'succeeded', output: { text: 'Done' }, tokens: 12, finishedAt: new Date() }), 300);
+      const done = await waitForPublicRun(api, run.id, 10);
+      expect(done).toMatchObject({ status: 'succeeded', output: { text: 'Done' }, tokens: 12 });
+      expect(done.finishedAt).toBeTruthy();
+      expect(Date.now() - started).toBeLessThan(5000);
+    });
+
+    it('stops the wait when the caller closes the connection', async () => {
+      const run = await startPublicRun(api, workflowId, {});
+      const controller = new AbortController();
+      const started = Date.now();
+      setTimeout(() => controller.abort(), 200);
+      expect((await waitForPublicRun(api, run.id, 10, controller.signal)).status).toBe('queued');
+      expect(Date.now() - started).toBeLessThan(5000);
     });
   });
 

@@ -138,3 +138,47 @@ test('other software starts a run with an API key, answers the approval and read
   await expect(page.getByText('No API keys yet.')).toBeVisible();
   expect((await request.get('/api/v1/workflows', { headers })).status()).toBe(401);
 });
+
+const directWorkflow = (name: string) => ({
+  format: 'switchyard.workflow/v1',
+  name,
+  sampleInput: { text: 'sample' },
+  graph: {
+    state: {},
+    nodes: [
+      { type: 'trigger', id: 'start', name: 'Start', position: at(0), config: { kind: 'webhook' } },
+      { type: 'output', id: 'done', name: 'Done', position: at(120), config: { template: 'Echo: {{ $input.text }}' } },
+    ],
+    edges: [{ id: 'e1', source: 'start', target: 'done' }],
+  },
+});
+
+test('one request starts a run and returns the output', async ({ page, request }) => {
+  await signUp(page);
+  await importWorkflow(page, directWorkflow(`Wait ${Date.now()}`));
+  await page.goto('/workflows');
+  await importWorkflow(page, approvalWorkflow(`Wait approval ${Date.now()}`));
+  const key = await makeKey(page, 'Wait test');
+  const headers = { authorization: `Bearer ${key}` };
+  const { workflows } = (await (await request.get('/api/v1/workflows', { headers })).json()) as { workflows: { id: string; name: string }[] };
+  const direct = workflows.find((item) => /^Wait \d/.test(item.name))!.id;
+  const approval = workflows.find((item) => item.name.startsWith('Wait approval'))!.id;
+
+  const done = await request.post(`/api/v1/workflows/${direct}/runs`, { headers, data: { input: { text: 'hello' }, wait: 15 } });
+  expect(done.status()).toBe(200);
+  const run = (await done.json()) as { id: string; status: string; output: unknown; finishedAt: string | null };
+  expect(run.status).toBe('succeeded');
+  expect(JSON.stringify(run.output)).toContain('Echo: hello');
+  expect(run.finishedAt).toBeTruthy();
+
+  const again = await request.get(`/api/v1/runs/${run.id}?wait=15`, { headers });
+  expect(await again.json()).toMatchObject({ id: run.id, status: 'succeeded' });
+
+  const stopped = await request.post(`/api/v1/workflows/${approval}/runs`, { headers, data: { input: 'Check me', wait: 15 } });
+  expect(stopped.status()).toBe(200);
+  expect(await stopped.json()).toMatchObject({ status: 'waiting', approvals: [{ nodeId: 'check' }] });
+
+  const refused = await request.post(`/api/v1/workflows/${direct}/runs`, { headers, data: { wait: 900 } });
+  expect(refused.status()).toBe(400);
+  expect((await request.get(`/api/v1/runs/${run.id}?wait=soon`, { headers })).status()).toBe(400);
+});

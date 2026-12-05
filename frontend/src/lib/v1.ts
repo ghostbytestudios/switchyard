@@ -1,6 +1,6 @@
 import 'server-only';
 import { NextResponse } from 'next/server';
-import { ApiError, ctxForApiKey, type Ctx } from '@switchyard/api';
+import { ApiError, ctxForApiKey, WAIT_DEFAULT_MAX_SECONDS, WAIT_HARD_MAX_SECONDS, type Ctx } from '@switchyard/api';
 import { getDb } from '@/lib/db';
 
 const codes: Record<number, string> = {
@@ -46,6 +46,13 @@ export async function v1Body(req: Request): Promise<unknown> {
   } catch {
     throw new ApiError(400, 'The request body must be JSON.');
   }
+}
+
+export function maxWaitSeconds(): number {
+  const raw = process.env.API_WAIT_MAX_SECONDS;
+  const value = Number(raw);
+  if (raw === undefined || raw.trim() === '' || !Number.isFinite(value) || value < 0) return WAIT_DEFAULT_MAX_SECONDS;
+  return Math.min(value, WAIT_HARD_MAX_SECONDS);
 }
 
 export function numberParam(req: Request, name: string): number | undefined {
