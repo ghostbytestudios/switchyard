@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { Switchyard, SwitchyardError } from '../../sdk/typescript/src/index';
 
 async function signUp(page: Page) {
   await page.goto('/login?mode=signup');
@@ -181,4 +182,33 @@ test('one request starts a run and returns the output', async ({ page, request }
   const refused = await request.post(`/api/v1/workflows/${direct}/runs`, { headers, data: { wait: 900 } });
   expect(refused.status()).toBe(400);
   expect((await request.get(`/api/v1/runs/${run.id}?wait=soon`, { headers })).status()).toBe(400);
+});
+
+test('the TypeScript client runs a workflow, answers an approval and streams the events', async ({ page, baseURL }) => {
+  await signUp(page);
+  await importWorkflow(page, approvalWorkflow(`Client ${Date.now()}`));
+  const key = await makeKey(page, 'TypeScript client');
+  const client = new Switchyard({ baseUrl: baseURL!, apiKey: key, pollSeconds: 5 });
+
+  const [workflow] = await client.listWorkflows();
+  const waiting = await client.run(workflow!.id, 'From the client', { timeoutMs: 30_000 });
+  expect(waiting.status).toBe('waiting');
+  expect(waiting.approvals).toEqual([{ nodeId: 'check', name: 'Check the request', message: 'Is this request correct?' }]);
+
+  await client.approve(waiting.id, 'check', 'Good');
+  const types: string[] = [];
+  for await (const event of client.streamEvents(waiting.id)) types.push(event.type);
+  expect(types[0]).toBe('run.started');
+  expect(types.at(-1)).toBe('run.completed');
+  expect(types).toContain('node.waiting');
+
+  const done = await client.waitForRun(waiting.id, { timeoutMs: 30_000 });
+  expect(done.status).toBe('succeeded');
+  expect(JSON.stringify(done.output)).toContain('Approved: From the client');
+  expect((await client.listRuns(workflow!.id)).map((item) => item.id)).toEqual([waiting.id]);
+
+  const error = await client.cancelRun(waiting.id).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(SwitchyardError);
+  expect(error).toMatchObject({ status: 409, code: 'conflict' });
+  await expect(new Switchyard({ baseUrl: baseURL!, apiKey: 'sy_wrong' }).listWorkflows()).rejects.toMatchObject({ status: 401, code: 'unauthorized' });
 });
