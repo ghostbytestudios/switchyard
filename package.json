@@ -22,7 +22,8 @@
     "user": "npm run user --workspace @switchyard/api --",
     "keys:generate": "npm run generate --workspace @switchyard/keyvault",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && npm run test:python",
+    "test:python": "python3 -m unittest discover -s sdk/python/tests -t sdk/python",
     "e2e": "npm run e2e --workspace @switchyard/e2e",
     "build": "npm run build --workspace @switchyard/frontend",
     "build:tools": "node infra/selfhost/build-tools.mjs"

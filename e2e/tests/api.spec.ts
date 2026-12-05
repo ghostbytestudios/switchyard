@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { Switchyard, SwitchyardError } from '../../sdk/typescript/src/index';
 
@@ -211,4 +214,47 @@ test('the TypeScript client runs a workflow, answers an approval and streams the
   expect(error).toBeInstanceOf(SwitchyardError);
   expect(error).toMatchObject({ status: 409, code: 'conflict' });
   await expect(new Switchyard({ baseUrl: baseURL!, apiKey: 'sy_wrong' }).listWorkflows()).rejects.toMatchObject({ status: 401, code: 'unauthorized' });
+});
+
+const pythonScript = `
+import json, os
+from switchyard_client import Switchyard, SwitchyardError
+
+client = Switchyard(os.environ["SWITCHYARD_URL"], os.environ["SWITCHYARD_API_KEY"], poll_seconds=5)
+workflow = client.list_workflows()[0]
+waiting = client.run(workflow["id"], "From Python", timeout=30)
+client.approve(waiting["id"], waiting["approvals"][0]["nodeId"], "Good")
+types = [event["type"] for event in client.stream_events(waiting["id"])]
+done = client.wait_for_run(waiting["id"], timeout=30)
+try:
+    client.cancel_run(waiting["id"])
+    refused = None
+except SwitchyardError as error:
+    refused = [error.status, error.code]
+print(json.dumps({"waiting": waiting["status"], "approvals": waiting["approvals"], "types": types, "done": done, "refused": refused}))
+`;
+
+test('the Python client runs a workflow, answers an approval and streams the events', async ({ page, baseURL }) => {
+  await signUp(page);
+  await importWorkflow(page, approvalWorkflow(`Python ${Date.now()}`));
+  const key = await makeKey(page, 'Python client');
+
+  const { stdout } = await promisify(execFile)('python3', ['-c', pythonScript], {
+    env: {
+      ...process.env,
+      PYTHONPATH: fileURLToPath(new URL('../../sdk/python', import.meta.url)),
+      PYTHONDONTWRITEBYTECODE: '1',
+      SWITCHYARD_URL: baseURL!,
+      SWITCHYARD_API_KEY: key,
+    },
+    timeout: 60_000,
+  });
+  const result = JSON.parse(stdout) as { waiting: string; approvals: unknown[]; types: string[]; done: { status: string; output: unknown }; refused: unknown };
+  expect(result.waiting).toBe('waiting');
+  expect(result.approvals).toEqual([{ nodeId: 'check', name: 'Check the request', message: 'Is this request correct?' }]);
+  expect(result.types[0]).toBe('run.started');
+  expect(result.types.at(-1)).toBe('run.completed');
+  expect(result.done.status).toBe('succeeded');
+  expect(JSON.stringify(result.done.output)).toContain('Approved: From Python');
+  expect(result.refused).toEqual([409, 'conflict']);
 });
