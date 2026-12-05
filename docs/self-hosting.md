@@ -54,17 +54,18 @@ Do this procedure on a computer with an internet connection.
 
 ## Install from the published images
 
-Each release has two images in the GitHub Container Registry and one bundle on the release page. The images are for `linux/amd64`. On a computer with a different processor type, install from the source.
+Each release has three images in the GitHub Container Registry and one bundle on the release page. The images are for `linux/amd64`. On a computer with a different processor type, install from the source.
 
 | Image | Name |
 | --- | --- |
 | Web | `ghcr.io/ghostbytestudios/switchyard-web:<version>` |
 | Worker | `ghcr.io/ghostbytestudios/switchyard-worker:<version>` |
+| Code runner | `ghcr.io/ghostbytestudios/switchyard-runner:<version>` |
 
-To use the images with the source, set the names before you run the setup script. The script gets the two images from the registry and does not build them. The registry does not have the image of the code runner. The script builds that image from the source. The bundle on the release page has all three images.
+To use the images with the source, set the names before you run the setup script. The script gets the images from the registry and does not build them:
 
 ```bash
-SWITCHYARD_WEB_IMAGE=ghcr.io/ghostbytestudios/switchyard-web:<version> SWITCHYARD_WORKER_IMAGE=ghcr.io/ghostbytestudios/switchyard-worker:<version> ./infra/selfhost/setup.sh
+SWITCHYARD_WEB_IMAGE=ghcr.io/ghostbytestudios/switchyard-web:<version> SWITCHYARD_WORKER_IMAGE=ghcr.io/ghostbytestudios/switchyard-worker:<version> SWITCHYARD_RUNNER_IMAGE=ghcr.io/ghostbytestudios/switchyard-runner:<version> ./infra/selfhost/setup.sh
 ```
 
 Then start the stack as in [Install from the source](#install-from-the-source).
