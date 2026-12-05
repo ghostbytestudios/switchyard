@@ -89,7 +89,49 @@ test('an exported file imports as a new workflow', async ({ page }) => {
   await page.getByLabel('Workflow file to import').setInputFiles({
     name: 'other.json',
     mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify({ name: 'n8n', nodes: [], connections: {} })),
+    buffer: Buffer.from(JSON.stringify({ name: 'Not a workflow', steps: [] })),
   });
   await expect(page.getByRole('alert').filter({ hasText: 'not a Switchyard workflow export' })).toBeVisible();
+});
+
+test('an n8n workflow imports with a report of the nodes that have no equivalent', async ({ page }) => {
+  const name = `From n8n ${Date.now()}`;
+  const link = (node: string) => [{ node, type: 'main', index: 0 }];
+  const file = {
+    name,
+    nodes: [
+      { name: 'Chat', type: '@n8n/n8n-nodes-langchain.chatTrigger', position: [0, 0], parameters: {} },
+      { name: 'Writer', type: '@n8n/n8n-nodes-langchain.agent', position: [220, 0], parameters: { promptType: 'define', text: '={{ $json.chatInput }}', options: { systemMessage: 'Write a short reply.' } } },
+      { name: 'Model', type: '@n8n/n8n-nodes-langchain.lmChatOpenAi', position: [220, 200], parameters: { model: { value: 'gpt-4o-mini' } } },
+      { name: 'Post to Slack', type: 'n8n-nodes-base.slack', position: [440, 0], parameters: {} },
+      { name: 'Reply', type: 'n8n-nodes-base.respondToWebhook', position: [660, 0], parameters: {} },
+    ],
+    connections: {
+      Chat: { main: [link('Writer')] },
+      Writer: { main: [link('Post to Slack')] },
+      Model: { ai_languageModel: [[{ node: 'Writer', type: 'ai_languageModel', index: 0 }]] },
+      'Post to Slack': { main: [link('Reply')] },
+    },
+  };
+  await enterDemo(page);
+  await page.getByLabel('Workflow file to import').setInputFiles({
+    name: 'n8n.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  const dialog = page.getByRole('dialog', { name: 'Import from n8n' });
+  await expect(dialog.getByText('4 of 5 nodes have an equivalent in Switchyard.')).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'No equivalent (1)' })).toBeVisible();
+  await expect(dialog.getByText('n8n-nodes-base.slack')).toBeVisible();
+  await expect(dialog.getByText('n8n used the model "gpt-4o-mini"')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Import workflow' }).click();
+
+  await expect(page).toHaveURL(/\/workflows\/[0-9a-f-]+$/);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  await expect(page.getByText('Saved as v1')).toBeVisible();
+  const canvas = page.locator('.react-flow');
+  await expect(canvas.getByText('Writer', { exact: true })).toBeVisible();
+  await expect(canvas.getByText('The n8n node "Post to Slack" (n8n-nodes-base.slack) has no equivalent.')).toBeVisible();
+  await expect(canvas.getByText('This workflow came from n8n.')).toBeVisible();
+  await expect(page.locator('.react-flow__edge')).toHaveCount(2);
 });

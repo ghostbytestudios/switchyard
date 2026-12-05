@@ -112,7 +112,7 @@ textarea { padding: 8px 10px; resize: vertical; line-height: 1.5; }
 .sy-node[data-status='waiting'] { border: 1.5px solid var(--warn); }
 .sy-node[data-status='failed'] { border: 1.5px solid var(--danger); }
 .sy-node[data-status='skipped'] { background: transparent; border-style: dashed; border-color: var(--line-muted); color: var(--muted); }
-.sy-note { width: 200px; padding: 10px 12px; background: #2a2618; border: 1px solid #4a3a22; border-radius: 6px; color: #e9dcc0; font-size: 12px; }
+.sy-note { width: 200px; padding: 10px 12px; background: #2a2618; border: 1px solid #4a3a22; border-radius: 6px; color: #e9dcc0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .react-flow__handle { width: 8px; height: 8px; background: var(--line-muted); border: 0; border-radius: 50%; }
 .sy-node[data-selected], .sy-note[data-selected] { outline: 2px solid #dde2ff; outline-offset: 2px; }
 .react-flow__node:focus-visible { outline: none; }
@@ -289,6 +289,12 @@ textarea { padding: 8px 10px; resize: vertical; line-height: 1.5; }
 .modal-form { display: flex; flex-direction: column; gap: 14px; }
 .modal-form input[type='text'], .modal-form textarea { width: 100%; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.modal-wide { width: min(680px, calc(100vw - 32px)); }
+.import-report { max-height: min(46vh, 420px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-right: 4px; font-size: 13px; }
+.import-report h3 { font-size: 13px; color: var(--text-2); margin-bottom: 6px; }
+.import-report h3[data-tone='warn'] { color: var(--warn); }
+.import-report ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.import-report li { overflow-wrap: anywhere; }
 
 @media (max-width: 768px) {
   .topbar { gap: 8px 12px; padding: 10px 14px; }
