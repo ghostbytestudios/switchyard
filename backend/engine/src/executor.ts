@@ -91,7 +91,21 @@ export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+export function rustOnlyFeature(graph: WorkflowGraph): string | undefined {
+  for (const node of graph.nodes) {
+    if (node.type === 'router' && node.config.routes.some((r) => (r.conditions?.length ?? 0) > 0)) return 'a router with conditions';
+    if (node.type === 'model_router') return 'a model router node';
+    if (node.type === 'foreach') return 'a for-each node';
+    if (node.type === 'loop') return 'a loop node';
+    if (node.type === 'subworkflow') return 'a sub-workflow node';
+  }
+  if (graph.edges.some((e) => e.when === 'error')) return 'an error branch';
+  return undefined;
+}
+
 export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
+  const rustOnly = rustOnlyFeature(opts.graph);
+  if (rustOnly) throw new GraphError(`The TypeScript engine cannot run ${rustOnly}. The Rust engine runs it.`);
   const sleep = opts.sleep ?? defaultSleep;
   const started = (opts.now ?? Date.now)();
   const now = () => (opts.now ?? Date.now)() - started;
@@ -317,6 +331,11 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
         const route = node.config.routes.find((r) => r.equals === value)?.route ?? node.config.defaultRoute;
         return { kind: 'done', output: { value, route }, taken: (e) => e.route === undefined || e.route === route };
       }
+      case 'model_router':
+      case 'foreach':
+      case 'loop':
+      case 'subworkflow':
+        throw new GraphError(`The TypeScript engine cannot run a ${node.type} node. The Rust engine runs it.`);
       case 'approval': {
         const decision = opts.approvals?.[node.id];
         const current = snap.revisions[node.id] ?? 0;

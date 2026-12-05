@@ -1,5 +1,5 @@
 import { notFound, redirect } from 'next/navigation';
-import { ApiError, getWorkflow, listConnections, listProviderKeys, listWorkspaceTools, workspaceExternal } from '@switchyard/api';
+import { ApiError, getWorkflow, listConnections, listProviderKeys, listWorkflows, listWorkspaceTools, workspaceExternal } from '@switchyard/api';
 import { AppShell } from '@/components/AppShell';
 import { Builder } from '@/components/builder/Builder';
 import { getCtx, tryGetSession } from '@/lib/server';
@@ -17,6 +17,7 @@ export default async function WorkflowPage({ params }: { params: Promise<{ id: s
   });
   const models = (await listProviderKeys(ctx)).map((k) => ({ id: k.id, label: k.label, provider: k.provider, model: k.model }));
   const connections = (await listConnections(ctx)).map((c) => ({ id: c.id, name: c.name, host: c.host }));
+  const workflows = (await listWorkflows(ctx)).filter((w) => w.id !== id).map((w) => ({ id: w.id, name: w.name }));
   const external = await workspaceExternal(ctx);
   const tools = (await listWorkspaceTools(ctx)).map(({ name, description }) => ({ name, description }));
   const role = session.active.role;
@@ -40,6 +41,7 @@ export default async function WorkflowPage({ params }: { params: Promise<{ id: s
         tools={tools}
         models={models}
         connections={connections}
+        workflows={workflows}
         external={external}
         sampleInput={data.workflow.sampleInput}
         latestRunId={data.recentRuns[0]?.id ?? null}

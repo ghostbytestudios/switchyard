@@ -1,7 +1,7 @@
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
 use switchyard_engine::executor::Tokens;
-use switchyard_engine::{NodeRecord, RunSnapshot};
+use switchyard_engine::{LoopState, NodeRecord, RunSnapshot};
 
 pub fn to_json(snap: &RunSnapshot) -> Value {
     let mut nodes = Map::new();
@@ -24,7 +24,22 @@ pub fn to_json(snap: &RunSnapshot) -> Value {
     for (id, val) in &snap.revisions {
         revisions.insert(id.clone(), json!(val));
     }
+    let mut loops = Map::new();
+    for (id, state) in &snap.loops {
+        loops.insert(
+            id.clone(),
+            json!({
+                "index": state.index,
+                "items": state.items,
+                "results": state.results,
+                "finished": state.finished,
+                "stopped": state.stopped,
+            }),
+        );
+    }
     json!({
+        "loops": Value::Object(loops),
+        "extraSteps": snap.extra_steps,
         "nodes": Value::Object(nodes),
         "edges": Value::Object(edges),
         "state": Value::Object(snap.state.clone()),
@@ -87,7 +102,37 @@ pub fn from_json(value: &Value) -> Option<RunSnapshot> {
             .and_then(Value::as_i64)
             .unwrap_or(0),
     };
+    let mut loops = IndexMap::new();
+    if let Some(map) = obj.get("loops").and_then(Value::as_object) {
+        for (id, state) in map {
+            let list = |key: &str| {
+                state
+                    .get(key)
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            loops.insert(
+                id.clone(),
+                LoopState {
+                    index: state.get("index").and_then(Value::as_i64).unwrap_or(0),
+                    items: list("items"),
+                    results: list("results"),
+                    finished: state
+                        .get("finished")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    stopped: state
+                        .get("stopped")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                },
+            );
+        }
+    }
     Some(RunSnapshot {
+        loops,
+        extra_steps: obj.get("extraSteps").and_then(Value::as_i64).unwrap_or(0),
         nodes,
         edges,
         state,
@@ -95,4 +140,37 @@ pub fn from_json(value: &Value) -> Option<RunSnapshot> {
         steps: obj.get("steps").and_then(Value::as_i64).unwrap_or(0),
         revisions,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_snapshot_keeps_the_state_of_a_loop() {
+        let value = json!({
+            "nodes": { "each": { "status": "done", "output": { "index": 1 }, "attempts": 1, "error": null } },
+            "edges": { "e1": "taken" },
+            "state": {},
+            "tokens": { "input": 3, "output": 4 },
+            "steps": 9,
+            "revisions": {},
+            "loops": { "each": { "index": 1, "items": ["a", "b", "c"], "results": ["A"], "finished": false, "stopped": null } },
+            "extraSteps": 6,
+        });
+        let snap = from_json(&value).unwrap();
+        assert_eq!(snap.loops["each"].index, 1);
+        assert_eq!(snap.loops["each"].items.len(), 3);
+        assert_eq!(snap.extra_steps, 6);
+        let again = to_json(&snap);
+        assert_eq!(again["loops"], value["loops"]);
+        assert_eq!(again["extraSteps"], json!(6));
+    }
+
+    #[test]
+    fn an_old_snapshot_has_no_loops() {
+        let snap = from_json(&json!({ "nodes": {}, "edges": {}, "state": {} })).unwrap();
+        assert!(snap.loops.is_empty());
+        assert_eq!(snap.extra_steps, 0);
+    }
 }

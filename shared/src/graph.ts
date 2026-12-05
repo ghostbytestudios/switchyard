@@ -1,4 +1,4 @@
-import type { WorkflowEdge, WorkflowGraph } from './workflow';
+import type { NodeType, WorkflowEdge, WorkflowGraph } from './workflow';
 
 export class GraphError extends Error {
   constructor(message: string) {
@@ -9,6 +9,20 @@ export class GraphError extends Error {
 
 export function isLoopEdge(edge: WorkflowEdge): boolean {
   return edge.loop === true;
+}
+
+export function isErrorEdge(edge: Pick<WorkflowEdge, 'when'>): boolean {
+  return edge.when === 'error';
+}
+
+const failable: NodeType[] = ['agent', 'tool', 'http', 'model_router', 'subworkflow'];
+
+export function canFail(type: NodeType): boolean {
+  return failable.includes(type);
+}
+
+export function isLoopType(type: NodeType | undefined): boolean {
+  return type === 'foreach' || type === 'loop';
 }
 
 export function validateGraph(graph: WorkflowGraph): string[] {
@@ -22,6 +36,10 @@ export function validateGraph(graph: WorkflowGraph): string[] {
   for (const e of graph.edges) {
     if (!ids.has(e.source) || !ids.has(e.target)) throw new GraphError(`Edge ${e.id} points at a missing node.`);
     if (e.target === entries[0]!.id) throw new GraphError(`Edge ${e.id} points into the ${entries[0]!.type} node.`);
+    if (isErrorEdge(e)) {
+      if (!canFail(typeOf.get(e.source)!)) throw new GraphError(`Edge ${e.id} is an error branch, but its source node has no error output.`);
+      if (isLoopEdge(e)) throw new GraphError(`Edge ${e.id} is an error branch. An error branch cannot be a loop edge.`);
+    }
   }
 
   const forward = graph.edges.filter((e) => !isLoopEdge(e));
@@ -40,7 +58,9 @@ export function validateGraph(graph: WorkflowGraph): string[] {
       if (left === 0) queue.push(e.target);
     }
   }
-  if (order.length !== ids.size) throw new GraphError('The workflow has a cycle. Use a loop edge from an approval node instead.');
+  if (order.length !== ids.size) {
+    throw new GraphError('The workflow has a cycle. Use a for-each node, a loop node or the rejected output of an approval node to go back.');
+  }
 
   const reaches = (from: string, to: string): boolean => {
     const seen = new Set<string>();
@@ -55,8 +75,46 @@ export function validateGraph(graph: WorkflowGraph): string[] {
     return false;
   };
 
-  for (const e of graph.edges) {
-    if (!isLoopEdge(e)) continue;
+  const nameOf = new Map(nodes.map((n) => [n.id, n.name]));
+  const loopEdges = graph.edges.filter(isLoopEdge);
+
+  for (const loop of nodes) {
+    if (!isLoopType(loop.type)) continue;
+    const out = forward.filter((e) => e.source === loop.id);
+    for (const e of out) {
+      if (e.route !== 'each' && e.route !== 'done') {
+        throw new GraphError(`Edge ${e.id} must start at the each output or the done output of "${loop.name}".`);
+      }
+    }
+    const first = out.filter((e) => e.route === 'each').map((e) => e.target);
+    if (first.length === 0) throw new GraphError(`"${loop.name}" needs a connection from its each output to the first node of its body.`);
+    const body = new Set<string>();
+    const stack = [...first];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (body.has(id)) continue;
+      body.add(id);
+      for (const e of forward) if (e.source === id) stack.push(e.target);
+    }
+    for (const id of body) {
+      if (typeOf.get(id) === 'approval') throw new GraphError(`The approval node "${nameOf.get(id)}" cannot be in the body of "${loop.name}".`);
+    }
+    const back = loopEdges.filter((e) => e.target === loop.id && typeOf.get(e.source) !== 'approval');
+    if (back.length !== 1) throw new GraphError(`"${loop.name}" needs one loop edge from the last node of its body back to "${loop.name}".`);
+    if (!body.has(back[0]!.source)) throw new GraphError(`Loop edge ${back[0]!.id} must start at a node in the body of "${loop.name}".`);
+    for (const e of forward) {
+      if (!body.has(e.target)) continue;
+      if (e.source === loop.id && e.route === 'done') {
+        throw new GraphError(`The done output of "${loop.name}" connects to "${nameOf.get(e.target)}", but that node is in the body of "${loop.name}".`);
+      }
+      if (e.source !== loop.id && !body.has(e.source)) {
+        throw new GraphError(`Edge ${e.id} goes into the body of "${loop.name}" from outside. Connect it to "${loop.name}" instead.`);
+      }
+    }
+  }
+
+  for (const e of loopEdges) {
+    if (isLoopType(typeOf.get(e.target)) && typeOf.get(e.source) !== 'approval') continue;
     if (typeOf.get(e.source) !== 'approval') throw new GraphError(`Loop edge ${e.id} must start at an approval node.`);
     if (e.when !== 'rejected') throw new GraphError(`Loop edge ${e.id} must be on the rejected branch.`);
     if (e.target === e.source || !reaches(e.target, e.source)) {

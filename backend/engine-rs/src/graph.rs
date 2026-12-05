@@ -22,6 +22,10 @@ impl WorkflowNode {
             WorkflowNode::Tool { id, .. } => id,
             WorkflowNode::Http { id, .. } => id,
             WorkflowNode::Router { id, .. } => id,
+            WorkflowNode::ModelRouter { id, .. } => id,
+            WorkflowNode::Foreach { id, .. } => id,
+            WorkflowNode::Loop { id, .. } => id,
+            WorkflowNode::Subworkflow { id, .. } => id,
             WorkflowNode::Approval { id, .. } => id,
             WorkflowNode::Output { id, .. } => id,
             WorkflowNode::Note { id, .. } => id,
@@ -36,6 +40,10 @@ impl WorkflowNode {
             WorkflowNode::Tool { name, .. } => name,
             WorkflowNode::Http { name, .. } => name,
             WorkflowNode::Router { name, .. } => name,
+            WorkflowNode::ModelRouter { name, .. } => name,
+            WorkflowNode::Foreach { name, .. } => name,
+            WorkflowNode::Loop { name, .. } => name,
+            WorkflowNode::Subworkflow { name, .. } => name,
             WorkflowNode::Approval { name, .. } => name,
             WorkflowNode::Output { name, .. } => name,
             WorkflowNode::Note { name, .. } => name,
@@ -50,6 +58,10 @@ impl WorkflowNode {
             WorkflowNode::Tool { .. } => "tool",
             WorkflowNode::Http { .. } => "http",
             WorkflowNode::Router { .. } => "router",
+            WorkflowNode::ModelRouter { .. } => "model_router",
+            WorkflowNode::Foreach { .. } => "foreach",
+            WorkflowNode::Loop { .. } => "loop",
+            WorkflowNode::Subworkflow { .. } => "subworkflow",
             WorkflowNode::Approval { .. } => "approval",
             WorkflowNode::Output { .. } => "output",
             WorkflowNode::Note { .. } => "note",
@@ -59,6 +71,42 @@ impl WorkflowNode {
 
 pub fn is_loop_edge(edge: &WorkflowEdge) -> bool {
     edge.loop_ == Some(true)
+}
+
+pub fn is_error_edge(edge: &WorkflowEdge) -> bool {
+    edge.when.as_ref().map(|w| w.to_string()).as_deref() == Some("error")
+}
+
+pub fn is_loop_kind(kind: &str) -> bool {
+    kind == "foreach" || kind == "loop"
+}
+
+pub fn loop_body(forward: &[&WorkflowEdge], loop_id: &str) -> Vec<String> {
+    let mut body: Vec<String> = Vec::new();
+    let mut stack: Vec<String> = forward
+        .iter()
+        .filter(|e| e.source == loop_id && e.route.as_deref() == Some("each"))
+        .map(|e| e.target.clone())
+        .collect();
+    while let Some(id) = stack.pop() {
+        if body.contains(&id) {
+            continue;
+        }
+        body.push(id.clone());
+        for e in forward {
+            if e.source == id {
+                stack.push(e.target.clone());
+            }
+        }
+    }
+    body
+}
+
+pub fn can_fail(kind: &str) -> bool {
+    matches!(
+        kind,
+        "agent" | "tool" | "http" | "model_router" | "subworkflow"
+    )
 }
 
 pub fn validate_graph(graph: &WorkflowGraph) -> Result<Vec<String>, GraphError> {
@@ -100,6 +148,20 @@ pub fn validate_graph(graph: &WorkflowGraph) -> Result<Vec<String>, GraphError> 
                 entry.kind()
             )));
         }
+        if is_error_edge(e) {
+            if !can_fail(type_of.get(e.source.as_str()).copied().unwrap_or("")) {
+                return Err(GraphError(format!(
+                    "Edge {} is an error branch, but its source node has no error output.",
+                    e.id
+                )));
+            }
+            if is_loop_edge(e) {
+                return Err(GraphError(format!(
+                    "Edge {} is an error branch. An error branch cannot be a loop edge.",
+                    e.id
+                )));
+            }
+        }
     }
 
     let forward: Vec<&WorkflowEdge> = graph.edges.iter().filter(|e| !is_loop_edge(e)).collect();
@@ -131,7 +193,7 @@ pub fn validate_graph(graph: &WorkflowGraph) -> Result<Vec<String>, GraphError> 
     }
     if order.len() != id_set.len() {
         return Err(GraphError(
-            "The workflow has a cycle. Use a loop edge from an approval node instead.".into(),
+            "The workflow has a cycle. Use a for-each node, a loop node or the rejected output of an approval node to go back.".into(),
         ));
     }
 
@@ -159,8 +221,80 @@ pub fn validate_graph(graph: &WorkflowGraph) -> Result<Vec<String>, GraphError> 
         false
     };
 
+    let name_of: HashMap<&str, &str> = nodes.iter().map(|n| (n.id(), n.name())).collect();
+    let loop_edges: Vec<&WorkflowEdge> = graph.edges.iter().filter(|e| is_loop_edge(e)).collect();
+
+    for node in &nodes {
+        if !is_loop_kind(node.kind()) {
+            continue;
+        }
+        let (id, name) = (node.id(), node.name());
+        for e in forward.iter().filter(|e| e.source == id) {
+            let route = e.route.as_deref();
+            if route != Some("each") && route != Some("done") {
+                return Err(GraphError(format!(
+                    "Edge {} must start at the each output or the done output of \"{name}\".",
+                    e.id
+                )));
+            }
+        }
+        let body = loop_body(&forward, id);
+        if body.is_empty() {
+            return Err(GraphError(format!(
+                "\"{name}\" needs a connection from its each output to the first node of its body."
+            )));
+        }
+        for member in &body {
+            if type_of.get(member.as_str()).copied() == Some("approval") {
+                return Err(GraphError(format!(
+                    "The approval node \"{}\" cannot be in the body of \"{name}\".",
+                    name_of.get(member.as_str()).copied().unwrap_or("")
+                )));
+            }
+        }
+        let back: Vec<&&WorkflowEdge> = loop_edges
+            .iter()
+            .filter(|e| {
+                e.target == id && type_of.get(e.source.as_str()).copied() != Some("approval")
+            })
+            .collect();
+        if back.len() != 1 {
+            return Err(GraphError(format!(
+                "\"{name}\" needs one loop edge from the last node of its body back to \"{name}\"."
+            )));
+        }
+        if !body.contains(&back[0].source) {
+            return Err(GraphError(format!(
+                "Loop edge {} must start at a node in the body of \"{name}\".",
+                back[0].id
+            )));
+        }
+        for e in &forward {
+            if !body.contains(&e.target) {
+                continue;
+            }
+            if e.source == id && e.route.as_deref() == Some("done") {
+                return Err(GraphError(format!(
+                    "The done output of \"{name}\" connects to \"{}\", but that node is in the body of \"{name}\".",
+                    name_of.get(e.target.as_str()).copied().unwrap_or("")
+                )));
+            }
+            if e.source != id && !body.contains(&e.source) {
+                return Err(GraphError(format!(
+                    "Edge {} goes into the body of \"{name}\" from outside. Connect it to \"{name}\" instead.",
+                    e.id
+                )));
+            }
+        }
+    }
+
     for e in &graph.edges {
         if !is_loop_edge(e) {
+            continue;
+        }
+        if is_loop_kind(type_of.get(e.target.as_str()).copied().unwrap_or(""))
+            && type_of.get(e.source.as_str()).copied() != Some("approval")
+        {
             continue;
         }
         if type_of.get(e.source.as_str()).copied() != Some("approval") {
