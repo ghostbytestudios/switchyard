@@ -30,7 +30,7 @@ import {
   type Ctx,
 } from '@switchyard/api';
 import { supportTriage } from '@switchyard/engine';
-import type { WorkflowGraph } from '@switchyard/shared';
+import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
 import { createDb, enqueueRun, RUN_EXECUTE, schema, withTenant } from '@switchyard/db';
 
 const url = process.env.DATABASE_URL;
@@ -53,6 +53,19 @@ suite('backend against Postgres', () => {
 
   afterAll(async () => {
     await pool.end();
+  });
+
+  const approvalGraph = workflowGraph.parse({
+    state: {},
+    nodes: [
+      { type: 'trigger', id: 'start', name: 'Start', position: { x: 0, y: 0 }, config: { kind: 'webhook' } },
+      { type: 'approval', id: 'check', name: 'Check the request', position: { x: 0, y: 120 }, config: { message: 'Is this request correct?', role: 'approver', maxRevisions: 0 } },
+      { type: 'output', id: 'done', name: 'Done', position: { x: 0, y: 240 }, config: { template: 'Approved: {{ $input.text }}' } },
+    ],
+    edges: [
+      { id: 'e1', source: 'start', target: 'check' },
+      { id: 'e2', source: 'check', target: 'done' },
+    ],
   });
 
   const insertWorkflow = (ctx: Ctx, graph: WorkflowGraph) =>
@@ -186,11 +199,16 @@ suite('backend against Postgres', () => {
     });
 
     it('starts a run from a webhook with a workspace API key', async () => {
-      const { key } = await createApiKey(acme, 'test hook');
-      const run = await triggerWithApiKey(db, key, triageId, { input: { text: 'Login is broken' } });
+      const email = `hook-${Date.now()}@example.com`;
+      await provisionUser(db, { email, name: 'Hook Person' });
+      const own = ctxFor(db, await sessionFor(db, email));
+      const wf = await insertWorkflow(own, approvalGraph);
+      const { key } = await createApiKey(own, 'test hook');
+      const run = await triggerWithApiKey(db, key, wf.id, { input: { text: 'Login is broken' } });
       expect(run.id).toBeTruthy();
-      expect(await jobsFor(acme, run.id)).toHaveLength(1);
-      await expect(triggerWithApiKey(db, 'sy_wrong', triageId, { input: { text: 'x' } })).rejects.toMatchObject({ status: 401 });
+      expect(await jobsFor(own, run.id)).toHaveLength(1);
+      await expect(triggerWithApiKey(db, key, triageId, { input: { text: 'x' } })).rejects.toMatchObject({ status: 404 });
+      await expect(triggerWithApiKey(db, 'sy_wrong', wf.id, { input: { text: 'x' } })).rejects.toMatchObject({ status: 401 });
     });
   });
 

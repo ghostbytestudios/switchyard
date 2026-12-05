@@ -990,7 +990,7 @@ function ConfigFields({
   switch (node.type) {
     case 'trigger':
       return (
-        <Field label="Starts from" hint="A webhook trigger also accepts runs from POST /api/hooks/:workflowId with an API key.">
+        <Field label="Starts from" hint="Other software can also start a run with POST /api/v1/workflows/:id/runs and an API key. See the API reference at /docs/api.">
           {(id) => (
             <select id={id} value={node.config.kind} onChange={(e) => onChange({ ...node, config: { kind: e.target.value as 'manual' | 'webhook' } })}>
               <option value="manual">manual</option>

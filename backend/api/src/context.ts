@@ -6,7 +6,7 @@ export type Ctx = {
   tenantId: string;
   userId: string | null;
   role: Role;
-  via?: 'schedule' | 'webhook';
+  via?: 'schedule' | 'webhook' | 'api';
 };
 
 export class ApiError extends Error {
@@ -17,6 +17,10 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const isUuid = (value: string) => UUID.test(value);
 
 export type Action = 'read' | 'edit' | 'run' | 'approve' | 'manage';
 

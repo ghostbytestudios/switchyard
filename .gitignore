@@ -20,3 +20,5 @@ docs/adr/
 PLAN.md
 HANDOFF.md
 infra/selfhost/wheels/
+__pycache__/
+*.egg-info/
