@@ -4,6 +4,7 @@ import { GraphError, scheduleOf, templates, validateGraph } from '@switchyard/en
 import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
 import { requireExternal } from './connections';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
+import { isDemoWorkspace } from './demo';
 
 export function listTemplates() {
   return templates.map(({ slug, name, description }) => ({ slug, name, description }));
@@ -51,6 +52,7 @@ export async function createFromTemplate(ctx: Ctx, slug: string) {
   const template = templates.find((t) => t.slug === slug);
   if (!template) throw new ApiError(404, 'Template not found.');
   return tx(ctx, async (t) => {
+    if (!(await isDemoWorkspace(t, ctx))) throw new ApiError(403, 'Templates are available only in the demo workspace.');
     const [wf] = await t
       .insert(schema.workflows)
       .values({ tenantId: ctx.tenantId, name: template.name, description: template.description, sampleInput: template.sampleInput })

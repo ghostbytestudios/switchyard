@@ -40,13 +40,25 @@ async fn workflow(db: &Db, tenant: &str, name: &str) -> (String, String) {
 }
 
 async fn enqueue(db: &Db, tenant: &str, wf: &str, version: &str, input: Value) -> String {
+    let chaos = json!({"failureRate":0,"malformedRate":0,"latencyMs":[0,0]});
+    enqueue_with_chaos(db, tenant, wf, version, input, chaos).await
+}
+
+async fn enqueue_with_chaos(
+    db: &Db,
+    tenant: &str,
+    wf: &str,
+    version: &str,
+    input: Value,
+    chaos: Value,
+) -> String {
     let mut client = db.client().await.unwrap();
     let tx = begin_tenant(&mut client, tenant).await.unwrap();
     let run = tx
         .query_one(
             "insert into runs (tenant_id, workflow_id, version_id, input, seed, chaos, created_by) \
              values ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4, 4812, $5, null) returning id::text",
-            &[&tenant, &wf, &version, &input, &json!({"failureRate":0,"malformedRate":0,"latencyMs":[0,0]})],
+            &[&tenant, &wf, &version, &input, &chaos],
         )
         .await
         .unwrap();
@@ -1037,5 +1049,157 @@ async fn a_sub_workflow_node_runs_the_current_version_of_another_workflow() {
             error.as_deref(),
             Some("Greet: The workflow of this node was not found. Select a workflow again.")
         );
+    }
+}
+
+async fn run_error(db: &Db, run_id: &str) -> String {
+    let client = db.client().await.unwrap();
+    let row = client
+        .query_one(
+            "select error from runs where id = $1::text::uuid",
+            &[&run_id],
+        )
+        .await
+        .unwrap();
+    row.get::<_, Option<String>>(0).unwrap_or_default()
+}
+
+async fn workspace(db: &Db, demo: bool) -> String {
+    let client = db.client().await.unwrap();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let slug = format!("worker-test-{stamp}");
+    let row = client
+        .query_one(
+            "insert into tenants (slug, name, demo) values ($1, 'Worker test workspace', $2) returning id::text",
+            &[&slug, &demo],
+        )
+        .await
+        .unwrap();
+    row.get(0)
+}
+
+async fn delete_workspace(db: &Db, tenant: &str) {
+    let client = db.client().await.unwrap();
+    client
+        .execute("delete from tenants where id = $1::text::uuid", &[&tenant])
+        .await
+        .unwrap();
+}
+
+fn one_step_graph(step: Value) -> Value {
+    json!({
+        "nodes": [
+            { "type": "trigger", "id": "start", "name": "Start", "position": { "x": 0, "y": 0 }, "config": { "kind": "manual" } },
+            step,
+            { "type": "output", "id": "out", "name": "Out", "position": { "x": 0, "y": 200 },
+              "config": { "template": "{{ nodes.step.output }}" } }
+        ],
+        "edges": [
+            { "id": "e1", "source": "start", "target": "step" },
+            { "id": "e2", "source": "step", "target": "out" }
+        ],
+        "state": {}
+    })
+}
+
+fn agent_step(model: &str, fallbacks: Value) -> Value {
+    json!({ "type": "agent", "id": "step", "name": "Writer", "position": { "x": 0, "y": 100 },
+            "config": { "persona": "writer", "instructions": "", "prompt": "{{ $input.text }}", "tools": [],
+                        "model": model, "fallbacks": fallbacks, "retries": 0, "timeoutMs": 20000, "writeState": {} } })
+}
+
+#[tokio::test]
+async fn a_user_workspace_refuses_the_simulated_model_and_the_sample_tools() {
+    let Some(fx) = fixture().await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let tenant = workspace(&fx.db, false).await;
+    let cases = [
+        (agent_step("simulated", json!([])), "has no model"),
+        (
+            agent_step(
+                "00000000-0000-4000-8000-000000000000",
+                json!([{ "model": "simulated" }]),
+            ),
+            "has a fallback with no model",
+        ),
+        (
+            json!({ "type": "tool", "id": "step", "name": "Search", "position": { "x": 0, "y": 100 },
+                    "config": { "tool": "kb.search", "args": { "query": "login" }, "retries": 0, "timeoutMs": 5000, "writeState": {} } }),
+            "uses the tool kb.search",
+        ),
+    ];
+    for (step, expected) in cases {
+        let (wf, version) =
+            create_workflow(&fx.db, &tenant, "Demo function test", one_step_graph(step)).await;
+        let run_id = enqueue(&fx.db, &tenant, &wf, &version, json!({ "text": "Hello" })).await;
+        drain(&fx).await;
+        assert_eq!(run_status(&fx.db, &run_id).await, "failed");
+        assert!(run_error(&fx.db, &run_id).await.contains(expected));
+        let evs = events(&fx.db, &run_id).await;
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0]["type"], "run.completed");
+        assert_eq!(evs[0]["status"], "failed");
+    }
+    delete_workspace(&fx.db, &tenant).await;
+
+    let demo = workspace(&fx.db, true).await;
+    let (wf, version) = create_workflow(
+        &fx.db,
+        &demo,
+        "Demo function test",
+        one_step_graph(agent_step("simulated", json!([]))),
+    )
+    .await;
+    let run_id = enqueue(&fx.db, &demo, &wf, &version, json!({ "text": "Hello" })).await;
+    drain(&fx).await;
+    assert_eq!(run_status(&fx.db, &run_id).await, "succeeded");
+    delete_workspace(&fx.db, &demo).await;
+}
+
+#[tokio::test]
+async fn fault_injection_applies_only_in_a_demo_workspace() {
+    let Some(fx) = fixture().await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let pair = switchyard_keyvault::generate_key_pair().unwrap();
+    let host = echo_api_server();
+    let net = NetPolicy {
+        allow_private: true,
+        demo_external: true,
+    };
+    let chaos = json!({"failureRate":0.9,"malformedRate":0,"latencyMs":[0,0]});
+    let step = json!({ "type": "http", "id": "step", "name": "Call the API", "position": { "x": 0, "y": 100 },
+                       "config": { "method": "GET", "url": format!("http://{host}/items"), "headers": {}, "body": "",
+                                   "retries": 0, "timeoutMs": 5000, "writeState": {} } });
+    for (demo, expected) in [(false, "succeeded"), (true, "failed")] {
+        let tenant = workspace(&fx.db, demo).await;
+        let (wf, version) = create_workflow(
+            &fx.db,
+            &tenant,
+            "Fault injection test",
+            one_step_graph(step.clone()),
+        )
+        .await;
+        let run_id = enqueue_with_chaos(
+            &fx.db,
+            &tenant,
+            &wf,
+            &version,
+            json!({ "text": "Hello" }),
+            chaos.clone(),
+        )
+        .await;
+        run_claimed(&fx, &pair.private_key, net).await;
+        assert_eq!(run_status(&fx.db, &run_id).await, expected);
+        if demo {
+            assert!(run_error(&fx.db, &run_id).await.contains("429 (simulated)"));
+        }
+        delete_workspace(&fx.db, &tenant).await;
     }
 }

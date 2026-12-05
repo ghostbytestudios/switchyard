@@ -1,7 +1,10 @@
 import { createFromTemplate, listTemplates, listWorkflows } from '@switchyard/api';
-import { getCtx, readJson, route } from '@/lib/server';
+import { getCtx, getSession, readJson, route } from '@/lib/server';
 
-export const GET = route(async () => ({ workflows: await listWorkflows(await getCtx()), templates: listTemplates() }));
+export const GET = route(async () => {
+  const session = await getSession();
+  return { workflows: await listWorkflows(await getCtx(session)), templates: session.active.demo ? listTemplates() : [] };
+});
 
 export const POST = route(async (req: Request) => {
   const body = (await readJson(req)) as { template?: string };

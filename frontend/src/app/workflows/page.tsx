@@ -21,7 +21,7 @@ export default async function WorkflowsPage() {
         <section aria-labelledby="wf-h" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <h1 id="wf-h" style={{ fontSize: 20 }}>Workflows in {session.active.name}</h1>
           {workflows.length === 0 ? (
-            <p className="muted">No workflows yet. Start from a template below.</p>
+            <p className="muted">{session.active.demo ? 'No workflows yet. Start from a template below.' : 'No workflows yet.'}</p>
           ) : (
             <ul className="list">
               {workflows.map((w) => (
@@ -40,18 +40,20 @@ export default async function WorkflowsPage() {
           )}
         </section>
 
-        <section aria-labelledby="tpl-h" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h2 id="tpl-h" style={{ fontSize: 16 }}>Start from a template</h2>
-          <div className="grid-cards">
-            {listTemplates().map((t) => (
-              <article key={t.slug} className="card">
-                <h3 style={{ fontSize: 14 }}>{t.name}</h3>
-                <p className="muted" style={{ margin: 0, fontSize: 13 }}>{t.description}</p>
-                <UseTemplateButton slug={t.slug} disabled={!canEdit} />
-              </article>
-            ))}
-          </div>
-        </section>
+        {session.active.demo && (
+          <section aria-labelledby="tpl-h" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h2 id="tpl-h" style={{ fontSize: 16 }}>Start from a template</h2>
+            <div className="grid-cards">
+              {listTemplates().map((t) => (
+                <article key={t.slug} className="card">
+                  <h3 style={{ fontSize: 14 }}>{t.name}</h3>
+                  <p className="muted" style={{ margin: 0, fontSize: 13 }}>{t.description}</p>
+                  <UseTemplateButton slug={t.slug} disabled={!canEdit} />
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
     </AppShell>
   );

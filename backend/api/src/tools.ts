@@ -4,6 +4,7 @@ import { builtinTools } from '@switchyard/engine';
 import { HTTP_TOOL } from '@switchyard/shared';
 import { requireExternal } from './connections';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
+import { workspaceDemo } from './demo';
 
 export const toolMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 
@@ -191,9 +192,9 @@ export async function deleteMcpServer(ctx: Ctx, id: string) {
 }
 
 export async function listWorkspaceTools(ctx: Ctx) {
-  const [custom, servers] = await Promise.all([listCustomTools(ctx), listMcpServers(ctx)]);
+  const [custom, servers, demo] = await Promise.all([listCustomTools(ctx), listMcpServers(ctx), workspaceDemo(ctx)]);
   return [
-    ...builtinTools.map(({ name, description }) => ({ name, description, source: 'built-in' as const })),
+    ...(demo ? builtinTools : []).map(({ name, description }) => ({ name, description, source: 'built-in' as const })),
     ...custom.map(({ name, description }) => ({ name, description, source: 'custom' as const })),
     ...servers.flatMap((server) =>
       server.tools.map((tool) => ({ name: `${server.name}.${tool.name}`, description: tool.description, source: 'mcp' as const })),

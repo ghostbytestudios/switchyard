@@ -83,6 +83,15 @@ test('the builder adds a sub-workflow node and reports a node without a workflow
   await expect(page.getByText('Saved as v2')).toBeVisible();
 });
 
+test('the demo shows the fault injection panel and the simulated model', async ({ page }) => {
+  await openTriage(page);
+  await expect(page.getByRole('heading', { name: 'Fault injection' })).toBeVisible();
+  await expect(page.getByLabel('Seed')).toBeVisible();
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('simulated');
+  await expect(page.getByLabel('Persona')).toBeVisible();
+});
+
 test('the sign-in page offers the demo', async ({ page }) => {
   await page.goto('/login');
   await expect(page.getByRole('link', { name: 'Try the demo' })).toBeVisible();

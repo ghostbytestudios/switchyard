@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import {
+  addMember,
   ApiError,
   createApiKey,
   createFromTemplate,
@@ -14,6 +15,7 @@ import {
   listMcpServers,
   listWorkspaceTools,
   listProviderKeys,
+  listVariables,
   listWorkflows,
   provisionUser,
   refreshMcpServer,
@@ -27,6 +29,7 @@ import {
   triggerWithApiKey,
   type Ctx,
 } from '@switchyard/api';
+import { supportTriage } from '@switchyard/engine';
 import type { WorkflowGraph } from '@switchyard/shared';
 import { createDb, enqueueRun, RUN_EXECUTE, schema, withTenant } from '@switchyard/db';
 
@@ -51,6 +54,13 @@ suite('backend against Postgres', () => {
   afterAll(async () => {
     await pool.end();
   });
+
+  const insertWorkflow = (ctx: Ctx, graph: WorkflowGraph) =>
+    withTenant(db, ctx.tenantId, async (t) => {
+      const [wf] = await t.insert(schema.workflows).values({ tenantId: ctx.tenantId, name: 'Test workflow', sampleInput: { text: '' } }).returning();
+      await t.insert(schema.workflowVersions).values({ tenantId: ctx.tenantId, workflowId: wf!.id, version: 1, graph });
+      return wf!;
+    });
 
   const jobsFor = (ctx: Ctx, runId: string) =>
     withTenant(db, ctx.tenantId, (t) =>
@@ -221,7 +231,7 @@ suite('backend against Postgres', () => {
 
     it('saves an HTTP request node only with a connection of the workspace', async () => {
       const connection = await saveConnection(own, { name: 'tickets', kind: 'bearer', host: 'api.example.com', secret: 'x' });
-      const wf = await createFromTemplate(own, 'support-ticket-triage');
+      const wf = await insertWorkflow(own, supportTriage.graph);
       const { version } = await getWorkflow(own, wf.id);
       const withRequest = (connectionId?: string): WorkflowGraph => ({
         ...version.graph,
@@ -248,7 +258,7 @@ suite('backend against Postgres', () => {
       await deleteConnection(own, connection.id);
     });
 
-    it('saves a custom tool and lists it with the built-in tools', async () => {
+    it('saves a custom tool and lists it without the sample tools of the demo', async () => {
       const connection = await saveConnection(own, { name: 'desk', kind: 'bearer', host: 'desk.example.com', secret: 'x' });
       const input = {
         name: 'tickets.create',
@@ -263,8 +273,10 @@ suite('backend against Postgres', () => {
       expect(again.id).toBe(saved.id);
       const tools = await listWorkspaceTools(own);
       expect(tools.find((t) => t.name === 'tickets.create')).toMatchObject({ description: 'Create a support ticket.', source: 'custom' });
-      expect(tools.some((t) => t.name === 'kb.search' && t.source === 'built-in')).toBe(true);
-      expect((await listWorkspaceTools(acme)).some((t) => t.source === 'custom')).toBe(false);
+      expect(tools.some((t) => t.source === 'built-in')).toBe(false);
+      const demoTools = await listWorkspaceTools(acme);
+      expect(demoTools.some((t) => t.name === 'kb.search' && t.source === 'built-in')).toBe(true);
+      expect(demoTools.some((t) => t.source === 'custom')).toBe(false);
       await expect(saveCustomTool(own, { ...input, name: 'kb.search' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/built-in/) });
       await expect(saveCustomTool(own, { ...input, name: 'http.request' })).rejects.toMatchObject({ status: 400 });
       await expect(saveCustomTool(own, { ...input, name: 'Bad Name' })).rejects.toMatchObject({ status: 400 });
@@ -314,6 +326,80 @@ suite('backend against Postgres', () => {
         if (before === undefined) delete process.env.SWITCHYARD_DEMO_EXTERNAL;
         else process.env.SWITCHYARD_DEMO_EXTERNAL = before;
       }
+    });
+  });
+
+  describe('demo and user workspaces', () => {
+    let own: Ctx;
+    let email: string;
+    const position = { x: 0, y: 0 };
+    const graphWith = (...steps: WorkflowGraph['nodes']): WorkflowGraph => ({
+      nodes: [{ id: 'start', name: 'Start', type: 'trigger', position, config: { kind: 'manual' } }, ...steps, { id: 'out', name: 'Out', type: 'output', position, config: { template: 'Done' } }],
+      edges: [],
+      state: {},
+    });
+    const agent = (model: string, fallbacks?: { model: string }[]): WorkflowGraph['nodes'][number] => ({
+      id: 'writer',
+      name: 'Writer',
+      type: 'agent',
+      position,
+      config: { persona: 'generic', instructions: '', prompt: '{{ $input.text }}', tools: [], model, fallbacks, retries: 2, timeoutMs: 20_000, writeState: {} },
+    });
+    const chaos = { failureRate: 0.5, malformedRate: 0.5, latencyMs: [100, 3000] as [number, number] };
+    const storedChaos = (ctx: Ctx, runId: string) =>
+      withTenant(db, ctx.tenantId, async (t) => (await t.select({ chaos: schema.runs.chaos }).from(schema.runs).where(eq(schema.runs.id, runId)))[0]!.chaos);
+
+    beforeAll(async () => {
+      email = `separate-${Date.now()}@example.com`;
+      await provisionUser(db, { email, name: 'Separate Person' });
+      own = ctxFor(db, await sessionFor(db, email));
+    });
+
+    it('marks only the seeded workspaces as demo workspaces', async () => {
+      const demo = await sessionFor(db, 'demo@switchyard.dev', 'acme');
+      expect(demo.active.demo).toBe(true);
+      expect(demo.workspaces.every((w) => w.demo)).toBe(true);
+      expect((await sessionFor(db, email)).active.demo).toBe(false);
+    });
+
+    it('starts a new account with no variables, no workflows and no sample tools', async () => {
+      expect(await listVariables(own)).toEqual([]);
+      expect(await listWorkflows(own)).toEqual([]);
+      expect(await listWorkspaceTools(own)).toEqual([]);
+    });
+
+    it('makes a workflow from a template only in the demo workspace', async () => {
+      await expect(createFromTemplate(own, 'support-ticket-triage')).rejects.toMatchObject({ status: 403, message: 'Templates are available only in the demo workspace.' });
+      expect(await listWorkflows(own)).toEqual([]);
+    });
+
+    it('applies fault injection only in the demo workspace', async () => {
+      const wf = await insertWorkflow(own, graphWith());
+      const run = await startRun(own, wf.id, { input: { text: 'Hello' }, seed: 4812, chaos });
+      expect(await storedChaos(own, run.id)).toEqual({ failureRate: 0, malformedRate: 0, latencyMs: [0, 0] });
+      const demoRun = await startRun(acme, triageId, { input: { text: 'Hello' }, seed: 4812, chaos });
+      expect(await storedChaos(acme, demoRun.id)).toEqual(chaos);
+    });
+
+    it('refuses a run with the simulated model or a sample tool outside the demo workspace', async () => {
+      const key = await saveProviderKey(own, 'anthropic', 'Own key', 'sk-ant-api03-TESTTESTTESTTESTTEST4321');
+      const noModel = await insertWorkflow(own, graphWith(agent('simulated')));
+      await expect(startRun(own, noModel.id, { input: { text: 'Hello' } })).rejects.toMatchObject({ status: 400, message: 'The node "Writer" has no model. Select a model in the node settings.' });
+      const noFallback = await insertWorkflow(own, graphWith(agent(key.id, [{ model: 'simulated' }])));
+      await expect(startRun(own, noFallback.id, { input: { text: 'Hello' } })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/fallback with no model/) });
+      const sampleTool = await insertWorkflow(
+        own,
+        graphWith({ id: 'search', name: 'Search', type: 'tool', position, config: { tool: 'kb.search', args: {}, retries: 2, timeoutMs: 10_000, writeState: {} } }),
+      );
+      await expect(startRun(own, sampleTool.id, { input: { text: 'Hello' } })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/uses the tool kb\.search/) });
+      const real = await insertWorkflow(own, graphWith(agent(key.id)));
+      const run = await startRun(own, real.id, { input: { text: 'Hello' } });
+      expect(await jobsFor(own, run.id)).toHaveLength(1);
+    });
+
+    it('adds no member to the demo workspace', async () => {
+      await expect(addMember(acme, email, 'viewer')).rejects.toMatchObject({ status: 403, message: 'The demo workspace does not accept new members.' });
+      expect((await sessionFor(db, email)).workspaces).toHaveLength(1);
     });
   });
 

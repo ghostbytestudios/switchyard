@@ -43,6 +43,7 @@ export default async function WorkflowPage({ params }: { params: Promise<{ id: s
         connections={connections}
         workflows={workflows}
         external={external}
+        demo={session.active.demo}
         sampleInput={data.workflow.sampleInput}
         latestRunId={data.recentRuns[0]?.id ?? null}
         canEdit={role === 'owner' || role === 'editor'}

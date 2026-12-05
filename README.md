@@ -2,9 +2,9 @@
 
 Switchyard is a multi-tenant builder for multi-agent workflows. You draw a graph of agents, tools, routers and approval steps. Then you run it, and each step shows on a canvas and a timeline as it occurs.
 
-Switchyard does not need an AI API. A deterministic **simulated model provider** does the work of each agent. Thus a demo costs nothing, and the same seed always gives the same run. Fault injection (failure rate, incorrect output, latency) shows how retries, timeouts and budgets work.
+The demo does not need an AI API. In the demo workspace, a deterministic **simulated model provider** does the work of each agent. Thus a demo costs nothing, and the same seed always gives the same run. Fault injection (failure rate, incorrect output, latency) shows how retries, timeouts and budgets work.
 
-A team can also use real models with its own key. The browser-facing API seals each key, and only the worker can open it.
+A team uses real models with its own key in its own workspace. The browser-facing API seals each key, and only the worker can open it. The demo functions are not available outside the demo workspace. See [Demo and user workspaces](#demo-and-user-workspaces).
 
 ## Contents
 
@@ -14,6 +14,7 @@ A team can also use real models with its own key. The browser-facing API seals e
 - [Setup on your computer](#setup-on-your-computer)
 - [Environment variables](#environment-variables)
 - [Sign-in](#sign-in)
+- [Demo and user workspaces](#demo-and-user-workspaces)
 - [Model providers](#model-providers)
 - [Tests](#tests)
 - [Pipeline](#pipeline)
@@ -29,12 +30,13 @@ A team can also use real models with its own key. The browser-facing API seals e
 - **Human approval.** A run stops at an approval node and saves a snapshot. It continues when a person with the Approver role makes a decision.
 - **Reject and revise.** A loop edge from an approval node, on the rejected branch, sends the work back to an earlier node. The node runs again and the approval waits for a fresh decision, up to a revision cap.
 - **Sign-in** with GitHub, with Google, with a code that the user gets by email, with a local account and a password, or with your OpenID Connect identity provider. A new user gets a personal workspace.
-- **Demo** at `/demo`. A visitor opens a shared demo workspace and does not need an account.
+- **Demo** at `/demo`. A visitor opens a shared demo workspace and does not need an account. The demo functions stay in the demo workspace.
 - **Workspaces** with the owner, editor, approver and viewer roles. Postgres row-level security keeps the tenants apart. The code does not depend on `where` clauses for this.
 - **Flow state and variables.** Agents write to `$state`. Templates read `{{ $vars.company_name }}` and `{{ nodes.triage.output }}`.
-- **Templates gallery, JSON export and a webhook trigger.** The webhook uses a workspace API key.
+- **JSON export and a webhook trigger.** The webhook uses a workspace API key.
+- **Templates gallery** in the demo workspace.
 - **A durable queue** with retries, a dead-letter queue and schedules. The queue is native in Postgres. The Rust worker drives it.
-- **Fault injection and seeds** that you can repeat.
+- **Fault injection and seeds** that you can repeat, in the demo workspace.
 - **Real models with your own key.** Eleven provider entries, a model picker on the agent node and fallback models. See [Model providers](#model-providers).
 - **Connectors.** A connection holds a sealed secret for one API host. An HTTP request node calls an API. A custom tool lets an agent call your API. An MCP server gives its tools to agents and tool nodes. See the **Connectors** page.
 - **Routing and control flow.** A router tests conditions with text, number, empty-value and regular expression operators. A model router lets a model select the route. A for-each node and a loop node repeat a group of nodes. An error branch continues the run after a node fails. A sub-workflow node runs a different workflow as one step, also one time for each item of a list with a limit on parallel runs. See [Routing and control flow](docs/architecture.md#routing-and-control-flow).
@@ -187,9 +189,24 @@ Sign-in is for users only. It is separate from the model keys that a team suppli
 
 See the [sign-in section of the deployment guide](docs/deployment.md#sign-in).
 
+## Demo and user workspaces
+
+A workspace is a demo workspace or a user workspace. The `tenants.demo` column holds the setting. `npm run db:seed` makes the demo workspaces. A workspace that a person gets at sign-in is a user workspace.
+
+| Function | Demo workspace | User workspace |
+| --- | --- | --- |
+| Simulated model provider | Yes, it is the default | No. Each agent and each model router must have a model key. |
+| Fault injection panel and seed | Yes | No. A run request that has `chaos` runs with no faults. |
+| Sample tools (`crm.lookup_customer`, `kb.search`, `deploys.recent`) | Yes | No |
+| Templates gallery | Yes | No |
+| New members | No | Yes |
+| Connectors | No, unless `SWITCHYARD_DEMO_EXTERNAL=1` | Yes |
+
+The API and the worker do the checks, not only the pages. In a user workspace, the API refuses to start a run of a graph that uses the simulated model or a sample tool, and the worker fails such a run before the first step. A new user workspace starts empty: it has no workflows and no variables.
+
 ## Model providers
 
-The simulated provider is the default and needs no key. To use a real model, add a key on the **Keys** page. Then select the key on the agent node and select a model in the model picker.
+In the demo workspace, the simulated provider is the default and needs no key. In a user workspace, add a key on the **Keys** page. Then select the key on the agent node and select a model in the model picker.
 
 The provider catalog is in `shared/src/model-providers.ts`. It has these entries:
 

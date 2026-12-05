@@ -44,7 +44,7 @@ The web tier gives users these ways to sign in. You can turn on more than one at
 - **Email code.** Set `AUTH_SECRET` and `AUTH_RESEND_KEY`. The sign-in page shows an email field. The user gets a 6-digit code by email and types it in. Set `EMAIL_FROM` to a verified Resend address. Resend sends only to your own address until you verify a domain.
 - **Local accounts.** Set `AUTH_SECRET` and `AUTH_LOCAL=1`. Users sign in with an email and a password. Set `AUTH_LOCAL_SIGNUP=1` to let a person make an account on the sign-in page. To make an account or set a new password yourself, run `npm run user -- set-password <email>`. See [Self-hosting](self-hosting.md#local-accounts).
 - **OpenID Connect.** Set `AUTH_SECRET`, `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID` and `AUTH_OIDC_SECRET`. In the identity provider, set the redirect URI to `https://<your-site>/api/auth/callback/oidc`. See [Self-hosting](self-hosting.md#openid-connect).
-- **Demo.** Set `SWITCHYARD_DEMO_AUTH=1` and `DEMO_USER_EMAIL`. Visitors open the shared demo workspace at `/demo`. They do not need an account. The demo runs next to real sign-in.
+- **Demo.** Set `SWITCHYARD_DEMO_AUTH=1` and `DEMO_USER_EMAIL`. Visitors open the shared demo workspace at `/demo`. They do not need an account. The demo runs next to real sign-in. The simulated model, fault injection, the sample tools and the templates are available only in a workspace that has `tenants.demo = true`. The seed sets this value for its two workspaces. If `DEMO_USER_EMAIL` is a user that the seed did not make, set the column to `true` for the workspaces of that user.
 
 Use `AUTH_ALLOWED_EMAILS` to limit who can sign in with OAuth, OIDC, an email code or a local account.
 

@@ -15,6 +15,7 @@ type Props = {
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
   settings: ReactNode;
+  demo: boolean;
 };
 
 export const panelTabs = ['Output', 'Events', 'State', 'Node settings'] as const;
@@ -30,7 +31,7 @@ const statusLabel: Record<string, string> = {
   cancelled: 'Cancelled',
 };
 
-export function RunPanel({ runId, view, nodes, canApprove, onDecide, onCancel, tab, onTab: setTab, settings }: Props) {
+export function RunPanel({ runId, view, nodes, canApprove, onDecide, onCancel, tab, onTab: setTab, settings, demo }: Props) {
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const name = (id?: string) => nodes.find((n) => n.id === id)?.name ?? id ?? '';
@@ -68,7 +69,7 @@ export function RunPanel({ runId, view, nodes, canApprove, onDecide, onCancel, t
           <div><dt>Tokens</dt><dd>{view.tokens.toLocaleString('en')}</dd></div>
           <div><dt>Cost</dt><dd>${view.costUsd.toFixed(4)}</dd></div>
         </dl>
-        <p className="muted" style={{ margin: 0, fontSize: 12 }}>Simulated model, so tokens and cost are estimates.</p>
+        <p className="muted" style={{ margin: 0, fontSize: 12 }}>{demo ? 'Simulated model, so tokens and cost are estimates.' : 'The cost is an estimate.'}</p>
         {view.status === 'queued' && <p className="muted" style={{ margin: 0, fontSize: 13 }}>Waiting for the engine to pick this up…</p>}
         {view.error && <p className="error" role="alert" style={{ margin: 0 }}>{view.error}</p>}
       </div>
