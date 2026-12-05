@@ -23,14 +23,15 @@ done
 
 web_image="${SWITCHYARD_WEB_IMAGE:-$(default_of SWITCHYARD_WEB_IMAGE)}"
 worker_image="${SWITCHYARD_WORKER_IMAGE:-$(default_of SWITCHYARD_WORKER_IMAGE)}"
+runner_image="${SWITCHYARD_RUNNER_IMAGE:-$(default_of SWITCHYARD_RUNNER_IMAGE)}"
 postgres_image="$(grep 'image: postgres:' "$dir/docker-compose.yml" | sed 's/.*image: //')"
 ollama_image="${OLLAMA_IMAGE:-$(default_of OLLAMA_IMAGE)}"
 
-if ! have_image "$web_image" || ! have_image "$worker_image"; then
+if ! have_image "$web_image" || ! have_image "$worker_image" || ! have_image "$runner_image"; then
   "$dir/build.sh"
 fi
 
-set -- "$web_image" "$worker_image" "$postgres_image"
+set -- "$web_image" "$worker_image" "$runner_image" "$postgres_image"
 if [ "$with_ollama" = 1 ]; then
   set -- "$@" "$ollama_image"
 fi
@@ -54,6 +55,7 @@ while IFS= read -r line; do
   case "$line" in
     SWITCHYARD_WEB_IMAGE=*) echo "SWITCHYARD_WEB_IMAGE=$web_image" ;;
     SWITCHYARD_WORKER_IMAGE=*) echo "SWITCHYARD_WORKER_IMAGE=$worker_image" ;;
+    SWITCHYARD_RUNNER_IMAGE=*) echo "SWITCHYARD_RUNNER_IMAGE=$runner_image" ;;
     OLLAMA_IMAGE=*) echo "OLLAMA_IMAGE=$ollama_image" ;;
     *) echo "$line" ;;
   esac

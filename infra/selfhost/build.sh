@@ -10,6 +10,7 @@ default_of() {
 
 web_image="${SWITCHYARD_WEB_IMAGE:-$(default_of SWITCHYARD_WEB_IMAGE)}"
 worker_image="${SWITCHYARD_WORKER_IMAGE:-$(default_of SWITCHYARD_WORKER_IMAGE)}"
+runner_image="${SWITCHYARD_RUNNER_IMAGE:-$(default_of SWITCHYARD_RUNNER_IMAGE)}"
 
 set --
 if [ -n "${SWITCHYARD_CA_BUNDLE:-}" ]; then
@@ -26,5 +27,6 @@ fi
 
 docker build "$@" -f "$dir/web.Dockerfile" -t "$web_image" "$root"
 docker build "$@" -f "$dir/worker.Dockerfile" -t "$worker_image" "$root"
+docker build "$@" -f "$dir/runner.Dockerfile" -t "$runner_image" "$root"
 
-echo "Built $web_image and $worker_image."
+echo "Built $web_image, $worker_image and $runner_image."

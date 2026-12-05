@@ -47,11 +47,48 @@ services:
       KEYVAULT_PRIVATE_KEY: ${KEYVAULT_PRIVATE_KEY:?Run infra/selfhost/setup.sh first}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
       SWITCHYARD_ALLOW_PRIVATE_HOSTS: ${SWITCHYARD_ALLOW_PRIVATE_HOSTS:-}
+      CODE_RUNNER_URL: ${CODE_RUNNER_URL:-}
+      CODE_RUNNER_TOKEN: ${CODE_RUNNER_TOKEN:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - sandbox
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+  runner:
+    image: ${SWITCHYARD_RUNNER_IMAGE:-switchyard-runner:local}
+    restart: unless-stopped
+    environment:
+      CODE_RUNNER_TOKEN: ${CODE_RUNNER_TOKEN:-}
+      RUNNER_SLOTS: ${RUNNER_SLOTS:-4}
+      PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+      PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-}
+      PIP_NO_INDEX: ${PIP_NO_INDEX:-}
+      PIP_FIND_LINKS: ${PIP_FIND_LINKS:-}
+    networks:
+      - sandbox
+    read_only: true
+    tmpfs:
+      - /work:mode=711,size=512m
+      - /tmp
+    volumes:
+      - runner-cache:/cache
+      - ./wheels:/wheels:ro
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - KILL
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 1024
+    mem_limit: ${RUNNER_MEMORY:-2g}
 
   web:
     image: ${SWITCHYARD_WEB_IMAGE:-switchyard-web:local}
@@ -63,6 +100,7 @@ services:
       KEYVAULT_PUBLIC_KEY: ${KEYVAULT_PUBLIC_KEY:?Run infra/selfhost/setup.sh first}
       AUTH_SECRET: ${AUTH_SECRET:?Run infra/selfhost/setup.sh first}
       WORKER_URL: http://worker:8787
+      CODE_RUNNER_URL: ${CODE_RUNNER_URL:-}
       SWITCHYARD_DEMO_AUTH: ${SWITCHYARD_DEMO_AUTH:-}
       DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-demo@switchyard.dev}
       AUTH_ALLOWED_EMAILS: ${AUTH_ALLOWED_EMAILS:-}
@@ -91,6 +129,10 @@ services:
     volumes:
       - ollama-data:/root/.ollama
 
+networks:
+  sandbox:
+
 volumes:
   postgres-data:
   ollama-data:
+  runner-cache:
