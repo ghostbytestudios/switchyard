@@ -51,6 +51,7 @@
       "rust": [
         "backend/engine-rs/",
         "backend/keyvault-rs/",
+        "backend/runner-rs/",
         "backend/worker-rs/"
       ],
       "worker": [
@@ -81,6 +82,7 @@
       ],
       "selfhost": [
         "infra/selfhost/",
+        "backend/runner-rs/",
         ".dockerignore"
       ],
       "pipeline": [

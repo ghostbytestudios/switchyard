@@ -187,7 +187,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: backend/worker-rs
+          workspaces: |
+            backend/worker-rs
+            backend/runner-rs
       - run: npm ci
       - name: Throwaway key pair for this run
         run: npm run --silent keys:generate | grep '^KEYVAULT_' >> "$GITHUB_ENV"
@@ -195,6 +197,8 @@ jobs:
       - run: npm run db:seed
       - name: Build the worker
         run: cargo build --manifest-path backend/worker-rs/Cargo.toml --locked
+      - name: Build the code runner
+        run: cargo build --manifest-path backend/runner-rs/Cargo.toml --locked
       - name: Build the web app
         run: npm run build
       - name: Install the browser
