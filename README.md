@@ -21,6 +21,7 @@ A team uses real models with its own key in its own workspace. The browser-facin
 - [Hosting](#hosting)
 - [Self-hosting and on-premises](#self-hosting-and-on-premises)
 - [More information](#more-information)
+- [License](#license)
 
 ## Functions
 
@@ -372,3 +373,7 @@ For the full procedure, see [docs/self-hosting.md](docs/self-hosting.md).
 - [Self-hosting](docs/self-hosting.md)
 - [Design direction](docs/design.md)
 - [What we took from Flowise](docs/flowise-inspiration.md)
+
+## License
+
+Switchyard has the MIT license. See [LICENSE](LICENSE).

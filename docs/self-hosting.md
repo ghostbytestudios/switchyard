@@ -78,7 +78,7 @@ Then start the stack as in [Install from the source](#install-from-the-source).
    ./infra/selfhost/bundle.sh
    ```
 
-   The script writes `dist/switchyard-selfhost-<version>.tar.gz`. The archive has the images, the Compose file, the settings template, the setup script and this guide. Add `--with-ollama` to put the Ollama image in the archive too.
+   The script writes `dist/switchyard-selfhost-<version>.tar.gz`. The archive has the images, the Compose file, the settings template, the setup script, this guide and the license. Add `--with-ollama` to put the Ollama image in the archive too.
 
 2. Move the archive to the other computer.
 3. Extract the archive and go into the folder:

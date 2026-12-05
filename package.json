@@ -1,6 +1,7 @@
 {
   "name": "switchyard",
   "private": true,
+  "license": "MIT",
   "description": "Multi-tenant agent workflow builder with a deterministic simulated model provider.",
   "type": "module",
   "workspaces": [
