@@ -206,6 +206,103 @@ These are the limits:
 - The worker loads the graphs in the tenant transaction, so a node cannot run a workflow of a different workspace. The save check refuses a workflow that does not exist and a node that runs its own workflow.
 - The run trace shows one `subworkflow.node` event for each node of the sub-workflow that completes or fails. It does not show the tokens of those nodes as a stream.
 
+## Custom code
+
+A `code` node runs code that you write. The engine has no code for this. The worker gives the engine a hook, and the hook sends the code to the code runner. The code runner is the Rust service in `backend/runner-rs/`. It is a part of the self-host package only.
+
+### The code
+
+The code defines one function, `main(ctx)`. The value that `main` gives back is the output of the node. The value must be JSON data.
+
+```python
+def main(ctx):
+    text = str(ctx["input"].get("text", ""))
+    return {"words": len(text.split())}
+```
+
+```ts
+export function main(ctx: { input: { text?: string } }) {
+  return { words: (ctx.input.text ?? '').split(/\s+/).filter(Boolean).length };
+}
+```
+
+| Language | Runtime | Notes |
+| --- | --- | --- |
+| Python | Python 3.12 | `main` can be an `async` function. |
+| JavaScript | Node.js 24 | The code is an ES module. Use `export function main` or a default export. `main` can be an `async` function. |
+| TypeScript | Node.js 24 | Node.js removes the types and then runs the code. It does not check the types. |
+
+`ctx` has these fields:
+
+| Field | Contents |
+| --- | --- |
+| `input` | The input of the run. For a tool, the arguments from the model. |
+| `state` | The flow state |
+| `vars` | The workspace variables |
+| `nodes` | The output of each node that completed |
+| `stream(text)` | Shows text in the run panel while the code runs, as an agent shows its tokens |
+| `usage(...)` | Adds model tokens to the token count of the run |
+
+Text that the code prints goes to the log of the node in the run panel. The run panel shows the first 200 lines.
+
+### Packages
+
+A code node has a list of packages, a maximum of 20. Python packages come from pip and JavaScript packages come from npm. A package can have a version, for example `langchain==0.3.7` or `zod@3`. The code runner installs each set of packages one time and keeps it in a cache. The first run with a new set is slower.
+
+With packages, the code can use a library such as LangChain or call a model with the SDK of the provider. Call `ctx.usage` with the token counts, so that the token budget of the run stays correct:
+
+```python
+def main(ctx):
+    reply = call_your_model(ctx["input"]["text"])
+    ctx.usage(input_tokens=reply.input_tokens, output_tokens=reply.output_tokens)
+    ctx.stream(reply.text)
+    return {"text": reply.text}
+```
+
+In JavaScript and TypeScript, the call is `ctx.usage({ inputTokens, outputTokens })`.
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Time | From 1 to 300 seconds for each node. The default is 60 seconds. |
+| Memory | From 128 to 4096 MB for each node. The default is 512 MB. |
+| Output | 1 MB of JSON |
+| Log | 256 KB for each of the two output streams |
+| Code | 50,000 characters |
+| Runs at the same time | `RUNNER_SLOTS`. The default is 4. |
+
+The code runner stops the code at the time limit and at the memory limit. It measures the memory of all processes of the run each 100 ms. The node then fails with a message that gives the cause. If a person cancels the run, the worker closes the connection and the code runner stops the code.
+
+### Secrets
+
+Code does not get the secrets of the workspace. A code node names the connections and the model keys that it needs, a maximum of 10. The worker opens only those secrets and sends them with the code. The code reads each secret as an environment variable with the name that you gave. A model key also gives `NAME_BASE_URL` and `NAME_MODEL`.
+
+The worker removes the values of the secrets from the log, the streamed text, the output and the error message before it stores them. This protects against accidents only. Code that has a secret can send it to an address on the network.
+
+### Code as a tool
+
+A code node with the **tool** setting is a tool for agents. It has a name, a description for the model and a JSON Schema for the arguments. Such a node has no connections and does not run as a step. An agent that lists the tool can call it. The engine then runs the code with the arguments as `ctx.input` and gives the result to the model. The log lines and the tokens go to the agent node. Text from `ctx.stream` does not show for a tool.
+
+### The code runner
+
+The worker sends `POST /run` with the bearer token `CODE_RUNNER_TOKEN`. The answer is a stream of JSON lines: `log`, `text`, `usage`, `ping`, and one `result` line at the end. The code runner refuses all requests if its token is shorter than 16 characters.
+
+For each run, the code runner does these steps:
+
+1. It takes a free slot. Each slot has its own user ID that is not root.
+2. It makes an empty folder for the run and writes the code and the context there.
+3. It starts the code as the user of the slot, in a new process group, with a clean environment that has only the secrets of the node.
+4. It reads the output, applies the limits and sends the lines to the worker.
+5. It stops all processes of that user and deletes the folder.
+
+These are the security limits. Read them before you let other persons write code.
+
+- The isolation is a container with a read-only file system, no added privileges and a small set of capabilities. It is not a virtual machine. Run the code runner only for persons that you trust to some degree.
+- The code has a network connection. It can call the internet and each address that the `sandbox` network reaches. This includes the HTTP port of the worker, but not Postgres and not the web app.
+- Code nodes are not available in the demo workspace or when `CODE_RUNNER_URL` is not set. The API refuses to save such a workflow and the worker refuses to run it.
+- The TypeScript reference engine does not run code nodes.
+
 ## Events
 
 `shared/src/events.ts` defines all event shapes with zod. A pure reducer in the browser (`frontend/src/lib/run-state.ts`) applies the events. The same reducer applies the live stream and the events after a page reload.

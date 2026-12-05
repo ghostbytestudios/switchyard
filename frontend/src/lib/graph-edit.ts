@@ -2,7 +2,10 @@ import type { Connection, Edge, Node, XYPosition } from '@xyflow/react';
 import {
   GraphError,
   canFail,
+  defaultCode,
   isLoopType,
+  isCodeTool,
+  isFlowNode,
   validateGraph,
   workflowGraph,
   type NodeOf,
@@ -20,10 +23,17 @@ export type EditorNode = SyNode | NoteNode;
 export type EdgeData = { route?: string; when?: 'approved' | 'rejected' | 'error'; loop?: boolean };
 export type EditorEdge = Edge<EdgeData>;
 export type ToolOption = { name: string; description: string };
+
+export function codeTools(nodes: WorkflowNode[]): ToolOption[] {
+  return nodes.flatMap((n) => (n.type === 'code' && n.config.tool ? [{ name: n.config.tool.name, description: n.config.tool.description }] : []));
+}
+
 export type ConnectionOption = { id: string; name: string; host: string };
 export type WorkflowOption = { id: string; name: string };
 export type ModelOption = { id: string; label: string; provider: string; model: string | null };
 export type SourceHandle = { id: string | null; label?: string };
+
+export const codeLanguageLabel: Record<NodeOf<'code'>['config']['language'], string> = { python: 'Python', javascript: 'JavaScript', typescript: 'TypeScript' };
 
 export const kindLabel: Record<NodeType, string> = {
   trigger: 'Trigger',
@@ -36,6 +46,7 @@ export const kindLabel: Record<NodeType, string> = {
   foreach: 'For each',
   loop: 'Loop until',
   subworkflow: 'Sub-workflow',
+  code: 'Code',
   approval: 'Approval',
   output: 'Output',
   note: 'Note',
@@ -54,6 +65,7 @@ export const nodeCatalog: Record<NodeType, CatalogEntry> = {
   model_router: { category: 'AI', description: 'A model selects one of the routes.', keywords: 'llm classify branch ai condition' },
   tool: { category: 'Tools and data', description: 'Runs one tool with the arguments that you set.', keywords: 'function custom mcp call' },
   http: { category: 'Tools and data', description: 'Sends one HTTP request to an API.', keywords: 'api rest request connection url fetch' },
+  code: { category: 'Tools and data', description: 'Runs your Python, JavaScript or TypeScript code in the sandbox. It can be a tool for agents.', keywords: 'python javascript typescript script function langchain sandbox custom' },
   router: { category: 'Logic', description: 'Selects a route with conditions.', keywords: 'if switch condition branch filter' },
   foreach: { category: 'Logic', description: 'Runs a group of nodes one time for each item of a list.', keywords: 'loop iterate list items batch' },
   loop: { category: 'Logic', description: 'Repeats a group of nodes until a condition is true.', keywords: 'repeat while until iterate' },
@@ -65,10 +77,11 @@ export const nodeCatalog: Record<NodeType, CatalogEntry> = {
 
 export type PaletteGroup = { category: NodeCategory; types: NodeType[] };
 
-export function paletteGroups(query: string, external: boolean): PaletteGroup[] {
+export function paletteGroups(query: string, external: boolean, codeNodes = false): PaletteGroup[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const types = (Object.keys(nodeCatalog) as NodeType[]).filter((type) => {
     if (type === 'http' && !external) return false;
+    if (type === 'code' && !codeNodes) return false;
     const entry = nodeCatalog[type];
     const text = `${kindLabel[type]} ${type} ${entry.category} ${entry.description} ${entry.keywords}`.toLowerCase();
     return words.every((word) => text.includes(word));
@@ -157,12 +170,13 @@ export function sourceHandles(node: WorkflowNode): SourceHandle[] {
     case 'note':
       return [];
     default:
+      if (isCodeTool(node)) return [];
       return canFail(node.type) ? [{ id: null }, errorHandle] : [{ id: null }];
   }
 }
 
-export function hasTarget(type: NodeType): boolean {
-  return !isEntry(type) && type !== 'note';
+export function hasTarget(node: WorkflowNode): boolean {
+  return !isEntry(node.type) && isFlowNode(node);
 }
 
 function edgeData(source: WorkflowNode, handle: string | null | undefined, loop = false): EdgeData {
@@ -208,7 +222,8 @@ export function connectionProblem(
   const target = nodes.find((n) => n.id === conn.target)?.data.node;
   if (!source || !target) return 'Both ends must be nodes.';
   if (source.id === target.id) return 'A node cannot connect to itself.';
-  if (!hasTarget(target.type)) return `A ${kindLabel[target.type].toLowerCase()} node cannot have an input.`;
+  if (isCodeTool(source) || isCodeTool(target)) return 'A code node that is a tool for agents cannot have connections.';
+  if (!hasTarget(target)) return `A ${kindLabel[target.type].toLowerCase()} node cannot have an input.`;
   if (sourceHandles(source).length === 0) return `A ${kindLabel[source.type].toLowerCase()} node cannot have an output.`;
   const back = backEdge(target.id, source.id, edges);
   const loop = isLoopConnection(source, target, conn.sourceHandle, back);
@@ -332,6 +347,8 @@ export function defaultNode(type: NodeType, id: string, position: XYPosition, to
       return { ...base, name: 'Repeat until done', type, config: { match: 'all', until: [{ value: '{{ $state.done }}', op: 'equals', compare: 'true' }], maxIterations: 5 } };
     case 'subworkflow':
       return { ...base, name: 'Run a workflow', type, config: { workflowId: '', input: '{{ $input }}', maxItems: 50, concurrency: 1, writeState: {} } };
+    case 'code':
+      return { ...base, name: 'Run code', type, config: { language: 'python', code: defaultCode.python, packages: [], secrets: [], retries: 0, timeoutMs: 60_000, memoryMb: 512, writeState: {} } };
     case 'approval':
       return { ...base, type, config: { message: 'Review before continuing', role: 'approver', maxRevisions: 1 } };
     case 'output':

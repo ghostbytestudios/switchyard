@@ -9,6 +9,7 @@ pub mod providers;
 pub mod queue;
 pub mod redact;
 pub mod runner;
+pub mod sandbox;
 pub mod schedules;
 pub mod snapshot;
 pub mod tools;

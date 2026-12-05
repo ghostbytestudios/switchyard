@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use switchyard_engine::executor::{ApprovalDecision, Limits};
 use switchyard_engine::tools::is_builtin;
 use switchyard_engine::{
-    execute_run_with, ExecuteOptions, Hooks, ProviderMap, RunResult, WorkflowGraph,
+    execute_run_with, CodeRunner, ExecuteOptions, Hooks, ProviderMap, RunResult, WorkflowGraph,
 };
 use switchyard_keyvault::{load_private_key, open, SealedSecret};
 use tokio::sync::mpsc;
@@ -91,6 +91,15 @@ pub async fn process_run(
     )
     .await?;
     secrets.extend(tool_secrets);
+    let code = if tools.external() {
+        let (code_secrets, plain) =
+            crate::sandbox::load_secrets(db, private_key, tenant_id, &all).await?;
+        secrets.extend(plain);
+        crate::sandbox::HttpRunner::from_env(code_secrets, cancel.clone())
+            .map(|runner| Box::new(runner) as Box<dyn CodeRunner>)
+    } else {
+        None
+    };
     let secrets = Arc::new(secrets);
 
     let (event_tx, event_rx) = mpsc::unbounded_channel::<Value>();
@@ -138,6 +147,7 @@ pub async fn process_run(
                 providers,
                 tools: Some(Box::new(tools)),
                 workflows,
+                code,
                 on_event: Some(&mut sink),
                 cancel: Some(cancel),
             },

@@ -14,9 +14,10 @@ import {
   type NodeChangeset,
   type OnConnectEnd,
 } from '@xyflow/react';
-import { demoOnlyProblems, type NodeType, type WorkflowGraph, type WorkflowNode } from '@switchyard/shared';
+import { demoOnlyProblems, isFlowNode, type NodeType, type WorkflowGraph, type WorkflowNode } from '@switchyard/shared';
 import { useRun } from '@/lib/use-run';
 import {
+  codeTools,
   connectionProblem,
   defaultNode,
   duplicateNodes,
@@ -60,6 +61,7 @@ type Props = {
   workflows: WorkflowOption[];
   external: boolean;
   demo: boolean;
+  codeNodes: boolean;
 };
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
@@ -101,7 +103,7 @@ export function Builder(props: Props) {
   );
 }
 
-function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, workflows, external, demo }: Props) {
+function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, workflows, external, demo, codeNodes }: Props) {
   const router = useRouter();
   const flow = useReactFlow<EditorNode, EditorEdge>();
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -132,7 +134,8 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   const problems = useMemo(() => graphProblems(current), [current]);
   const runProblems = useMemo(() => (demo ? [] : demoOnlyProblems(current)), [demo, current]);
   const positions = useMemo(() => Object.fromEntries(layout.map((n) => [n.id, n.position])), [layout]);
-  const executable = useMemo(() => current.nodes.filter((n) => n.type !== 'note'), [current.nodes]);
+  const executable = useMemo(() => current.nodes.filter(isFlowNode), [current.nodes]);
+  const allTools = useMemo(() => [...codeTools(current.nodes), ...tools], [current.nodes, tools]);
   const hasEntry = current.nodes.some((n) => isEntry(n.type));
   const selected = layout.filter((n) => n.selected);
   const selectedNode = selected.length === 1 ? selected[0]!.data.node : undefined;
@@ -428,7 +431,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
     <NodeSettings
       key={selectedNode.id}
       node={selectedNode}
-      tools={tools}
+      tools={allTools}
       models={models}
       connections={connections}
       workflows={workflows}
@@ -536,6 +539,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
           {showPalette && (
             <NodePalette
               external={external}
+              codeNodes={codeNodes}
               hasEntry={hasEntry}
               focusSearch={paletteFocus}
               onAdd={addFromPalette}

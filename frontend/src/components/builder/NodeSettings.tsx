@@ -1,9 +1,9 @@
 'use client';
 
 import { createContext, useContext, useId, useMemo, useState, type ReactNode } from 'react';
-import { modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
+import { codeLanguages, defaultCode, modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
 import { describeCron } from '@/lib/cron';
-import { kindLabel, type ConnectionOption, type ModelOption, type ToolOption, type WorkflowOption } from '@/lib/graph-edit';
+import { codeLanguageLabel, kindLabel, type ConnectionOption, type ModelOption, type ToolOption, type WorkflowOption } from '@/lib/graph-edit';
 import { NodeIcon } from '../icons';
 import { ConditionList } from './ConditionFields';
 
@@ -618,6 +618,293 @@ function HttpFields({ node, connections, set }: { node: NodeOf<'http'>; connecti
   );
 }
 
+type CodeLanguage = NodeOf<'code'>['config']['language'];
+
+const codeHint: Record<CodeLanguage, string> = {
+  python: "Write a function with the name main. It gets ctx and returns a value that JSON can hold. ctx has input, state, vars and nodes. For example, ctx['nodes']['triage']['output'] is the output of the node triage.",
+  javascript: 'Export a function with the name main. It gets ctx and returns a value that JSON can hold. ctx has input, state, vars and nodes. For example, ctx.nodes.triage.output is the output of the node triage. The code is an ES module, thus use import and not require.',
+  typescript: 'Export a function with the name main. It gets ctx and returns a value that JSON can hold. ctx has input, state, vars and nodes. For example, ctx.nodes.triage.output is the output of the node triage. The sandbox removes the types and does not check them.',
+};
+
+const packageHint: Record<CodeLanguage, string> = {
+  python: 'One package on each line, for example langchain or langchain==0.3.1. The sandbox installs them with pip before the code runs.',
+  javascript: 'One package on each line, for example langchain or @langchain/core@0.3.0. The sandbox installs them with npm before the code runs.',
+  typescript: 'One package on each line, for example langchain or @langchain/core@0.3.0. The sandbox installs them with npm before the code runs.',
+};
+
+type CodeSecret = NodeOf<'code'>['config']['secrets'][number];
+
+const secretExample: Record<CodeLanguage, string> = {
+  python: 'os.environ["OPENAI_API_KEY"]',
+  javascript: 'process.env.OPENAI_API_KEY',
+  typescript: 'process.env.OPENAI_API_KEY',
+};
+
+function SecretFields({
+  value,
+  language,
+  models,
+  connections,
+  onChange,
+}: {
+  value: CodeSecret[];
+  language: CodeLanguage;
+  models: ModelOption[];
+  connections: ConnectionOption[];
+  onChange: (next: CodeSecret[]) => void;
+}) {
+  const set = (i: number, next: CodeSecret) => onChange(value.map((item, j) => (j === i ? next : item)));
+  const empty = models.length === 0 && connections.length === 0;
+  const add = () => {
+    let name = 'API_KEY';
+    for (let n = 2; value.some((item) => item.name === name); n++) name = `API_KEY_${n}`;
+    const first = models[0] ? { kind: 'model' as const, id: models[0].id } : { kind: 'connection' as const, id: connections[0]?.id ?? '' };
+    onChange([...value, { name, ...first }]);
+  };
+  return (
+    <fieldset className="kv">
+      <legend>Secrets</legend>
+      {value.length === 0 && <p className="hint">None. The code gets no keys and no connections.</p>}
+      {value.map((item, i) => {
+        const known = item.kind === 'model' ? models.some((m) => m.id === item.id) : connections.some((c) => c.id === item.id);
+        return (
+          <div key={i} className="kv-row">
+            <input
+              type="text"
+              aria-label={`Secret name ${i + 1}`}
+              value={item.name}
+              maxLength={64}
+              className="mono-input"
+              onChange={(e) => set(i, { ...item, name: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })}
+            />
+            <select
+              aria-label={`Secret source ${i + 1}`}
+              value={`${item.kind}:${item.id}`}
+              onChange={(e) => {
+                const [kind, id] = e.target.value.split(':');
+                set(i, { ...item, kind: kind as CodeSecret['kind'], id: id ?? '' });
+              }}
+            >
+              {!known && <option value={`${item.kind}:${item.id}`}>Not available</option>}
+              {models.length > 0 && (
+                <optgroup label="Model keys">
+                  {models.map((m) => (
+                    <option key={m.id} value={`model:${m.id}`}>
+                      {modelLabel(m)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {connections.length > 0 && (
+                <optgroup label="Connections">
+                  {connections.map((c) => (
+                    <option key={c.id} value={`connection:${c.id}`}>
+                      {c.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+            <button type="button" className="btn btn-sm icon-btn" aria-label={`Remove ${item.name || 'secret'}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+              ×
+            </button>
+          </div>
+        );
+      })}
+      <button type="button" className="btn btn-sm" onClick={add} disabled={empty || value.length >= 10}>
+        Add secret
+      </button>
+      <p className="hint">
+        {empty
+          ? 'Add a model key on the Models page or a connection on the Connectors page first.'
+          : `The sandbox gets only these secrets, as environment variables. Read one with ${secretExample[language]}. A model key also gives NAME_BASE_URL and NAME_MODEL when the key has them. The code can send a secret to any address, thus give it only the secrets that it needs.`}
+      </p>
+    </fieldset>
+  );
+}
+
+type CodeConfig = NodeOf<'code'>['config'];
+
+const emptyParameters = { type: 'object', properties: {} };
+
+function ToolModeFields({ config, set }: { config: CodeConfig; set: (c: CodeConfig) => void }) {
+  const tool = config.tool;
+  const [text, setText] = useState(JSON.stringify(tool?.parameters ?? emptyParameters, null, 2));
+  const [problem, setProblem] = useState('');
+  return (
+    <fieldset className="kv">
+      <legend>Tool for agents</legend>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={tool !== undefined}
+          onChange={(e) => {
+            const { tool: _tool, ...rest } = config;
+            set(e.target.checked ? { ...rest, tool: { name: 'my_tool', description: 'Describe what the tool does.', parameters: emptyParameters } } : rest);
+          }}
+        />
+        Use this code as a tool
+      </label>
+      {tool ? (
+        <>
+          <Field label="Tool name" hint="Small letters, digits and underscores. Agents of this workflow show the tool in their tool list.">
+            {(id) => (
+              <input
+                id={id}
+                type="text"
+                className="mono"
+                value={tool.name}
+                maxLength={48}
+                onChange={(e) => set({ ...config, tool: { ...tool, name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') } })}
+              />
+            )}
+          </Field>
+          <Field label="Description" hint="The model reads this text to decide when to call the tool.">
+            {(id) => <textarea id={id} rows={2} value={tool.description} maxLength={500} onChange={(e) => set({ ...config, tool: { ...tool, description: e.target.value } })} />}
+          </Field>
+          <Field label="Parameters" hint={problem || 'A JSON Schema of the arguments. The code gets the arguments as ctx input.'}>
+            {(id) => (
+              <textarea
+                id={id}
+                rows={6}
+                className="mono"
+                spellCheck={false}
+                value={text}
+                aria-invalid={problem ? true : undefined}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  try {
+                    const parsed: unknown = JSON.parse(e.target.value);
+                    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
+                    setProblem('');
+                    set({ ...config, tool: { ...tool, parameters: parsed as Record<string, unknown> } });
+                  } catch {
+                    setProblem('This text is not a JSON object. The last correct schema stays.');
+                  }
+                }}
+              />
+            )}
+          </Field>
+          <p className="hint">A tool does not run in the flow and has no connections. An agent that has this tool calls the code when the model asks for it.</p>
+        </>
+      ) : (
+        <p className="hint">Off. The code runs as a step of the flow.</p>
+      )}
+    </fieldset>
+  );
+}
+
+function CodeFields({
+  node,
+  models,
+  connections,
+  set,
+}: {
+  node: NodeOf<'code'>;
+  models: ModelOption[];
+  connections: ConnectionOption[];
+  set: (c: NodeOf<'code'>['config']) => void;
+}) {
+  const c = node.config;
+  const [packages, setPackages] = useState(c.packages.join('\n'));
+  return (
+    <>
+      <Field label="Language">
+        {(id) => (
+          <select
+            id={id}
+            value={c.language}
+            onChange={(e) => {
+              const language = e.target.value as CodeLanguage;
+              const untouched = !c.code.trim() || codeLanguages.some((known) => defaultCode[known] === c.code);
+              set({ ...c, language, code: untouched ? defaultCode[language] : c.code });
+            }}
+          >
+            {codeLanguages.map((language) => (
+              <option key={language} value={language}>
+                {codeLanguageLabel[language]}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <Field
+        label="Code"
+        hint={codeHint[c.language]}
+      >
+        {(id) => (
+          <textarea
+            id={id}
+            rows={14}
+            className="mono code-editor"
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            value={c.code}
+            maxLength={50_000}
+            onChange={(e) => set({ ...c, code: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key !== 'Tab' || e.shiftKey) return;
+              e.preventDefault();
+              const area = e.currentTarget;
+              const { selectionStart, selectionEnd } = area;
+              const indent = c.language === 'python' ? '    ' : '  ';
+              const next = `${c.code.slice(0, selectionStart)}${indent}${c.code.slice(selectionEnd)}`;
+              set({ ...c, code: next });
+              requestAnimationFrame(() => area.setSelectionRange(selectionStart + indent.length, selectionStart + indent.length));
+            }}
+          />
+        )}
+      </Field>
+      <Field label="Packages" hint={packageHint[c.language]}>
+        {(id) => (
+          <textarea
+            id={id}
+            rows={3}
+            className="mono"
+            spellCheck={false}
+            value={packages}
+            onChange={(e) => {
+              setPackages(e.target.value);
+              set({
+                ...c,
+                packages: e.target.value
+                  .split('\n')
+                  .map((line) => line.trim())
+                  .filter(Boolean),
+              });
+            }}
+          />
+        )}
+      </Field>
+      <ToolModeFields config={c} set={set} />
+      <SecretFields value={c.secrets} language={c.language} models={models} connections={connections} onChange={(secrets) => set({ ...c, secrets })} />
+      <div className="field-row">
+        <Field label="Time limit in seconds" hint="From 1 to 300.">
+          {(id) => <input id={id} type="number" min={1} max={300} value={Math.round(c.timeoutMs / 1000)} onChange={(e) => set({ ...c, timeoutMs: Number(e.target.value) * 1000 })} />}
+        </Field>
+        <Field label="Memory limit in MB" hint="From 128 to 4096.">
+          {(id) => <input id={id} type="number" min={128} max={4096} step={128} value={c.memoryMb} onChange={(e) => set({ ...c, memoryMb: Number(e.target.value) })} />}
+        </Field>
+      </div>
+      <Field label="Retries" hint="The node tries again only after a sandbox problem. An error in your code does not start a retry.">
+        {(id) => <input id={id} type="number" min={0} max={5} value={c.retries} onChange={(e) => set({ ...c, retries: Number(e.target.value) })} />}
+      </Field>
+      {!c.tool && <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />}
+      <p className="hint">
+        {c.tool
+          ? 'The code runs in an isolated sandbox, not on the worker. The value that main returns goes back to the model. The text that the code prints shows in the events of the agent.'
+          : `The code runs in an isolated sandbox, not on the worker. The output of the node is the value that main returns. Use {{ nodes.${node.id}.output }} in a later node. The text that the code prints shows in the events of the run.`}
+      </p>
+      <p className="hint">
+        {c.language === 'python'
+          ? 'To show text while the code runs, call ctx.stream(text). To add the tokens of a model call to the run, call ctx.usage(input_tokens=120, output_tokens=40).'
+          : 'To show text while the code runs, call ctx.stream(text). To add the tokens of a model call to the run, call ctx.usage({ inputTokens: 120, outputTokens: 40 }).'}
+      </p>
+    </>
+  );
+}
+
 function SubworkflowFields({ node, workflows, set }: { node: NodeOf<'subworkflow'>; workflows: WorkflowOption[]; set: (c: NodeOf<'subworkflow'>['config']) => void }) {
   const c = node.config;
   const selected = workflows.find((w) => w.id === c.workflowId);
@@ -787,6 +1074,8 @@ function ConfigFields({
       );
     case 'subworkflow':
       return <SubworkflowFields node={node} workflows={workflows} set={(config) => onChange({ ...node, config })} />;
+    case 'code':
+      return <CodeFields node={node} models={models} connections={connections} set={(config) => onChange({ ...node, config })} />;
     case 'approval':
       return (
         <>

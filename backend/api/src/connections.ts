@@ -21,6 +21,8 @@ const BLOCKED_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 
 
 export const demoExternal = () => process.env.SWITCHYARD_DEMO_EXTERNAL === '1';
 
+export const codeNodesEnabled = () => Boolean(process.env.CODE_RUNNER_URL?.trim());
+
 export async function externalAllowed(t: TenantTx, ctx: Ctx): Promise<boolean> {
   if (demoExternal()) return true;
   const [row] = await t
@@ -32,7 +34,7 @@ export async function externalAllowed(t: TenantTx, ctx: Ctx): Promise<boolean> {
 
 export async function requireExternal(t: TenantTx, ctx: Ctx) {
   if (!(await externalAllowed(t, ctx))) {
-    throw new ApiError(403, 'Connections, HTTP requests, custom tools and MCP servers are off in the demo workspace. Sign in to use them in your own workspace.');
+    throw new ApiError(403, 'Connections, HTTP requests, code nodes, custom tools and MCP servers are off in the demo workspace. Sign in to use them in your own workspace.');
   }
 }
 

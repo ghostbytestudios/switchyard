@@ -1052,6 +1052,215 @@ async fn a_sub_workflow_node_runs_the_current_version_of_another_workflow() {
     }
 }
 
+fn code_runner_server() -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+            let sent: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let key = sent["env"]["CRM_TOKEN"].as_str().unwrap_or("none");
+            let reply = format!(
+                "{}\n{}\n{}\n{}\n",
+                json!({ "type": "log", "stream": "stdout", "text": format!("The token is {key}") }),
+                json!({ "type": "text", "text": format!("Streamed {key}") }),
+                json!({ "type": "usage", "inputTokens": 40, "outputTokens": 2 }),
+                json!({ "type": "result", "ok": true, "retryable": false, "ms": 1,
+                        "output": { "env": sent["env"], "language": sent["language"] } }),
+            );
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_code_node_gets_only_the_secrets_that_it_names() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipped: DATABASE_URL is not set or the seed data is missing");
+        return;
+    };
+    let pair = switchyard_keyvault::generate_key_pair().unwrap();
+    let public = switchyard_keyvault::load_public_key(&pair.public_key).unwrap();
+    let seal = |text: &str| {
+        serde_json::to_value(switchyard_keyvault::seal(text, &public, &fx.tenant).unwrap()).unwrap()
+    };
+    std::env::set_var("CODE_RUNNER_URL", code_runner_server());
+    std::env::set_var("CODE_RUNNER_TOKEN", "worker-test-runner-token");
+
+    let mut client = fx.db.client().await.unwrap();
+    let tx = begin_tenant(&mut client, &fx.tenant).await.unwrap();
+    tx.execute(
+        "delete from connections where name in ('worker_code_crm', 'worker_code_other')",
+        &[],
+    )
+    .await
+    .unwrap();
+    let mut connection_ids = Vec::new();
+    for (name, secret) in [
+        ("worker_code_crm", "crm-secret-token-789"),
+        ("worker_code_other", "other-secret-token-000"),
+    ] {
+        let row = tx
+            .query_one(
+                "insert into connections (tenant_id, name, kind, host, sealed, masked) \
+                 values ($1::text::uuid, $2, 'bearer', 'crm.example.com', $3, '…') returning id::text",
+                &[&fx.tenant, &name, &seal(secret)],
+            )
+            .await
+            .unwrap();
+        connection_ids.push(row.get::<_, String>(0));
+    }
+    let key = tx
+        .query_one(
+            "insert into provider_keys (tenant_id, provider, label, model, base_url, sealed, masked) \
+             values ($1::text::uuid, 'custom', 'Code node test', 'local-model', 'http://models.internal/v1', $2, 'mod…456') returning id::text",
+            &[&fx.tenant, &seal("model-secret-key-456")],
+        )
+        .await
+        .unwrap();
+    let key_id: String = key.get(0);
+    tx.commit().await.unwrap();
+    drop(client);
+
+    let at = json!({ "x": 0, "y": 0 });
+    let graph = json!({
+        "nodes": [
+            { "type": "trigger", "id": "start", "name": "Start", "position": at, "config": { "kind": "manual" } },
+            { "type": "code", "id": "work", "name": "Work", "position": at,
+              "config": { "language": "typescript", "code": "export const main = () => 1;\n", "packages": [],
+                          "secrets": [
+                              { "name": "CRM_TOKEN", "kind": "connection", "id": connection_ids[0] },
+                              { "name": "LLM_KEY", "kind": "model", "id": key_id }
+                          ],
+                          "retries": 0, "timeoutMs": 5000, "memoryMb": 256, "writeState": {} } },
+            { "type": "output", "id": "out", "name": "Out", "position": at, "config": { "template": "{{ nodes.work.output }}" } }
+        ],
+        "edges": [
+            { "id": "e1", "source": "start", "target": "work" },
+            { "id": "e2", "source": "work", "target": "out" }
+        ],
+        "state": {}
+    });
+    let (wf, version) = create_workflow(&fx.db, &fx.tenant, "Code node test", graph).await;
+    let open_net = NetPolicy {
+        allow_private: true,
+        demo_external: true,
+    };
+    let run_id = enqueue(&fx.db, &fx.tenant, &wf, &version, json!({ "text": "x" })).await;
+    run_claimed(&fx, &pair.private_key, open_net).await;
+
+    assert_eq!(run_status(&fx.db, &run_id).await, "succeeded");
+    let client = fx.db.client().await.unwrap();
+    let row = client
+        .query_one(
+            "select output, snapshot from runs where id = $1::text::uuid",
+            &[&run_id],
+        )
+        .await
+        .unwrap();
+    let output: Value = row.get("output");
+    assert_eq!(output["language"], "typescript");
+    assert_eq!(
+        output["env"],
+        json!({
+            "CRM_TOKEN": "[redacted]",
+            "LLM_KEY": "[redacted]",
+            "LLM_KEY_BASE_URL": "http://models.internal/v1",
+            "LLM_KEY_MODEL": "local-model"
+        })
+    );
+    let evs = events(&fx.db, &run_id).await;
+    let log = evs
+        .iter()
+        .find(|e| e["type"] == "node.log")
+        .expect("a node.log event");
+    assert_eq!(log["text"], "The token is [redacted]");
+    let token = evs
+        .iter()
+        .find(|e| e["type"] == "node.token")
+        .expect("a node.token event");
+    assert_eq!(token["text"], "Streamed [redacted]");
+    let done = evs
+        .iter()
+        .find(|e| e["type"] == "run.completed")
+        .expect("a run.completed event");
+    assert_eq!(done["tokens"], 42);
+    let stored = format!(
+        "{}{}{}",
+        serde_json::to_string(&evs).unwrap(),
+        output,
+        row.get::<_, Value>("snapshot")
+    );
+    for secret in [
+        "crm-secret-token-789",
+        "other-secret-token-000",
+        "model-secret-key-456",
+    ] {
+        assert!(!stored.contains(secret));
+    }
+
+    let refused = enqueue(&fx.db, &fx.tenant, &wf, &version, json!({ "text": "x" })).await;
+    run_claimed(
+        &fx,
+        &pair.private_key,
+        NetPolicy {
+            allow_private: true,
+            demo_external: false,
+        },
+    )
+    .await;
+    assert_eq!(run_status(&fx.db, &refused).await, "failed");
+    let error: Option<String> = client
+        .query_one(
+            "select error from runs where id = $1::text::uuid",
+            &[&refused],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(error.unwrap().contains("Code nodes are not available"));
+
+    std::env::remove_var("CODE_RUNNER_URL");
+    std::env::remove_var("CODE_RUNNER_TOKEN");
+    client
+        .execute("delete from workflows where id = $1::text::uuid", &[&wf])
+        .await
+        .unwrap();
+    client
+        .execute(
+            "delete from connections where name in ('worker_code_crm', 'worker_code_other')",
+            &[],
+        )
+        .await
+        .unwrap();
+    client
+        .execute(
+            "delete from provider_keys where id = $1::text::uuid",
+            &[&key_id],
+        )
+        .await
+        .unwrap();
+}
+
 async fn run_error(db: &Db, run_id: &str) -> String {
     let client = db.client().await.unwrap();
     let row = client

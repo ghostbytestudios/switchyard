@@ -2,10 +2,10 @@
 
 import { useEffect, useRef } from 'react';
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import type { WorkflowNode } from '@switchyard/shared';
+import { isFlowNode, type WorkflowNode } from '@switchyard/shared';
 import type { NodeView } from '@/lib/run-state';
 import { describeCron } from '@/lib/cron';
-import { hasTarget, kindLabel, sourceHandles, type NoteNode, type SyNode } from '@/lib/graph-edit';
+import { codeLanguageLabel, hasTarget, kindLabel, sourceHandles, type NoteNode, type SyNode } from '@/lib/graph-edit';
 import { NodeIcon, StatusIcon } from '../icons';
 
 export type { FlowNodeData, NoteNode, SyNode } from '@/lib/graph-edit';
@@ -42,6 +42,7 @@ function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: s
       }
       return { text: kind };
     default:
+      if (node.type === 'code') return { text: `${node.config.tool ? `Tool ${node.config.tool.name}` : 'Code'}, ${codeLanguageLabel[node.config.language]}` };
       if (node.type === 'subworkflow') return { text: node.config.items === undefined ? kind : `${kind}, for each item` };
       if (node.type === 'tool') return { text: node.config.tool ? `Tool, ${node.config.tool}` : 'Tool, none chosen' };
       if (node.type === 'http') return { text: `${node.config.method} ${hostOf(node.config.url)}` };
@@ -68,7 +69,7 @@ export function FlowNode({ id, data, selected }: NodeProps<SyNode>) {
 
   return (
     <div className="sy-node" data-status={status} data-selected={selected || undefined}>
-      {hasTarget(node.type) && <Handle type="target" position={Position.Top} />}
+      {hasTarget(node) && <Handle type="target" position={Position.Top} />}
       <NodeIcon type={node.type} color={status === 'running' ? 'var(--accent)' : 'var(--muted)'} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="name">{node.name}</div>
@@ -76,7 +77,7 @@ export function FlowNode({ id, data, selected }: NodeProps<SyNode>) {
           {sub.text}
         </div>
       </div>
-      <StatusIcon status={status} />
+      {isFlowNode(node) && <StatusIcon status={status} />}
       {outputs.map((h, i) => {
         const left = `${((i + 1) / (outputs.length + 1)) * 100}%`;
         return (
