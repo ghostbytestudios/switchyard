@@ -1109,6 +1109,38 @@
                       "pattern": "^[@A-Za-z0-9][A-Za-z0-9._/@[\\],=<>~!^*+-]*$"
                     }
                   },
+                  "secrets": {
+                    "default": [],
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "connection",
+                            "model"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "kind",
+                        "id"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
                   "retries": {
                     "default": 0,
                     "type": "integer",
@@ -1142,6 +1174,7 @@
                   "language",
                   "code",
                   "packages",
+                  "secrets",
                   "retries",
                   "timeoutMs",
                   "memoryMb",

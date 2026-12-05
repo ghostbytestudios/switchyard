@@ -23,6 +23,7 @@ fn code_graph(retries: u64, error_branch: bool) -> WorkflowGraph {
             { "type": "trigger", "id": "start", "name": "Start", "position": at(), "config": { "kind": "manual" } },
             { "type": "code", "id": "work", "name": "Work", "position": at(), "config": {
                 "language": "python", "code": "def main(ctx):\n    return ctx", "packages": ["langchain==0.3.1"],
+                "secrets": [{ "name": "CRM_TOKEN", "kind": "connection", "id": "c1" }, { "name": "LLM_KEY", "kind": "model", "id": "m1" }],
                 "retries": retries, "timeoutMs": 30000, "memoryMb": 256, "writeState": { "answer": "{{ output.text }}" } } },
             { "type": "output", "id": "end", "name": "End", "position": at(), "config": { "template": "{{ nodes.work.output.text }} / {{ $state.answer }}" } },
             { "type": "output", "id": "rescue", "name": "Rescue", "position": at(), "config": { "template": "Problem: {{ nodes.work.output.error }}" } }
@@ -100,6 +101,17 @@ fn a_code_node_sends_the_code_and_the_context_to_the_runner() {
     assert_eq!(seen[0].node_id, "work");
     assert_eq!(seen[0].language, "python");
     assert_eq!(seen[0].packages, vec!["langchain==0.3.1".to_string()]);
+    assert_eq!(
+        seen[0]
+            .secrets
+            .iter()
+            .map(|s| (s.name.as_str(), s.kind.as_str(), s.id.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("CRM_TOKEN", "connection", "c1"),
+            ("LLM_KEY", "model", "m1")
+        ]
+    );
     assert_eq!(seen[0].timeout_ms, 30000);
     assert_eq!(seen[0].memory_mb, 256);
     assert_eq!(seen[0].context["input"], json!({ "text": "hello" }));

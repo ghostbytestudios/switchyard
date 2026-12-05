@@ -3,12 +3,20 @@ use serde_json::Value;
 pub const MAX_LOG_LINES: usize = 200;
 pub const MAX_LOG_CHARS: usize = 2000;
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeSecret {
+    pub name: String,
+    pub kind: String,
+    pub id: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct CodeRequest {
     pub node_id: String,
     pub language: String,
     pub code: String,
     pub packages: Vec<String>,
+    pub secrets: Vec<CodeSecret>,
     pub context: Value,
     pub timeout_ms: i64,
     pub memory_mb: i64,

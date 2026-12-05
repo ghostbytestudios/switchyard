@@ -5,7 +5,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use serde_json::{json, Map, Number, Value};
 
-use crate::code::{trim_logs, CodeLog, CodeRequest, CodeRunner};
+use crate::code::{trim_logs, CodeLog, CodeRequest, CodeRunner, CodeSecret};
 use crate::conditions::{conditions_of, test_group};
 use crate::graph::{
     is_error_edge, is_loop_edge, is_loop_kind, loop_body, validate_graph, GraphError,
@@ -842,6 +842,15 @@ impl Engine<'_, '_> {
             language: config.language.to_string(),
             code: config.code.to_string(),
             packages: config.packages.iter().map(|p| p.to_string()).collect(),
+            secrets: config
+                .secrets
+                .iter()
+                .map(|secret| CodeSecret {
+                    name: secret.name.to_string(),
+                    kind: secret.kind.to_string(),
+                    id: secret.id.to_string(),
+                })
+                .collect(),
             context,
             timeout_ms: config.timeout_ms,
             memory_mb: config.memory_mb,

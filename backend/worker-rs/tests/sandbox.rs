@@ -3,8 +3,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use switchyard_engine::{CodeRequest, CodeRunner};
-use switchyard_worker::sandbox::HttpRunner;
+use switchyard_engine::{CodeRequest, CodeRunner, CodeSecret};
+use switchyard_worker::sandbox::{CodeSecrets, HttpRunner, SecretValue};
 
 type Seen = Arc<Mutex<Vec<(String, Value)>>>;
 
@@ -55,6 +55,7 @@ fn request() -> CodeRequest {
         language: "python".into(),
         code: "def main(ctx):\n    return 1\n".into(),
         packages: vec!["langchain".into()],
+        secrets: vec![],
         context: json!({ "input": { "text": "hi" } }),
         timeout_ms: 5000,
         memory_mb: 256,
@@ -65,6 +66,7 @@ fn runner(url: &str) -> HttpRunner {
     HttpRunner::new(
         url,
         "token-0123456789abcdef",
+        CodeSecrets::new(),
         Arc::new(AtomicBool::new(false)),
     )
 }
@@ -130,10 +132,82 @@ fn a_wrong_token_and_a_cancelled_run_are_failures() {
         .starts_with("The code runner refused the token of the worker."));
     assert!(!refused.retryable);
 
-    let cancelled = HttpRunner::new(&url, "token", Arc::new(AtomicBool::new(true)))
-        .run(&request())
-        .err()
-        .unwrap();
+    let cancelled = HttpRunner::new(
+        &url,
+        "token",
+        CodeSecrets::new(),
+        Arc::new(AtomicBool::new(true)),
+    )
+    .run(&request())
+    .err()
+    .unwrap();
     assert_eq!(cancelled.message, "The run was cancelled.");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_worker_sends_only_the_secrets_that_the_node_names() {
+    let (url, seen) = runner_server(
+        200,
+        json!({ "ok": true, "output": 1, "retryable": false, "ms": 3, "logs": [] }),
+    );
+    let mut secrets = CodeSecrets::new();
+    secrets.insert(
+        ("connection".into(), "c1".into()),
+        SecretValue {
+            value: "crm-token".into(),
+            ..SecretValue::default()
+        },
+    );
+    secrets.insert(
+        ("model".into(), "m1".into()),
+        SecretValue {
+            value: "model-key".into(),
+            base_url: Some("http://models.internal/v1".into()),
+            model: Some("local-model".into()),
+        },
+    );
+    secrets.insert(
+        ("connection".into(), "c2".into()),
+        SecretValue {
+            value: "not-for-this-node".into(),
+            ..SecretValue::default()
+        },
+    );
+    let runner = HttpRunner::new(
+        &url,
+        "token-0123456789abcdef",
+        secrets,
+        Arc::new(AtomicBool::new(false)),
+    );
+    let secret = |name: &str, kind: &str, id: &str| CodeSecret {
+        name: name.into(),
+        kind: kind.into(),
+        id: id.into(),
+    };
+    let mut with_secrets = request();
+    with_secrets.secrets = vec![
+        secret("CRM_TOKEN", "connection", "c1"),
+        secret("LLM_KEY", "model", "m1"),
+    ];
+    assert!(runner.run(&with_secrets).is_ok());
+    assert_eq!(
+        seen.lock().unwrap()[0].1["env"],
+        json!({
+            "CRM_TOKEN": "crm-token",
+            "LLM_KEY": "model-key",
+            "LLM_KEY_BASE_URL": "http://models.internal/v1",
+            "LLM_KEY_MODEL": "local-model"
+        })
+    );
+
+    let mut missing = request();
+    missing.secrets = vec![secret("OTHER", "connection", "c9")];
+    let failure = runner.run(&missing).err().unwrap();
+    assert!(!failure.retryable);
+    assert_eq!(
+        failure.message,
+        "The secret OTHER is not available. Select its connection again in the node."
+    );
     assert_eq!(seen.lock().unwrap().len(), 1);
 }

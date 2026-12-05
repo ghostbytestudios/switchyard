@@ -173,12 +173,28 @@ export const defaultCode: Record<(typeof codeLanguages)[number], string> = {
     'type Context = {\n  input: Record<string, unknown>;\n  state: Record<string, unknown>;\n  vars: Record<string, unknown>;\n  nodes: Record<string, { output: unknown }>;\n};\n\nexport async function main(ctx: Context) {\n  const text = String(ctx.input.text ?? "");\n  return { text: text.toUpperCase() };\n}\n',
 };
 
+const reservedSecretName = /^(PATH|HOME|TMPDIR|LANG|LD_PRELOAD|LD_LIBRARY_PATH|PYTHON.*|NODE_.*)$/;
+
+export const codeSecret = z.object({
+  name: z
+    .string()
+    .regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'The name of a secret has capital letters, digits and underscores, and starts with a letter.')
+    .refine((name) => !reservedSecretName.test(name), 'The sandbox keeps this name for its own use.'),
+  kind: z.enum(['connection', 'model']),
+  id: z.string().min(1, 'Select a connection or a model key.').max(64),
+});
+
 export const codeNode = z.object({
   type: z.literal('code'),
   config: z.object({
     language: z.enum(codeLanguages).default('python'),
     code: z.string().min(1, 'A code node needs code.').max(50_000),
     packages: z.array(packageSpec).max(20).default([]),
+    secrets: z
+      .array(codeSecret)
+      .max(10)
+      .default([])
+      .refine((list) => new Set(list.map((item) => item.name)).size === list.length, 'Each secret needs a different name.'),
     retries: z.number().int().min(0).max(5).default(0),
     timeoutMs: z.number().int().min(1000).max(300_000).default(60_000),
     memoryMb: z.number().int().min(128).max(4096).default(512),

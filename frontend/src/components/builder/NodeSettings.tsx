@@ -615,7 +615,108 @@ const packageHint: Record<CodeLanguage, string> = {
   typescript: 'One package on each line, for example langchain or @langchain/core@0.3.0. The sandbox installs them with npm before the code runs.',
 };
 
-function CodeFields({ node, set }: { node: NodeOf<'code'>; set: (c: NodeOf<'code'>['config']) => void }) {
+type CodeSecret = NodeOf<'code'>['config']['secrets'][number];
+
+const secretExample: Record<CodeLanguage, string> = {
+  python: 'os.environ["OPENAI_API_KEY"]',
+  javascript: 'process.env.OPENAI_API_KEY',
+  typescript: 'process.env.OPENAI_API_KEY',
+};
+
+function SecretFields({
+  value,
+  language,
+  models,
+  connections,
+  onChange,
+}: {
+  value: CodeSecret[];
+  language: CodeLanguage;
+  models: ModelOption[];
+  connections: ConnectionOption[];
+  onChange: (next: CodeSecret[]) => void;
+}) {
+  const set = (i: number, next: CodeSecret) => onChange(value.map((item, j) => (j === i ? next : item)));
+  const empty = models.length === 0 && connections.length === 0;
+  const add = () => {
+    let name = 'API_KEY';
+    for (let n = 2; value.some((item) => item.name === name); n++) name = `API_KEY_${n}`;
+    const first = models[0] ? { kind: 'model' as const, id: models[0].id } : { kind: 'connection' as const, id: connections[0]?.id ?? '' };
+    onChange([...value, { name, ...first }]);
+  };
+  return (
+    <fieldset className="kv">
+      <legend>Secrets</legend>
+      {value.length === 0 && <p className="hint">None. The code gets no keys and no connections.</p>}
+      {value.map((item, i) => {
+        const known = item.kind === 'model' ? models.some((m) => m.id === item.id) : connections.some((c) => c.id === item.id);
+        return (
+          <div key={i} className="kv-row">
+            <input
+              type="text"
+              aria-label={`Secret name ${i + 1}`}
+              value={item.name}
+              maxLength={64}
+              className="mono-input"
+              onChange={(e) => set(i, { ...item, name: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })}
+            />
+            <select
+              aria-label={`Secret source ${i + 1}`}
+              value={`${item.kind}:${item.id}`}
+              onChange={(e) => {
+                const [kind, id] = e.target.value.split(':');
+                set(i, { ...item, kind: kind as CodeSecret['kind'], id: id ?? '' });
+              }}
+            >
+              {!known && <option value={`${item.kind}:${item.id}`}>Not available</option>}
+              {models.length > 0 && (
+                <optgroup label="Model keys">
+                  {models.map((m) => (
+                    <option key={m.id} value={`model:${m.id}`}>
+                      {modelLabel(m)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {connections.length > 0 && (
+                <optgroup label="Connections">
+                  {connections.map((c) => (
+                    <option key={c.id} value={`connection:${c.id}`}>
+                      {c.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+            <button type="button" className="btn btn-sm icon-btn" aria-label={`Remove ${item.name || 'secret'}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+              ×
+            </button>
+          </div>
+        );
+      })}
+      <button type="button" className="btn btn-sm" onClick={add} disabled={empty || value.length >= 10}>
+        Add secret
+      </button>
+      <p className="hint">
+        {empty
+          ? 'Add a model key on the Models page or a connection on the Connectors page first.'
+          : `The sandbox gets only these secrets, as environment variables. Read one with ${secretExample[language]}. A model key also gives NAME_BASE_URL and NAME_MODEL when the key has them. The code can send a secret to any address, thus give it only the secrets that it needs.`}
+      </p>
+    </fieldset>
+  );
+}
+
+function CodeFields({
+  node,
+  models,
+  connections,
+  set,
+}: {
+  node: NodeOf<'code'>;
+  models: ModelOption[];
+  connections: ConnectionOption[];
+  set: (c: NodeOf<'code'>['config']) => void;
+}) {
   const c = node.config;
   const [packages, setPackages] = useState(c.packages.join('\n'));
   return (
@@ -688,6 +789,7 @@ function CodeFields({ node, set }: { node: NodeOf<'code'>; set: (c: NodeOf<'code
           />
         )}
       </Field>
+      <SecretFields value={c.secrets} language={c.language} models={models} connections={connections} onChange={(secrets) => set({ ...c, secrets })} />
       <div className="field-row">
         <Field label="Time limit in seconds" hint="From 1 to 300.">
           {(id) => <input id={id} type="number" min={1} max={300} value={Math.round(c.timeoutMs / 1000)} onChange={(e) => set({ ...c, timeoutMs: Number(e.target.value) * 1000 })} />}
@@ -878,7 +980,7 @@ function ConfigFields({
     case 'subworkflow':
       return <SubworkflowFields node={node} workflows={workflows} set={(config) => onChange({ ...node, config })} />;
     case 'code':
-      return <CodeFields node={node} set={(config) => onChange({ ...node, config })} />;
+      return <CodeFields node={node} models={models} connections={connections} set={(config) => onChange({ ...node, config })} />;
     case 'approval':
       return (
         <>

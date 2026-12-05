@@ -10,7 +10,7 @@ pub mod schema_check;
 pub mod template;
 pub mod tools;
 
-pub use code::{CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner};
+pub use code::{CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner, CodeSecret};
 pub use executor::{
     execute_run, execute_run_with, ExecuteOptions, Hooks, LoopState, NodeRecord, RunResult,
     RunSnapshot,

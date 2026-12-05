@@ -260,7 +260,7 @@ suite('backend against Postgres', () => {
             name: 'Run code',
             type: 'code',
             position: { x: 0, y: 400 },
-            config: { language: 'python', code: 'def main(ctx):\n    return 1\n', packages: ['langchain'], retries: 0, timeoutMs: 60_000, memoryMb: 512, writeState: {} },
+            config: { language: 'python', code: 'def main(ctx):\n    return 1\n', packages: ['langchain'], secrets: [], retries: 0, timeoutMs: 60_000, memoryMb: 512, writeState: {} },
           },
         ],
       };
@@ -271,6 +271,24 @@ suite('backend against Postgres', () => {
         await expect(saveVersion(own, wf.id, withCode)).rejects.toMatchObject({ status: 403, message: expect.stringMatching(/self-hosted installation/) });
         process.env.CODE_RUNNER_URL = 'http://runner:8788';
         expect((await saveVersion(own, wf.id, withCode)).version).toBe(2);
+        const crm = await saveConnection(own, { name: 'code_crm', kind: 'bearer', host: 'crm.example.com', secret: 'x' });
+        const withSecrets = (secrets: unknown[]) => ({
+          ...withCode,
+          nodes: withCode.nodes.map((n) => (n.id === 'code_1' ? { ...n, config: { ...n.config, secrets } } : n)),
+        });
+        expect((await saveVersion(own, wf.id, withSecrets([{ name: 'CRM_TOKEN', kind: 'connection', id: crm.id }]))).version).toBe(3);
+        await expect(saveVersion(own, wf.id, withSecrets([{ name: 'CRM_TOKEN', kind: 'connection', id: '00000000-0000-4000-8000-000000000000' }]))).rejects.toMatchObject({
+          status: 400,
+          message: expect.stringMatching(/connection that does not exist for the secret CRM_TOKEN/),
+        });
+        await expect(saveVersion(own, wf.id, withSecrets([{ name: 'LLM_KEY', kind: 'model', id: crm.id }]))).rejects.toMatchObject({
+          status: 400,
+          message: expect.stringMatching(/model key that does not exist/),
+        });
+        await expect(saveVersion(own, wf.id, withSecrets([{ name: 'PATH', kind: 'connection', id: crm.id }]))).rejects.toMatchObject({ status: 400 });
+        await expect(
+          saveVersion(own, wf.id, withSecrets([{ name: 'A', kind: 'connection', id: crm.id }, { name: 'A', kind: 'connection', id: crm.id }])),
+        ).rejects.toMatchObject({ status: 400 });
         await expect(saveVersion(acme, triageId, withCode)).rejects.toMatchObject({ status: 403, message: expect.stringMatching(/code nodes/) });
       } finally {
         if (before.demo !== undefined) process.env.SWITCHYARD_DEMO_EXTERNAL = before.demo;

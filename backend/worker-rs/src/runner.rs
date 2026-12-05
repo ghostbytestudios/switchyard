@@ -77,10 +77,16 @@ pub async fn process_run(
     )
     .await?;
     secrets.extend(tool_secrets);
+    let code = if tools.external() {
+        let (code_secrets, plain) =
+            crate::sandbox::load_secrets(db, private_key, tenant_id, &all).await?;
+        secrets.extend(plain);
+        crate::sandbox::HttpRunner::from_env(code_secrets, cancel.clone())
+            .map(|runner| Box::new(runner) as Box<dyn CodeRunner>)
+    } else {
+        None
+    };
     let secrets = Arc::new(secrets);
-
-    let code = crate::sandbox::HttpRunner::from_env(cancel.clone())
-        .map(|runner| Box::new(runner) as Box<dyn CodeRunner>);
 
     let (event_tx, event_rx) = mpsc::unbounded_channel::<Value>();
     let flusher = {

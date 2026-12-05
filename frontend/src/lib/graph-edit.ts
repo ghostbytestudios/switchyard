@@ -339,7 +339,7 @@ export function defaultNode(type: NodeType, id: string, position: XYPosition, to
     case 'subworkflow':
       return { ...base, name: 'Run a workflow', type, config: { workflowId: '', input: '{{ $input }}', maxItems: 50, concurrency: 1, writeState: {} } };
     case 'code':
-      return { ...base, name: 'Run code', type, config: { language: 'python', code: defaultCode.python, packages: [], retries: 0, timeoutMs: 60_000, memoryMb: 512, writeState: {} } };
+      return { ...base, name: 'Run code', type, config: { language: 'python', code: defaultCode.python, packages: [], secrets: [], retries: 0, timeoutMs: 60_000, memoryMb: 512, writeState: {} } };
     case 'approval':
       return { ...base, type, config: { message: 'Review before continuing', role: 'approver', maxRevisions: 1 } };
     case 'output':

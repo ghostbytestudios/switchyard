@@ -253,6 +253,17 @@ async function checkExternal(t: TenantTx, ctx: Ctx, graph: WorkflowGraph) {
       throw new ApiError(400, `The node "${node.name}" uses a connection that does not exist.`);
     }
   }
+  const secrets = graph.nodes.flatMap((n) => (n.type === 'code' ? n.config.secrets.map((secret) => ({ node: n.name, ...secret })) : []));
+  if (secrets.length === 0) return;
+  const keys = new Set((await t.select({ id: schema.providerKeys.id }).from(schema.providerKeys)).map((k) => k.id));
+  for (const secret of secrets) {
+    if (secret.kind === 'connection' && !known.has(secret.id)) {
+      throw new ApiError(400, `The node "${secret.node}" uses a connection that does not exist for the secret ${secret.name}.`);
+    }
+    if (secret.kind === 'model' && !keys.has(secret.id)) {
+      throw new ApiError(400, `The node "${secret.node}" uses a model key that does not exist for the secret ${secret.name}.`);
+    }
+  }
 }
 
 async function checkSubworkflows(t: TenantTx, workflowId: string | null, graph: WorkflowGraph) {

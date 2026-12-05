@@ -123,6 +123,10 @@ impl WorkerTools {
         }
     }
 
+    pub fn external(&self) -> bool {
+        self.external
+    }
+
     fn mcp_tool(&self, name: &str) -> Option<(&str, &McpServer, &McpTool)> {
         let (server_name, tool_name) = name.split_once('.')?;
         let (key, server) = self.mcp.get_key_value(server_name)?;
@@ -344,12 +348,12 @@ pub async fn load(
     net: NetPolicy,
     cancel: Arc<AtomicBool>,
 ) -> Result<(WorkerTools, Vec<String>)> {
-    let uses_http = graph
+    let uses_external = graph
         .nodes
         .iter()
-        .any(|node| matches!(node, WorkflowNode::Http { .. }));
+        .any(|node| matches!(node, WorkflowNode::Http { .. } | WorkflowNode::Code { .. }));
     let tool_names = wanted_tools(graph);
-    if !uses_http && tool_names.is_empty() {
+    if !uses_external && tool_names.is_empty() {
         return Ok((
             WorkerTools::new(net, false, ToolSet::default(), cancel),
             Vec::new(),
