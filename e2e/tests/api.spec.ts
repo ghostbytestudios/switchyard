@@ -258,3 +258,20 @@ test('the Python client runs a workflow, answers an approval and streams the eve
   expect(JSON.stringify(result.done.output)).toContain('Approved: From Python');
   expect(result.refused).toEqual([409, 'conflict']);
 });
+
+test('the API reference and the OpenAPI document open with no sign-in', async ({ page, request, baseURL }) => {
+  const res = await request.get('/api/v1/openapi.json');
+  expect(res.status()).toBe(200);
+  const document = (await res.json()) as { openapi: string; servers: { url: string }[]; paths: Record<string, unknown> };
+  expect(document.openapi).toBe('3.1.0');
+  expect(document.servers[0]!.url).toBe(`${baseURL}/api/v1`);
+  expect(Object.keys(document.paths)).toContain('/workflows/{workflowId}/runs');
+
+  await page.goto('/docs/api');
+  await expect(page.getByRole('heading', { name: 'Switchyard API', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Start a run', level: 3 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Answer an approval', level: 3 })).toBeVisible();
+  await expect(page.getByText(`curl -X POST "${baseURL}/api/v1/workflows/`).first()).toBeVisible();
+  await page.getByRole('navigation', { name: 'Operations' }).getByRole('link', { name: /Cancel a run/ }).click();
+  await expect(page).toHaveURL(/#cancelRun$/);
+});

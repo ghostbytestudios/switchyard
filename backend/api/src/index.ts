@@ -8,3 +8,4 @@ export * from './members';
 export * from './connections';
 export * from './tools';
 export * from './public';
+export * from './openapi';
