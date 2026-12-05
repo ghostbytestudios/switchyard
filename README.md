@@ -33,6 +33,7 @@ A team uses real models with its own key in its own workspace. The browser-facin
 - **Demo** at `/demo`. A visitor opens a shared demo workspace and does not need an account. The demo functions stay in the demo workspace.
 - **Workspaces** with the owner, editor, approver and viewer roles. Postgres row-level security keeps the tenants apart. The code does not depend on `where` clauses for this.
 - **Flow state and variables.** Agents write to `$state`. Templates read `{{ $vars.company_name }}` and `{{ nodes.triage.output }}`.
+- **Workflows from an empty canvas.** You can also import a workflow from a JSON export, and duplicate, rename and delete a workflow.
 - **JSON export and a webhook trigger.** The webhook uses a workspace API key.
 - **Templates gallery** in the demo workspace.
 - **A durable queue** with retries, a dead-letter queue and schedules. The queue is native in Postgres. The Rust worker drives it.
@@ -244,7 +245,7 @@ DATABASE_URL=... cargo test --manifest-path backend/worker-rs/Cargo.toml -- --te
 
 ### Browser tests
 
-The browser tests in `e2e/` use Playwright. They open the demo, run the triage workflow through a rejection and an approval, run a for-each workflow, add a sub-workflow node and save a new version of a workflow. They use the local Postgres, the worker and the web app.
+The browser tests in `e2e/` use Playwright. They open the demo, run the triage workflow through a rejection and an approval, run a for-each workflow, add a sub-workflow node and save a new version of a workflow. They also make a local account and make sure that its workspace has no demo function. They use the local Postgres, the worker and the web app.
 
 ```bash
 npx playwright install chromium

@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { nextOccurrences, schema, syncSchedule, type TenantTx } from '@switchyard/db';
 import { GraphError, scheduleOf, templates, validateGraph } from '@switchyard/engine';
 import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
@@ -53,16 +53,162 @@ export async function createFromTemplate(ctx: Ctx, slug: string) {
   if (!template) throw new ApiError(404, 'Template not found.');
   return tx(ctx, async (t) => {
     if (!(await isDemoWorkspace(t, ctx))) throw new ApiError(403, 'Templates are available only in the demo workspace.');
+    return insertWorkflow(t, ctx, template, { template: slug });
+  });
+}
+
+const NAME_MAX = 80;
+const DESCRIPTION_MAX = 500;
+const SAMPLE_MAX = 20_000;
+export const WORKFLOW_FORMAT = 'switchyard.workflow/v1';
+
+function cleanName(input: unknown): string {
+  const name = typeof input === 'string' ? input.trim() : '';
+  if (!name) throw new ApiError(400, 'A workflow needs a name.');
+  if (name.length > NAME_MAX) throw new ApiError(400, `A workflow name can have ${NAME_MAX} characters at most.`);
+  return name;
+}
+
+function cleanDescription(input: unknown): string {
+  const description = typeof input === 'string' ? input.trim() : '';
+  if (description.length > DESCRIPTION_MAX) {
+    throw new ApiError(400, `A workflow description can have ${DESCRIPTION_MAX} characters at most.`);
+  }
+  return description;
+}
+
+function cleanSample(input: unknown): { text: string } {
+  const text = (input as { text?: unknown } | null | undefined)?.text;
+  return { text: typeof text === 'string' ? text.slice(0, SAMPLE_MAX) : '' };
+}
+
+export function blankGraph(): WorkflowGraph {
+  return {
+    nodes: [{ id: 'trigger_1', name: 'Start', type: 'trigger', position: { x: 0, y: 0 }, config: { kind: 'manual' } }],
+    edges: [],
+    state: {},
+  };
+}
+
+type NewWorkflow = { name: string; description: string; sampleInput: { text: string }; graph: WorkflowGraph };
+
+async function insertWorkflow(t: TenantTx, ctx: Ctx, input: NewWorkflow, source: Record<string, unknown>) {
+  const [wf] = await t
+    .insert(schema.workflows)
+    .values({ tenantId: ctx.tenantId, name: input.name, description: input.description, sampleInput: input.sampleInput })
+    .returning();
+  await t
+    .insert(schema.workflowVersions)
+    .values({ tenantId: ctx.tenantId, workflowId: wf!.id, version: 1, graph: input.graph, createdBy: ctx.userId });
+  await applySchedule(t, ctx, wf!.id, input.graph);
+  await audit(t, ctx, 'workflow.created', wf!.id, source);
+  return wf!;
+}
+
+export async function createBlank(ctx: Ctx, input: { name?: unknown; description?: unknown }) {
+  requireRole(ctx, 'edit');
+  const name = cleanName(input.name);
+  const description = cleanDescription(input.description);
+  return tx(ctx, (t) => insertWorkflow(t, ctx, { name, description, sampleInput: { text: '' }, graph: blankGraph() }, { blank: true }));
+}
+
+export async function importWorkflow(ctx: Ctx, input: unknown) {
+  requireRole(ctx, 'edit');
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ApiError(400, 'The file is not a workflow export.');
+  const file = input as { format?: unknown; name?: unknown; description?: unknown; sampleInput?: unknown; graph?: unknown };
+  if (file.format !== WORKFLOW_FORMAT) {
+    throw new ApiError(400, `The file is not a Switchyard workflow export. The format must be "${WORKFLOW_FORMAT}".`);
+  }
+  const name = cleanName(file.name);
+  const description = cleanDescription(file.description);
+  const graph = parseGraph(file.graph);
+  await checkSchedule(graph);
+  return tx(ctx, async (t) => {
+    await checkExternal(t, ctx, graph);
+    await checkSubworkflows(t, null, graph);
+    return insertWorkflow(t, ctx, { name, description, sampleInput: cleanSample(file.sampleInput), graph }, { imported: true });
+  });
+}
+
+function copyName(name: string, taken: Set<string>): string {
+  const base = name.replace(/ \(copy(?: \d+)?\)$/, '');
+  for (let i = 1; ; i++) {
+    const suffix = i === 1 ? ' (copy)' : ` (copy ${i})`;
+    const candidate = `${base.slice(0, NAME_MAX - suffix.length)}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+export async function duplicateWorkflow(ctx: Ctx, workflowId: string) {
+  requireRole(ctx, 'edit');
+  return tx(ctx, async (t) => {
+    const [wf] = await t.select().from(schema.workflows).where(eq(schema.workflows.id, workflowId));
+    if (!wf) throw new ApiError(404, 'Workflow not found.');
+    const [version] = await t
+      .select()
+      .from(schema.workflowVersions)
+      .where(and(eq(schema.workflowVersions.workflowId, workflowId), eq(schema.workflowVersions.version, wf.currentVersion)));
+    if (!version) throw new ApiError(404, 'Workflow not found.');
+    const taken = new Set((await t.select({ name: schema.workflows.name }).from(schema.workflows)).map((w) => w.name));
+    return insertWorkflow(
+      t,
+      ctx,
+      { name: copyName(wf.name, taken), description: wf.description, sampleInput: wf.sampleInput, graph: version.graph },
+      { duplicateOf: workflowId },
+    );
+  });
+}
+
+export async function renameWorkflow(ctx: Ctx, workflowId: string, input: { name?: unknown; description?: unknown }) {
+  requireRole(ctx, 'edit');
+  const name = cleanName(input.name);
+  const description = input.description === undefined ? undefined : cleanDescription(input.description);
+  return tx(ctx, async (t) => {
     const [wf] = await t
-      .insert(schema.workflows)
-      .values({ tenantId: ctx.tenantId, name: template.name, description: template.description, sampleInput: template.sampleInput })
+      .update(schema.workflows)
+      .set({ name, ...(description === undefined ? {} : { description }), updatedAt: new Date() })
+      .where(eq(schema.workflows.id, workflowId))
       .returning();
-    await t
-      .insert(schema.workflowVersions)
-      .values({ tenantId: ctx.tenantId, workflowId: wf!.id, version: 1, graph: template.graph, createdBy: ctx.userId });
-    await applySchedule(t, ctx, wf!.id, template.graph);
-    await audit(t, ctx, 'workflow.created', wf!.id, { template: slug });
-    return wf!;
+    if (!wf) throw new ApiError(404, 'Workflow not found.');
+    await audit(t, ctx, 'workflow.renamed', workflowId, { name });
+    return wf;
+  });
+}
+
+export async function deleteWorkflow(ctx: Ctx, workflowId: string) {
+  requireRole(ctx, 'edit');
+  return tx(ctx, async (t) => {
+    const [wf] = await t.select().from(schema.workflows).where(eq(schema.workflows.id, workflowId)).for('update');
+    if (!wf) throw new ApiError(404, 'Workflow not found.');
+    if (await isDemoWorkspace(t, ctx)) {
+      const [first] = await t
+        .select({ createdBy: schema.workflowVersions.createdBy })
+        .from(schema.workflowVersions)
+        .where(and(eq(schema.workflowVersions.workflowId, workflowId), eq(schema.workflowVersions.version, 1)));
+      if (!first?.createdBy) throw new ApiError(403, 'This workflow is an example of the demo workspace. You cannot delete it.');
+    }
+    const active = await t
+      .select({ id: schema.runs.id })
+      .from(schema.runs)
+      .where(and(eq(schema.runs.workflowId, workflowId), inArray(schema.runs.status, ['queued', 'running', 'waiting'])))
+      .limit(1);
+    if (active.length > 0) throw new ApiError(409, 'This workflow has a run in progress. Cancel the run or wait until it stops, then delete the workflow.');
+    const others = await t
+      .select({ name: schema.workflows.name, graph: schema.workflowVersions.graph })
+      .from(schema.workflows)
+      .innerJoin(
+        schema.workflowVersions,
+        and(eq(schema.workflowVersions.workflowId, schema.workflows.id), eq(schema.workflowVersions.version, schema.workflows.currentVersion)),
+      )
+      .where(ne(schema.workflows.id, workflowId));
+    const users = others.filter((o) => o.graph.nodes.some((n) => n.type === 'subworkflow' && n.config.workflowId === workflowId));
+    if (users.length > 0) {
+      const names = users.slice(0, 3).map((u) => `"${u.name}"`).join(', ');
+      throw new ApiError(409, `A sub-workflow node in ${names}${users.length > 3 ? ' and other workflows' : ''} runs this workflow. Remove that node first, then delete the workflow.`);
+    }
+    await t.delete(schema.workflows).where(eq(schema.workflows.id, workflowId));
+    await audit(t, ctx, 'workflow.deleted', workflowId, { name: wf.name });
+    return { id: workflowId };
   });
 }
 
@@ -105,7 +251,7 @@ async function checkExternal(t: TenantTx, ctx: Ctx, graph: WorkflowGraph) {
   }
 }
 
-async function checkSubworkflows(t: TenantTx, workflowId: string, graph: WorkflowGraph) {
+async function checkSubworkflows(t: TenantTx, workflowId: string | null, graph: WorkflowGraph) {
   const calls = graph.nodes.filter((n) => n.type === 'subworkflow');
   if (calls.length === 0) return;
   const known = new Set((await t.select({ id: schema.workflows.id }).from(schema.workflows)).map((w) => w.id));
@@ -141,6 +287,12 @@ export async function saveVersion(ctx: Ctx, workflowId: string, graphInput: unkn
 
 export async function exportWorkflow(ctx: Ctx, workflowId: string) {
   const { workflow, version } = await getWorkflow(ctx, workflowId);
-  return { format: 'switchyard.workflow/v1', name: workflow.name, description: workflow.description, graph: version.graph };
+  return {
+    format: WORKFLOW_FORMAT,
+    name: workflow.name,
+    description: workflow.description,
+    sampleInput: workflow.sampleInput,
+    graph: version.graph,
+  };
 }
 

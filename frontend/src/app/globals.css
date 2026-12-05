@@ -271,6 +271,25 @@ textarea { padding: 8px 10px; resize: vertical; line-height: 1.5; }
 .lane-slot { position: relative; flex: 0 0 300px; }
 .list a .grow, .list a > div:first-child { flex: 1 1 auto; min-width: 0; }
 
+.wf-create { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.wf-create-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.wf-row { display: flex; align-items: center; }
+.wf-row > a { flex: 1 1 auto; min-width: 0; }
+.wf-row:hover { background: var(--surface); }
+.wf-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding: 0 16px 0 4px; }
+.wf-actions-error { flex: 1 1 100%; margin: 0; font-size: 12px; text-align: right; }
+.modal {
+  width: min(460px, calc(100vw - 32px)); padding: 0;
+  background: var(--bg-chrome); color: var(--text);
+  border: 1px solid var(--line-strong); border-radius: 12px;
+}
+.modal::backdrop { background: rgb(8 10 14 / 0.6); }
+.modal-body { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.modal-body h2 { font-size: 16px; }
+.modal-form { display: flex; flex-direction: column; gap: 14px; }
+.modal-form input[type='text'], .modal-form textarea { width: 100%; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
 @media (max-width: 768px) {
   .topbar { gap: 8px 12px; padding: 10px 14px; }
   .brand { flex: 1 1 auto; order: 0; }
@@ -301,6 +320,10 @@ textarea { padding: 8px 10px; resize: vertical; line-height: 1.5; }
 
 @media (max-width: 640px) {
   .list a, .list .row { flex-wrap: wrap; gap: 6px 12px; }
+  .wf-row { flex-wrap: wrap; }
+  .wf-row > a { flex: 1 1 100%; }
+  .wf-actions { flex: 1 1 100%; justify-content: flex-start; padding: 0 16px 12px; }
+  .wf-create { align-items: stretch; flex: 1 1 100%; }
   .list a .grow, .list .row .grow { flex: 1 1 100%; }
 
   .inline-form { flex-direction: column; align-items: stretch; }
