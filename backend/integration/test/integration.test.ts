@@ -135,7 +135,7 @@ suite('backend against Postgres', () => {
     });
 
     it('saves a sub-workflow node only with a different workflow of the workspace', async () => {
-      const wf = await createFromTemplate(acme, 'support-ticket-triage');
+      const wf = await createFromTemplate(acme, 'incident-summary');
       const { version } = await getWorkflow(acme, wf.id);
       const [foreign] = await listWorkflows(globex);
       const withCall = (workflowId: string): WorkflowGraph => ({

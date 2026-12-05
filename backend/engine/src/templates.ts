@@ -254,4 +254,64 @@ export const dailyIncidentDigest: WorkflowTemplate = {
   },
 };
 
-export const templates: WorkflowTemplate[] = [supportTriage, incidentSummary, dailyIncidentDigest];
+export const ticketBatchRouting: WorkflowTemplate = {
+  slug: 'ticket-batch-routing',
+  name: 'Ticket batch routing',
+  description: 'For each ticket in a list, a model selects a queue. A technical ticket also gets a help article search. The output has one line for each ticket.',
+  sampleInput: {
+    text: '["I was charged twice for invoice INV-2291. Please refund the extra payment.", "The dashboard shows a 502 error after login.", "Where is your office?"]',
+  },
+  graph: {
+    state: {},
+    nodes: [
+      { id: 'start', name: 'Tickets received', type: 'trigger', position: { x: 160, y: 0 }, config: { kind: 'manual' } },
+      { id: 'each', name: 'For each ticket', type: 'foreach', position: { x: 160, y: 110 }, config: { items: '{{ $input.text }}', maxItems: 50 } },
+      {
+        id: 'queue',
+        name: 'Select a queue',
+        type: 'model_router',
+        position: { x: 160, y: 230 },
+        config: {
+          model: 'simulated',
+          instructions: 'Select the queue for the support ticket.',
+          input: '{{ nodes.each.output.item }}',
+          routes: [
+            { route: 'billing', description: 'An invoice, a refund, a charge or a payment' },
+            { route: 'technical', description: 'An error, an outage, a login problem or the dashboard' },
+          ],
+          defaultRoute: 'general',
+          retries: 2,
+          timeoutMs: 20_000,
+          writeState: {},
+        },
+      },
+      {
+        id: 'articles',
+        name: 'Help articles',
+        type: 'tool',
+        position: { x: 30, y: 360 },
+        config: { tool: 'kb.search', args: { query: '{{ nodes.each.output.item }}' }, retries: 2, timeoutMs: 10_000, writeState: {} },
+      },
+      {
+        id: 'line',
+        name: 'Ticket line',
+        type: 'output',
+        position: { x: 160, y: 470 },
+        config: { template: '{{ nodes.queue.output.route }}: {{ nodes.each.output.item }}' },
+      },
+      { id: 'report', name: 'Routing report', type: 'output', position: { x: 440, y: 230 }, config: { template: '{{ nodes.each.output.results }}' } },
+    ],
+    edges: [
+      { id: 'e1', source: 'start', target: 'each' },
+      { id: 'e2', source: 'each', target: 'queue', route: 'each' },
+      { id: 'e3', source: 'queue', target: 'articles', route: 'technical' },
+      { id: 'e4', source: 'queue', target: 'line', route: 'billing' },
+      { id: 'e5', source: 'queue', target: 'line', route: 'general' },
+      { id: 'e6', source: 'articles', target: 'line' },
+      { id: 'e7', source: 'line', target: 'each', loop: true },
+      { id: 'e8', source: 'each', target: 'report', route: 'done' },
+    ],
+  },
+};
+
+export const templates: WorkflowTemplate[] = [supportTriage, incidentSummary, dailyIncidentDigest, ticketBatchRouting];

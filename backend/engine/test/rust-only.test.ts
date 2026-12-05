@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { workflowGraph, type ChaosSettings } from '@switchyard/shared';
-import { builtinTools, createSimulatedProvider, createToolRegistry, executeRun, rustOnlyFeature } from '../src';
+import { builtinTools, createSimulatedProvider, createToolRegistry, executeRun, rustOnlyFeature, templates, validateGraph } from '../src';
 
 const noChaos: ChaosSettings = { failureRate: 0, malformedRate: 0, latencyMs: [0, 0] };
 const at = { x: 0, y: 0 };
@@ -99,5 +99,19 @@ describe('features that only the Rust engine runs', () => {
     });
     expect(rustOnlyFeature(graph)).toBeUndefined();
     expect((await run(graph)).status).toBe('succeeded');
+  });
+});
+
+describe('gallery templates', () => {
+  it('has only templates with a correct graph', () => {
+    for (const template of templates) {
+      expect(() => validateGraph(workflowGraph.parse(template.graph)), template.slug).not.toThrow();
+    }
+  });
+
+  it('has a template that uses the control-flow nodes of the Rust engine', () => {
+    const batch = templates.find((t) => t.slug === 'ticket-batch-routing')!;
+    expect(rustOnlyFeature(batch.graph)).toBe('a for-each node');
+    expect(JSON.parse(batch.sampleInput.text)).toHaveLength(3);
   });
 });
