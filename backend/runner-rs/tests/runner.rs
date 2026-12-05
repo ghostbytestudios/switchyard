@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use switchyard_runner::config::Config;
+use switchyard_runner::exec::Event;
 use switchyard_runner::packages::{cache_key, valid_package};
-use switchyard_runner::run::{run, typescript_ready, RunRequest, RunResponse};
+use switchyard_runner::run::{run, run_with, typescript_ready, RunRequest, RunResponse};
 use switchyard_runner::server::{bind, serve};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -280,7 +281,9 @@ fn each_slot_has_its_own_user_when_the_runner_is_root() {
 }
 
 fn body_of(response: ureq::Response) -> Value {
-    serde_json::from_str(&response.into_string().unwrap()).unwrap()
+    let text = response.into_string().unwrap();
+    let last = text.lines().rfind(|line| !line.trim().is_empty());
+    serde_json::from_str(last.unwrap_or("null")).unwrap()
 }
 
 fn post(url: &str, token: Option<&str>, body: &Value) -> (u16, Value) {
@@ -567,4 +570,139 @@ fn npm_packages_install_one_time_from_the_registry_and_the_code_can_import_them(
         .as_deref()
         .unwrap()
         .starts_with("The packages did not install."));
+}
+
+fn events_of(request: &RunRequest) -> (RunResponse, Vec<Event>) {
+    let mut events = Vec::new();
+    let response = run_with(&config(), 0, request, &mut |event| {
+        if event != Event::Tick {
+            events.push(event);
+        }
+        true
+    });
+    (response, events)
+}
+
+#[test]
+fn code_can_stream_text_and_report_token_use() {
+    let python = request(
+        "def main(ctx):\n    ctx.stream('Hel')\n    ctx.stream('lo')\n    ctx.usage(input_tokens=12, output_tokens=5)\n    print('done')\n    return ctx['input']['text']\n",
+    );
+    let javascript = script(
+        "javascript",
+        "export function main(ctx) {\n  ctx.stream('Hel');\n  ctx.stream('lo');\n  ctx.usage({ inputTokens: 12, outputTokens: 5 });\n  console.log('done');\n  return ctx.input.text;\n}\n",
+    );
+    for request in [python, javascript] {
+        let (response, events) = events_of(&request);
+        assert_eq!(response.error, None);
+        assert_eq!(response.output, Some(json!("hello")));
+        assert!(response.logs.is_empty());
+        let feed: Vec<&Event> = events
+            .iter()
+            .filter(|event| !matches!(event, Event::Log(_)))
+            .collect();
+        assert_eq!(
+            feed,
+            vec![
+                &Event::Text("Hel".into()),
+                &Event::Text("lo".into()),
+                &Event::Usage {
+                    input_tokens: 12,
+                    output_tokens: 5
+                }
+            ]
+        );
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, Event::Log(log) if log.text == "done")));
+    }
+
+    let (response, events) = events_of(&request(
+        "def main(ctx):\n    with open('events.jsonl', 'a') as feed:\n        feed.write('not json\\n{\"type\": \"usage\", \"inputTokens\": -4, \"outputTokens\": 1e30}\\n{\"type\": \"other\"}\\n')\n    ctx.stream('y' * 300000)\n    for _ in range(6):\n        ctx.stream('x' * 200000)\n    ctx.stream('z')\n    return ctx\n",
+    ));
+    assert_eq!(response.error, None);
+    assert_eq!(
+        response.output.unwrap()["input"],
+        json!({ "text": "hello" })
+    );
+    assert_eq!(
+        events[0],
+        Event::Usage {
+            input_tokens: 0,
+            output_tokens: 0
+        }
+    );
+    assert_eq!(events.len(), 6);
+    assert!(events[1..].iter().all(
+        |event| matches!(event, Event::Text(text) if text.len() == 200000 && text.starts_with('x'))
+    ));
+}
+
+fn open_stream(base: &str, token: &str, body: &Value) -> impl Iterator<Item = Value> {
+    use std::io::BufRead;
+    let response = ureq::post(&format!("{base}/run"))
+        .timeout(Duration::from_secs(60))
+        .set("Authorization", &format!("Bearer {token}"))
+        .send_string(&body.to_string())
+        .unwrap();
+    std::io::BufReader::new(response.into_reader())
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+}
+
+#[test]
+fn the_server_sends_the_events_while_the_code_runs_and_stops_code_that_no_worker_waits_for() {
+    let mut config = config();
+    config.slots = 1;
+    let token = config.token.clone();
+    let server = bind(0).unwrap();
+    let port = server.server_addr().to_ip().unwrap().port();
+    std::thread::spawn(move || serve(server, config));
+    let base = format!("http://127.0.0.1:{port}");
+
+    let live = json!({ "language": "python", "code": "import time\n\ndef main(ctx):\n    print('first')\n    ctx.stream('token')\n    ctx.usage(input_tokens=3, output_tokens=4)\n    time.sleep(1.2)\n    return 7\n",
+        "timeoutMs": 10000, "memoryMb": 256 });
+    let started = Instant::now();
+    let mut seen = Vec::new();
+    for line in open_stream(&base, &token, &live) {
+        seen.push((started.elapsed(), line));
+    }
+    let at = |kind: &str| {
+        seen.iter()
+            .find(|(_, line)| line["type"] == kind)
+            .unwrap_or_else(|| panic!("no {kind} line in {seen:?}"))
+    };
+    assert_eq!(
+        at("log").1,
+        json!({ "type": "log", "stream": "stdout", "text": "first" })
+    );
+    assert_eq!(at("text").1, json!({ "type": "text", "text": "token" }));
+    assert_eq!(
+        at("usage").1,
+        json!({ "type": "usage", "inputTokens": 3, "outputTokens": 4 })
+    );
+    let result = at("result");
+    assert_eq!(result.1["ok"], json!(true));
+    assert_eq!(result.1["output"], json!(7));
+    assert_eq!(seen.last().unwrap().1["type"], "result");
+    assert!(at("text").0 + Duration::from_millis(700) < result.0);
+
+    let slow = json!({ "language": "python", "code": "import time\n\ndef main(ctx):\n    print('started')\n    time.sleep(60)\n    return 1\n",
+        "timeoutMs": 120000, "memoryMb": 256 });
+    let mut lines = open_stream(&base, &token, &slow);
+    assert_eq!(lines.next().unwrap()["text"], "started");
+    drop(lines);
+    let quick = json!({ "language": "python", "code": "def main(ctx):\n    return 2\n", "timeoutMs": 10000, "memoryMb": 256 });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let (status, answer) = post(&format!("{base}/run"), Some(&token), &quick);
+        if status == 200 {
+            assert_eq!(answer["output"], json!(2));
+            break;
+        }
+        assert_eq!(status, 429);
+        assert!(Instant::now() < deadline, "the slot did not become free");
+        std::thread::sleep(Duration::from_millis(300));
+    }
 }

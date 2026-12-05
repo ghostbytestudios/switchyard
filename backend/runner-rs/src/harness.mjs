@@ -1,11 +1,20 @@
+import { appendFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const finish = (payload) => writeFile('result.json', payload, 'utf8');
 const fail = (message) => finish(JSON.stringify({ ok: false, error: message }));
 
+const emit = (event) => appendFileSync('events.jsonl', `${JSON.stringify(event)}\n`);
+const count = (value) => Math.max(0, Math.trunc(Number(value) || 0));
+
 try {
-  const ctx = JSON.parse(await readFile('ctx.json', 'utf8'));
+  const data = JSON.parse(await readFile('ctx.json', 'utf8'));
+  const ctx = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  Object.defineProperties(ctx, {
+    stream: { value: (text) => emit({ type: 'text', text: String(text) }) },
+    usage: { value: (use = {}) => emit({ type: 'usage', inputTokens: count(use.inputTokens), outputTokens: count(use.outputTokens) }) },
+  });
   const code = await import(pathToFileURL(process.argv[2]).href);
   const main = typeof code.main === 'function' ? code.main : code.default;
   if (typeof main !== 'function') {

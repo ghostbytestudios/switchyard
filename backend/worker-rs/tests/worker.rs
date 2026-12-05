@@ -1061,14 +1061,14 @@ fn code_runner_server() -> String {
             let _ = reader.read_exact(&mut body);
             let sent: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let key = sent["env"]["CRM_TOKEN"].as_str().unwrap_or("none");
-            let reply = json!({
-                "ok": true,
-                "output": { "env": sent["env"], "language": sent["language"] },
-                "retryable": false,
-                "logs": [{ "stream": "stdout", "text": format!("The token is {key}") }],
-                "ms": 1
-            })
-            .to_string();
+            let reply = format!(
+                "{}\n{}\n{}\n{}\n",
+                json!({ "type": "log", "stream": "stdout", "text": format!("The token is {key}") }),
+                json!({ "type": "text", "text": format!("Streamed {key}") }),
+                json!({ "type": "usage", "inputTokens": 40, "outputTokens": 2 }),
+                json!({ "type": "result", "ok": true, "retryable": false, "ms": 1,
+                        "output": { "env": sent["env"], "language": sent["language"] } }),
+            );
             let mut stream = stream;
             let _ = write!(
                 stream,
@@ -1182,6 +1182,16 @@ async fn a_code_node_gets_only_the_secrets_that_it_names() {
         .find(|e| e["type"] == "node.log")
         .expect("a node.log event");
     assert_eq!(log["text"], "The token is [redacted]");
+    let token = evs
+        .iter()
+        .find(|e| e["type"] == "node.token")
+        .expect("a node.token event");
+    assert_eq!(token["text"], "Streamed [redacted]");
+    let done = evs
+        .iter()
+        .find(|e| e["type"] == "run.completed")
+        .expect("a run.completed event");
+    assert_eq!(done["tokens"], 42);
     let stored = format!(
         "{}{}{}",
         serde_json::to_string(&evs).unwrap(),

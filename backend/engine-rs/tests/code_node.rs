@@ -1,10 +1,10 @@
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
-use switchyard_engine::code::{trim_logs, MAX_LOG_LINES};
+use switchyard_engine::code::{MAX_LOG_LINES, MAX_TEXT_CHARS};
 use switchyard_engine::executor::{execute_run_with, ExecuteOptions, Hooks, Limits, RunResult};
 use switchyard_engine::schema::WorkflowGraph;
-use switchyard_engine::{CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner};
+use switchyard_engine::{CodeEvent, CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner};
 
 fn at() -> Value {
     json!({ "x": 0, "y": 0 })
@@ -36,6 +36,7 @@ fn code_graph(retries: u64, error_branch: bool) -> WorkflowGraph {
 
 struct Fake {
     replies: Mutex<Vec<Result<CodeResult, CodeFailure>>>,
+    live: Mutex<Vec<CodeEvent>>,
     seen: Mutex<Vec<CodeRequest>>,
 }
 
@@ -44,14 +45,34 @@ impl Fake {
         replies.reverse();
         Box::leak(Box::new(Fake {
             replies: Mutex::new(replies),
+            live: Mutex::new(Vec::new()),
+            seen: Mutex::new(Vec::new()),
+        }))
+    }
+
+    fn live(
+        mut replies: Vec<Result<CodeResult, CodeFailure>>,
+        live: Vec<CodeEvent>,
+    ) -> &'static Fake {
+        replies.reverse();
+        Box::leak(Box::new(Fake {
+            replies: Mutex::new(replies),
+            live: Mutex::new(live),
             seen: Mutex::new(Vec::new()),
         }))
     }
 }
 
 impl CodeRunner for &'static Fake {
-    fn run(&self, request: &CodeRequest) -> Result<CodeResult, CodeFailure> {
+    fn run(
+        &self,
+        request: &CodeRequest,
+        on_event: &mut dyn FnMut(CodeEvent),
+    ) -> Result<CodeResult, CodeFailure> {
         self.seen.lock().unwrap().push(request.clone());
+        for event in self.live.lock().unwrap().drain(..) {
+            on_event(event);
+        }
         self.replies.lock().unwrap().pop().expect("a reply")
     }
 }
@@ -193,18 +214,123 @@ fn a_failed_code_node_can_take_an_error_branch() {
 }
 
 #[test]
-fn long_logs_are_cut() {
-    let many: Vec<CodeLog> = (0..MAX_LOG_LINES + 50)
-        .map(|i| log("stdout", &format!("line {i}")))
+fn long_logs_and_long_streams_are_cut() {
+    let mut live: Vec<CodeEvent> = (0..MAX_LOG_LINES + 50)
+        .map(|i| CodeEvent::Log(log("stdout", &format!("line {i}"))))
         .collect();
-    let kept = trim_logs(many);
-    assert_eq!(kept.len(), MAX_LOG_LINES + 1);
-    assert_eq!(
-        kept.last().unwrap().text,
-        "The log has 250 lines. Only the first 200 lines are shown."
+    live.insert(0, CodeEvent::Log(log("stdout", &"x".repeat(5000))));
+    live.push(CodeEvent::Text("a".repeat(MAX_TEXT_CHARS - 1)));
+    live.push(CodeEvent::Text("bcd".into()));
+    live.push(CodeEvent::Text("e".into()));
+    let fake = Fake::live(
+        vec![Ok(CodeResult {
+            output: json!({ "text": "ok" }),
+            logs: vec![log("stderr", "a late line")],
+        })],
+        live,
     );
-    let long = trim_logs(vec![log("stdout", &"x".repeat(5000))]);
-    assert_eq!(long[0].text.chars().count(), 2001);
+    let result = run(&code_graph(0, false), Some(fake));
+    assert_eq!(result.status, "succeeded");
+    let logs: Vec<&str> = result
+        .events
+        .iter()
+        .filter(|e| e["type"] == "node.log")
+        .map(|e| e["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(logs.len(), MAX_LOG_LINES + 1);
+    assert_eq!(logs[0].chars().count(), 2001);
+    assert_eq!(
+        *logs.last().unwrap(),
+        "Only the first 200 lines of the log are shown."
+    );
+    let text: String = result
+        .events
+        .iter()
+        .filter(|e| e["type"] == "node.token")
+        .map(|e| e["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(text.chars().count(), MAX_TEXT_CHARS);
+    assert!(text.ends_with("ab"));
+}
+
+#[test]
+fn code_can_stream_text_and_add_to_the_token_count_of_the_run() {
+    let events = || {
+        vec![
+            CodeEvent::Log(log("stdout", "calling the model")),
+            CodeEvent::Text("Hel".into()),
+            CodeEvent::Text("lo".into()),
+            CodeEvent::Usage {
+                input_tokens: 120,
+                output_tokens: 30,
+            },
+            CodeEvent::Usage {
+                input_tokens: -5,
+                output_tokens: 10,
+            },
+        ]
+    };
+    let reply = || {
+        vec![Ok(CodeResult {
+            output: json!({ "text": "Hello" }),
+            logs: vec![],
+        })]
+    };
+    let result = run(&code_graph(0, false), Some(Fake::live(reply(), events())));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(result.snapshot.tokens.input, 120);
+    assert_eq!(result.snapshot.tokens.output, 40);
+    let kinds: Vec<&str> = result
+        .events
+        .iter()
+        .filter(|e| e["nodeId"] == "work")
+        .map(|e| e["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "node.started",
+            "node.log",
+            "node.token",
+            "node.token",
+            "node.completed"
+        ]
+    );
+    let done = result
+        .events
+        .iter()
+        .find(|e| e["type"] == "run.completed")
+        .unwrap();
+    assert_eq!(done["tokens"], json!(160));
+
+    let small = execute_run_with(
+        ExecuteOptions {
+            graph: &code_graph(3, false),
+            input: json!({ "text": "hello" }),
+            vars: json!({}),
+            snapshot: None,
+            approvals: Default::default(),
+            seed: 7,
+            chaos: serde_json::from_value(
+                json!({ "failureRate": 0, "malformedRate": 0, "latencyMs": [0, 0] }),
+            )
+            .unwrap(),
+            limits: Limits {
+                max_tokens: 100,
+                ..Limits::default()
+            },
+        },
+        Hooks {
+            code: Some(Box::new(Fake::live(reply(), events())) as Box<dyn CodeRunner>),
+            ..Hooks::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(small.status, "failed");
+    assert_eq!(
+        small.error.as_deref(),
+        Some("Work: Token budget of 100 exceeded.")
+    );
 }
 
 #[test]

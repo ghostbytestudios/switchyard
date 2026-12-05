@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,13 +8,14 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Map, Value};
 use switchyard_engine::schema::WorkflowNode;
 use switchyard_engine::{
-    CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner, CodeSecret, WorkflowGraph,
+    CodeEvent, CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner, CodeSecret, WorkflowGraph,
 };
 use switchyard_keyvault::{load_private_key, open, SealedSecret};
 
 use crate::db::{begin_tenant, Db};
 
 const INSTALL_ALLOWANCE_MS: u64 = 330_000;
+const MAX_STREAM: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default)]
 pub struct SecretValue {
@@ -138,20 +140,6 @@ fn text_env(name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn logs_of(body: &Value) -> Vec<CodeLog> {
-    body.get("logs")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|log| {
-            Some(CodeLog {
-                stream: log.get("stream")?.as_str()?.to_string(),
-                text: log.get("text")?.as_str()?.to_string(),
-            })
-        })
-        .collect()
-}
-
 fn failure(message: &str, retryable: bool) -> CodeFailure {
     CodeFailure {
         message: message.to_string(),
@@ -187,7 +175,11 @@ impl HttpRunner {
 }
 
 impl CodeRunner for HttpRunner {
-    fn run(&self, request: &CodeRequest) -> Result<CodeResult, CodeFailure> {
+    fn run(
+        &self,
+        request: &CodeRequest,
+        on_event: &mut dyn FnMut(CodeEvent),
+    ) -> Result<CodeResult, CodeFailure> {
         if self.cancel.load(Ordering::Relaxed) {
             return Err(failure("The run was cancelled.", false));
         }
@@ -240,26 +232,60 @@ impl CodeRunner for HttpRunner {
                 ));
             }
         };
-        let answer: Value = response
-            .into_string()
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .ok_or_else(|| failure("The code runner gave an answer that is not JSON.", true))?;
-        let logs = logs_of(&answer);
-        if answer.get("ok") == Some(&Value::Bool(true)) {
-            return Ok(CodeResult {
-                output: answer.get("output").cloned().unwrap_or(Value::Null),
-                logs,
-            });
+        let mut lines = BufReader::new(response.into_reader().take(MAX_STREAM)).lines();
+        loop {
+            let line = match lines.next() {
+                Some(Ok(line)) => line,
+                _ => {
+                    return Err(failure(
+                        "The code runner stopped before it gave a result.",
+                        true,
+                    ))
+                }
+            };
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err(failure("The run was cancelled.", false));
+            }
+            let Ok(event) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let text = |name: &str| {
+                event
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let count = |name: &str| event.get(name).and_then(Value::as_i64).unwrap_or(0);
+            match event.get("type").and_then(Value::as_str) {
+                Some("log") => on_event(CodeEvent::Log(CodeLog {
+                    stream: text("stream"),
+                    text: text("text"),
+                })),
+                Some("text") => on_event(CodeEvent::Text(text("text"))),
+                Some("usage") => on_event(CodeEvent::Usage {
+                    input_tokens: count("inputTokens"),
+                    output_tokens: count("outputTokens"),
+                }),
+                Some("result") => {
+                    if event.get("ok") == Some(&Value::Bool(true)) {
+                        return Ok(CodeResult {
+                            output: event.get("output").cloned().unwrap_or(Value::Null),
+                            logs: Vec::new(),
+                        });
+                    }
+                    return Err(CodeFailure {
+                        message: event
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("The code failed.")
+                            .to_string(),
+                        retryable: event.get("retryable") == Some(&Value::Bool(true)),
+                        logs: Vec::new(),
+                    });
+                }
+                _ => {}
+            }
         }
-        Err(CodeFailure {
-            message: answer
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("The code failed.")
-                .to_string(),
-            retryable: answer.get("retryable") == Some(&Value::Bool(true)),
-            logs,
-        })
     }
 }

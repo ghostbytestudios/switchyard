@@ -1,11 +1,13 @@
-use std::io::Read;
+use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::config::{Config, MIN_TOKEN};
-use crate::run::{run, RunRequest};
+use crate::exec::Event;
+use crate::run::{run_with, RunRequest};
 
 const MAX_BODY: u64 = 8 * 1024 * 1024;
 
@@ -61,6 +63,47 @@ fn reply(request: Request, status: u16, body: serde_json::Value) {
     let _ = request.respond(response);
 }
 
+fn chunk(writer: &mut dyn Write, value: &serde_json::Value) -> bool {
+    let line = format!("{value}\n");
+    write!(writer, "{:x}\r\n{line}\r\n", line.len())
+        .and_then(|_| writer.flush())
+        .is_ok()
+}
+
+fn stream(request: Request, config: &Config, slot: usize, parsed: &RunRequest) {
+    let mut writer = request.into_writer();
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\nTransfer-Encoding: chunked\r\n\r\n";
+    if writer
+        .write_all(head.as_bytes())
+        .and_then(|_| writer.flush())
+        .is_err()
+    {
+        return;
+    }
+    let mut last = Instant::now();
+    let response = run_with(config, slot, parsed, &mut |event| {
+        let line = match event {
+            Event::Log(log) => json!({ "type": "log", "stream": log.stream, "text": log.text }),
+            Event::Text(text) => json!({ "type": "text", "text": text }),
+            Event::Usage {
+                input_tokens,
+                output_tokens,
+            } => {
+                json!({ "type": "usage", "inputTokens": input_tokens, "outputTokens": output_tokens })
+            }
+            Event::Tick if last.elapsed() >= Duration::from_secs(2) => json!({ "type": "ping" }),
+            Event::Tick => return true,
+        };
+        last = Instant::now();
+        chunk(&mut writer, &line)
+    });
+    let mut result = serde_json::to_value(&response).unwrap_or_else(|_| json!({ "ok": false }));
+    result["type"] = json!("result");
+    if chunk(&mut writer, &result) {
+        let _ = writer.write_all(b"0\r\n\r\n").and_then(|_| writer.flush());
+    }
+}
+
 fn handle(mut request: Request, config: &Config, slots: &Slots) {
     let path = request.url().split('?').next().unwrap_or("").to_string();
     match (request.method().clone(), path.as_str()) {
@@ -98,13 +141,8 @@ fn handle(mut request: Request, config: &Config, slots: &Slots) {
             let Some(slot) = slots.take() else {
                 return reply(request, 429, json!({ "error": "The code runner is busy." }));
             };
-            let response = run(config, slot, &parsed);
+            stream(request, config, slot, &parsed);
             slots.give_back(slot);
-            reply(
-                request,
-                200,
-                serde_json::to_value(&response).unwrap_or_else(|_| json!({ "ok": false })),
-            );
         }
         _ => reply(request, 404, json!({ "error": "Not found." })),
     }

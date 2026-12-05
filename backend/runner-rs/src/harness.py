@@ -15,11 +15,34 @@ def fail(message):
     finish(json.dumps({"ok": False, "error": message}))
 
 
+FEED = open("events.jsonl", "a", encoding="utf-8")
+
+
+def emit(event):
+    FEED.write(json.dumps(event) + "\n")
+    FEED.flush()
+
+
+class Context(dict):
+    def stream(self, text):
+        emit({"type": "text", "text": str(text)})
+
+    def usage(self, input_tokens=0, output_tokens=0):
+        emit(
+            {
+                "type": "usage",
+                "inputTokens": max(0, int(input_tokens or 0)),
+                "outputTokens": max(0, int(output_tokens or 0)),
+            }
+        )
+
+
 def run():
     for path in reversed(sys.argv[1:]):
         sys.path.insert(0, path)
     with open("ctx.json", encoding="utf-8") as handle:
-        ctx = json.load(handle)
+        data = json.load(handle)
+    ctx = Context(data if isinstance(data, dict) else {})
     spec = importlib.util.spec_from_file_location("user_code", "main.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use serde_json::{json, Map, Number, Value};
 
-use crate::code::{trim_logs, CodeLog, CodeRequest, CodeRunner, CodeSecret};
+use crate::code::{CodeEvent, CodeFeed, CodeRequest, CodeRunner, CodeSecret};
 use crate::conditions::{conditions_of, test_group};
 use crate::graph::{
     is_error_edge, is_loop_edge, is_loop_kind, loop_body, validate_graph, GraphError,
@@ -22,6 +22,7 @@ use crate::tools::{is_builtin, run_tool, tool_specs, ToolHost, HTTP_TOOL};
 const PRICE_INPUT: f64 = 3.0 / 1_000_000.0;
 const PRICE_OUTPUT: f64 = 15.0 / 1_000_000.0;
 const MAX_DEPTH: usize = 3;
+const MAX_CODE_TOKENS: i64 = 1_000_000_000;
 
 #[derive(Clone, Debug, Default)]
 pub struct Tokens {
@@ -808,16 +809,35 @@ impl Engine<'_, '_> {
         }
     }
 
-    fn emit_logs(&mut self, id: &str, logs: Vec<CodeLog>) {
-        for log in trim_logs(logs) {
-            self.emit(
-                "node.log",
-                vec![
-                    ("nodeId", json!(id)),
-                    ("stream", json!(log.stream)),
-                    ("text", json!(log.text)),
-                ],
-            );
+    fn code_event(&mut self, id: &str, feed: &mut CodeFeed, event: CodeEvent) {
+        match event {
+            CodeEvent::Log(log) => {
+                if let Some(log) = feed.log(log) {
+                    self.emit(
+                        "node.log",
+                        vec![
+                            ("nodeId", json!(id)),
+                            ("stream", json!(log.stream)),
+                            ("text", json!(log.text)),
+                        ],
+                    );
+                }
+            }
+            CodeEvent::Text(text) => {
+                if let Some(text) = feed.text(text) {
+                    self.emit(
+                        "node.token",
+                        vec![("nodeId", json!(id)), ("text", json!(text))],
+                    );
+                }
+            }
+            CodeEvent::Usage {
+                input_tokens,
+                output_tokens,
+            } => {
+                self.snap.tokens.input += input_tokens.clamp(0, MAX_CODE_TOKENS);
+                self.snap.tokens.output += output_tokens.clamp(0, MAX_CODE_TOKENS);
+            }
         }
     }
 
@@ -855,23 +875,33 @@ impl Engine<'_, '_> {
             timeout_ms: config.timeout_ms,
             memory_mb: config.memory_mb,
         };
-        match runner.run(&request) {
-            Ok(result) => {
-                self.emit_logs(id, result.logs);
-                self.write_state(&config.write_state.clone(), &Some(result.output.clone()));
-                Ok(Outcome::Done {
-                    output: Some(result.output),
-                    taken: Taken::All,
-                })
-            }
-            Err(failure) => {
-                self.emit_logs(id, failure.logs);
+        let mut feed = CodeFeed::default();
+        let finished = runner.run(&request, &mut |event| self.code_event(id, &mut feed, event));
+        let (logs, finished) = match finished {
+            Ok(result) => (result.logs, Ok(result.output)),
+            Err(failure) => (
+                failure.logs,
                 Err(RunErr {
                     message: failure.message,
                     retryable: failure.retryable,
-                })
-            }
+                }),
+            ),
+        };
+        for log in logs {
+            self.code_event(id, &mut feed, CodeEvent::Log(log));
         }
+        if self.total_tokens() > self.max_tokens {
+            return Err(RunErr {
+                message: format!("Token budget of {} exceeded.", self.max_tokens),
+                retryable: false,
+            });
+        }
+        let output = finished?;
+        self.write_state(&config.write_state.clone(), &Some(output.clone()));
+        Ok(Outcome::Done {
+            output: Some(output),
+            taken: Taken::All,
+        })
     }
 
     fn run_subworkflow(&mut self, id: &str, attempt: i64) -> Result<Outcome, RunErr> {

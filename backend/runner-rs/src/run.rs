@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::config::Config;
-use crate::exec::{self, Exit, Limits, Log};
+use crate::exec::{self, Event, Exit, Feed, Limits, Log, Sink};
 use crate::packages;
 
 const HARNESS_PY: &str = include_str!("harness.py");
@@ -41,17 +41,18 @@ pub struct RunResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub retryable: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub logs: Vec<Log>,
     pub ms: u64,
 }
 
-fn failure(message: impl Into<String>, retryable: bool, logs: Vec<Log>) -> RunResponse {
+fn failure(message: impl Into<String>, retryable: bool) -> RunResponse {
     RunResponse {
         ok: false,
         output: None,
         error: Some(message.into()),
         retryable,
-        logs,
+        logs: Vec::new(),
         ms: 0,
     }
 }
@@ -160,14 +161,36 @@ fn prepare(
     )
 }
 
+fn open_feed(dir: &Path, uid: Option<u32>) -> std::io::Result<Feed> {
+    let path = dir.join("events.jsonl");
+    let feed = Feed::create(&path)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    if let Some(uid) = uid {
+        chown(&path, Some(uid), Some(uid))?;
+    }
+    Ok(feed)
+}
+
 pub fn run(config: &Config, slot: usize, request: &RunRequest) -> RunResponse {
+    let mut logs = Vec::new();
+    let mut response = run_with(config, slot, request, &mut |event| {
+        if let Event::Log(log) = event {
+            logs.push(log);
+        }
+        true
+    });
+    response.logs = logs;
+    response
+}
+
+pub fn run_with(config: &Config, slot: usize, request: &RunRequest, sink: Sink) -> RunResponse {
     let started = Instant::now();
-    let mut response = run_inner(config, slot, request);
+    let mut response = run_inner(config, slot, request, sink);
     response.ms = started.elapsed().as_millis() as u64;
     response
 }
 
-fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse {
+fn run_inner(config: &Config, slot: usize, request: &RunRequest, sink: Sink) -> RunResponse {
     let Some(language) = Language::of(&request.language) else {
         return failure(
             format!(
@@ -175,7 +198,6 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
                 request.language
             ),
             false,
-            vec![],
         );
     };
     if language == Language::TypeScript && !typescript_ready(&config.node) {
@@ -185,23 +207,27 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
                 TYPESCRIPT_NODE.0, TYPESCRIPT_NODE.1
             ),
             false,
-            vec![],
         );
     }
     if let Some(bad) = request.env.keys().find(|name| !valid_env_name(name)) {
         return failure(
             format!("\"{bad}\" is not a correct name for an environment variable."),
             false,
-            vec![],
         );
     }
     let uid = config.uid_base.map(|base| base + slot as u32);
     let timeout = Duration::from_millis(request.timeout_ms.clamp(1000, 300_000));
     let memory_mb = request.memory_mb.clamp(128, 4096);
 
-    let site = match packages::ensure(config, &request.language, &request.packages, uid) {
+    let site = match packages::ensure(
+        config,
+        &request.language,
+        &request.packages,
+        uid,
+        &mut *sink,
+    ) {
         Ok(site) => site,
-        Err(error) => return failure(error.message, false, error.logs),
+        Err(error) => return failure(error.message, false),
     };
 
     let serial = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -209,14 +235,18 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
         .work_dir
         .join(format!("run-{}-{slot}-{serial}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    if let Err(error) = prepare(&dir, language, request, site.as_deref(), uid) {
-        let _ = std::fs::remove_dir_all(&dir);
-        return failure(
-            format!("The work folder of the code runner is not available. {error}"),
-            true,
-            vec![],
-        );
-    }
+    let prepared =
+        prepare(&dir, language, request, site.as_deref(), uid).and_then(|_| open_feed(&dir, uid));
+    let mut feed = match prepared {
+        Ok(feed) => feed,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return failure(
+                format!("The work folder of the code runner is not available. {error}"),
+                true,
+            );
+        }
+    };
 
     let (program, args) = match language {
         Language::Python => {
@@ -259,7 +289,7 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
         uid,
         max_log_bytes: config.max_log_bytes,
     };
-    let finished = exec::run(program, &args, &dir, &env, &limits);
+    let finished = exec::run(program, &args, &dir, &env, &limits, Some(&mut feed), sink);
     let result = std::fs::metadata(dir.join("result.json"))
         .ok()
         .map(|meta| meta.len());
@@ -274,22 +304,22 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
     let finished = match finished {
         Ok(finished) => finished,
         Err(error) => {
-            return failure(format!("The code did not start. {error}"), true, vec![]);
+            return failure(format!("The code did not start. {error}"), true);
         }
     };
-    let logs = finished.logs;
+    if finished.exit == Exit::Abandoned {
+        return failure("The worker stopped the code.", false);
+    }
     if finished.exit == Exit::Memory {
         return failure(
             format!("The code used more than {memory_mb} MB of memory."),
             false,
-            logs,
         );
     }
     if finished.exit == Exit::TimedOut {
         return failure(
             format!("The code ran longer than {} seconds.", timeout.as_secs()),
             false,
-            logs,
         );
     }
     if matches!(result, Some(size) if size as usize > config.max_output_bytes) {
@@ -299,7 +329,6 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
                 config.max_output_bytes / 1024
             ),
             false,
-            logs,
         );
     }
     let parsed = payload.and_then(|text| serde_json::from_str::<Value>(&text).ok());
@@ -309,7 +338,7 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
             output: Some(value.get("output").cloned().unwrap_or(Value::Null)),
             error: None,
             retryable: false,
-            logs,
+            logs: Vec::new(),
             ms: 0,
         },
         Some(value) => failure(
@@ -317,16 +346,10 @@ fn run_inner(config: &Config, slot: usize, request: &RunRequest) -> RunResponse 
                 .get("error")
                 .and_then(Value::as_str)
                 .unwrap_or("The code failed.")
-                .to_string(),
-            false,
-            logs,
-        ),
+                .to_string(), false),
         None => failure(
             format!(
                 "The code stopped before it gave a result. It is possible that it used more than {memory_mb} MB of memory."
-            ),
-            false,
-            logs,
-        ),
+            ), false),
     }
 }

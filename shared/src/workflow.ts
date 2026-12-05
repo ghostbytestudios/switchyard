@@ -170,7 +170,7 @@ export const defaultCode: Record<(typeof codeLanguages)[number], string> = {
   python: 'def main(ctx):\n    text = ctx["input"].get("text", "")\n    return {"text": text.upper()}\n',
   javascript: 'export async function main(ctx) {\n  const text = String(ctx.input.text ?? "");\n  return { text: text.toUpperCase() };\n}\n',
   typescript:
-    'type Context = {\n  input: Record<string, unknown>;\n  state: Record<string, unknown>;\n  vars: Record<string, unknown>;\n  nodes: Record<string, { output: unknown }>;\n};\n\nexport async function main(ctx: Context) {\n  const text = String(ctx.input.text ?? "");\n  return { text: text.toUpperCase() };\n}\n',
+    'type Context = {\n  input: Record<string, unknown>;\n  state: Record<string, unknown>;\n  vars: Record<string, unknown>;\n  nodes: Record<string, { output: unknown }>;\n  stream(text: string): void;\n  usage(use: { inputTokens?: number; outputTokens?: number }): void;\n};\n\nexport async function main(ctx: Context) {\n  const text = String(ctx.input.text ?? "");\n  return { text: text.toUpperCase() };\n}\n',
 };
 
 const reservedSecretName = /^(PATH|HOME|TMPDIR|LANG|LD_PRELOAD|LD_LIBRARY_PATH|PYTHON.*|NODE_.*)$/;

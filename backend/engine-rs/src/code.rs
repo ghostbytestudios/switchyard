@@ -2,6 +2,7 @@ use serde_json::Value;
 
 pub const MAX_LOG_LINES: usize = 200;
 pub const MAX_LOG_CHARS: usize = 2000;
+pub const MAX_TEXT_CHARS: usize = 200_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CodeSecret {
@@ -41,34 +42,62 @@ pub struct CodeFailure {
     pub logs: Vec<CodeLog>,
 }
 
-pub trait CodeRunner: Send + Sync {
-    fn run(&self, request: &CodeRequest) -> Result<CodeResult, CodeFailure>;
+#[derive(Clone, Debug, PartialEq)]
+pub enum CodeEvent {
+    Log(CodeLog),
+    Text(String),
+    Usage {
+        input_tokens: i64,
+        output_tokens: i64,
+    },
 }
 
-pub fn trim_logs(logs: Vec<CodeLog>) -> Vec<CodeLog> {
-    let total = logs.len();
-    let mut kept: Vec<CodeLog> = logs
-        .into_iter()
-        .take(MAX_LOG_LINES)
-        .map(|log| {
-            if log.text.chars().count() > MAX_LOG_CHARS {
-                let text: String = log.text.chars().take(MAX_LOG_CHARS).collect();
-                CodeLog {
-                    stream: log.stream,
-                    text: format!("{text}…"),
-                }
-            } else {
-                log
-            }
-        })
-        .collect();
-    if total > MAX_LOG_LINES {
-        kept.push(CodeLog {
-            stream: "stderr".into(),
-            text: format!(
-                "The log has {total} lines. Only the first {MAX_LOG_LINES} lines are shown."
-            ),
-        });
+pub trait CodeRunner: Send + Sync {
+    fn run(
+        &self,
+        request: &CodeRequest,
+        on_event: &mut dyn FnMut(CodeEvent),
+    ) -> Result<CodeResult, CodeFailure>;
+}
+
+#[derive(Default)]
+pub struct CodeFeed {
+    lines: usize,
+    chars: usize,
+}
+
+impl CodeFeed {
+    pub fn log(&mut self, log: CodeLog) -> Option<CodeLog> {
+        self.lines += 1;
+        if self.lines > MAX_LOG_LINES + 1 {
+            return None;
+        }
+        if self.lines == MAX_LOG_LINES + 1 {
+            return Some(CodeLog {
+                stream: "stderr".into(),
+                text: format!("Only the first {MAX_LOG_LINES} lines of the log are shown."),
+            });
+        }
+        if log.text.chars().count() > MAX_LOG_CHARS {
+            let text: String = log.text.chars().take(MAX_LOG_CHARS).collect();
+            return Some(CodeLog {
+                stream: log.stream,
+                text: format!("{text}…"),
+            });
+        }
+        Some(log)
     }
-    kept
+
+    pub fn text(&mut self, text: String) -> Option<String> {
+        if self.chars >= MAX_TEXT_CHARS || text.is_empty() {
+            return None;
+        }
+        let room = MAX_TEXT_CHARS - self.chars;
+        let size = text.chars().count();
+        self.chars += size.min(room);
+        if size > room {
+            return Some(text.chars().take(room).collect());
+        }
+        Some(text)
+    }
 }

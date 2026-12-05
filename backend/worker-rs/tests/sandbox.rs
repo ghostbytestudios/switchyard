@@ -3,12 +3,14 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use switchyard_engine::{CodeRequest, CodeRunner, CodeSecret};
+use switchyard_engine::{
+    CodeEvent, CodeFailure, CodeLog, CodeRequest, CodeResult, CodeRunner, CodeSecret,
+};
 use switchyard_worker::sandbox::{CodeSecrets, HttpRunner, SecretValue};
 
 type Seen = Arc<Mutex<Vec<(String, Value)>>>;
 
-fn runner_server(status: u16, answer: Value) -> (String, Seen) {
+fn runner_server(status: u16, lines: Vec<Value>) -> (String, Seen) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::new(Mutex::new(Vec::new()));
@@ -38,7 +40,7 @@ fn runner_server(status: u16, answer: Value) -> (String, Seen) {
                 authorization,
                 serde_json::from_slice(&body).unwrap_or(Value::Null),
             ));
-            let text = answer.to_string();
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
             let _ = write!(
                 stream,
                 "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
@@ -62,6 +64,15 @@ fn request() -> CodeRequest {
     }
 }
 
+fn go(
+    runner: &HttpRunner,
+    request: &CodeRequest,
+) -> (Result<CodeResult, CodeFailure>, Vec<CodeEvent>) {
+    let mut events = Vec::new();
+    let result = runner.run(request, &mut |event| events.push(event));
+    (result, events)
+}
+
 fn runner(url: &str) -> HttpRunner {
     HttpRunner::new(
         url,
@@ -75,13 +86,30 @@ fn runner(url: &str) -> HttpRunner {
 fn the_worker_sends_the_code_to_the_runner_with_its_token() {
     let (url, seen) = runner_server(
         200,
-        json!({ "ok": true, "output": { "n": 1 }, "retryable": false, "ms": 3,
-                "logs": [{ "stream": "stdout", "text": "hello" }] }),
+        vec![
+            json!({ "type": "log", "stream": "stdout", "text": "hello" }),
+            json!({ "type": "ping" }),
+            json!({ "type": "text", "text": "Hi" }),
+            json!({ "type": "usage", "inputTokens": 9, "outputTokens": 2 }),
+            json!({ "type": "result", "ok": true, "output": { "n": 1 }, "retryable": false, "ms": 3 }),
+        ],
     );
-    let result = runner(&format!("{url}/")).run(&request()).ok().unwrap();
-    assert_eq!(result.output, json!({ "n": 1 }));
-    assert_eq!(result.logs.len(), 1);
-    assert_eq!(result.logs[0].text, "hello");
+    let (result, events) = go(&runner(&format!("{url}/")), &request());
+    assert_eq!(result.ok().unwrap().output, json!({ "n": 1 }));
+    assert_eq!(
+        events,
+        vec![
+            CodeEvent::Log(CodeLog {
+                stream: "stdout".into(),
+                text: "hello".into()
+            }),
+            CodeEvent::Text("Hi".into()),
+            CodeEvent::Usage {
+                input_tokens: 9,
+                output_tokens: 2
+            },
+        ]
+    );
 
     let seen = seen.lock().unwrap();
     assert_eq!(seen[0].0, "Bearer token-0123456789abcdef");
@@ -96,19 +124,60 @@ fn the_worker_sends_the_code_to_the_runner_with_its_token() {
 fn an_error_in_the_code_is_a_failure_that_the_worker_does_not_try_again() {
     let (url, _) = runner_server(
         200,
-        json!({ "ok": false, "error": "ZeroDivisionError: division by zero", "retryable": false,
-                "logs": [{ "stream": "stderr", "text": "Traceback (most recent call last):" }] }),
+        vec![
+            json!({ "type": "log", "stream": "stderr", "text": "Traceback (most recent call last):" }),
+            json!({ "type": "result", "ok": false, "error": "ZeroDivisionError: division by zero", "retryable": false }),
+        ],
     );
-    let failure = runner(&url).run(&request()).err().unwrap();
+    let (result, events) = go(&runner(&url), &request());
+    let failure = result.err().unwrap();
     assert_eq!(failure.message, "ZeroDivisionError: division by zero");
     assert!(!failure.retryable);
-    assert_eq!(failure.logs.len(), 1);
+    assert_eq!(events.len(), 1);
+}
+
+#[test]
+fn a_stream_that_ends_with_no_result_can_be_tried_again_and_a_cancel_stops_the_wait() {
+    let (url, _) = runner_server(
+        200,
+        vec![json!({ "type": "log", "stream": "stdout", "text": "started" })],
+    );
+    let failure = go(&runner(&url), &request()).0.err().unwrap();
+    assert_eq!(
+        failure.message,
+        "The code runner stopped before it gave a result."
+    );
+    assert!(failure.retryable);
+
+    let (url, _) = runner_server(
+        200,
+        vec![
+            json!({ "type": "log", "stream": "stdout", "text": "started" }),
+            json!({ "type": "ping" }),
+            json!({ "type": "result", "ok": true, "output": 1 }),
+        ],
+    );
+    let cancel = Arc::new(AtomicBool::new(false));
+    let runner = HttpRunner::new(
+        &url,
+        "token-0123456789abcdef",
+        CodeSecrets::new(),
+        cancel.clone(),
+    );
+    let stopped = runner
+        .run(&request(), &mut |_| {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed)
+        })
+        .err()
+        .unwrap();
+    assert_eq!(stopped.message, "The run was cancelled.");
+    assert!(!stopped.retryable);
 }
 
 #[test]
 fn a_busy_runner_and_a_runner_that_does_not_answer_can_be_tried_again() {
-    let (url, _) = runner_server(429, json!({ "error": "The code runner is busy." }));
-    let busy = runner(&url).run(&request()).err().unwrap();
+    let (url, _) = runner_server(429, vec![json!({ "error": "The code runner is busy." })]);
+    let busy = runner(&url).run(&request(), &mut |_| {}).err().unwrap();
     assert_eq!(busy.message, "The code runner is busy.");
     assert!(busy.retryable);
 
@@ -116,7 +185,7 @@ fn a_busy_runner_and_a_runner_that_does_not_answer_can_be_tried_again() {
     let port = closed.local_addr().unwrap().port();
     drop(closed);
     let gone = runner(&format!("http://127.0.0.1:{port}"))
-        .run(&request())
+        .run(&request(), &mut |_| {})
         .err()
         .unwrap();
     assert!(gone.message.starts_with("The code runner did not answer."));
@@ -125,8 +194,8 @@ fn a_busy_runner_and_a_runner_that_does_not_answer_can_be_tried_again() {
 
 #[test]
 fn a_wrong_token_and_a_cancelled_run_are_failures() {
-    let (url, seen) = runner_server(401, json!({ "error": "The token is not correct." }));
-    let refused = runner(&url).run(&request()).err().unwrap();
+    let (url, seen) = runner_server(401, vec![json!({ "error": "The token is not correct." })]);
+    let refused = runner(&url).run(&request(), &mut |_| {}).err().unwrap();
     assert!(refused
         .message
         .starts_with("The code runner refused the token of the worker."));
@@ -138,7 +207,7 @@ fn a_wrong_token_and_a_cancelled_run_are_failures() {
         CodeSecrets::new(),
         Arc::new(AtomicBool::new(true)),
     )
-    .run(&request())
+    .run(&request(), &mut |_| {})
     .err()
     .unwrap();
     assert_eq!(cancelled.message, "The run was cancelled.");
@@ -149,7 +218,7 @@ fn a_wrong_token_and_a_cancelled_run_are_failures() {
 fn the_worker_sends_only_the_secrets_that_the_node_names() {
     let (url, seen) = runner_server(
         200,
-        json!({ "ok": true, "output": 1, "retryable": false, "ms": 3, "logs": [] }),
+        vec![json!({ "type": "result", "ok": true, "output": 1, "retryable": false, "ms": 3 })],
     );
     let mut secrets = CodeSecrets::new();
     secrets.insert(
@@ -190,7 +259,7 @@ fn the_worker_sends_only_the_secrets_that_the_node_names() {
         secret("CRM_TOKEN", "connection", "c1"),
         secret("LLM_KEY", "model", "m1"),
     ];
-    assert!(runner.run(&with_secrets).is_ok());
+    assert!(runner.run(&with_secrets, &mut |_| {}).is_ok());
     assert_eq!(
         seen.lock().unwrap()[0].1["env"],
         json!({
@@ -203,7 +272,7 @@ fn the_worker_sends_only_the_secrets_that_the_node_names() {
 
     let mut missing = request();
     missing.secrets = vec![secret("OTHER", "connection", "c9")];
-    let failure = runner.run(&missing).err().unwrap();
+    let failure = runner.run(&missing, &mut |_| {}).err().unwrap();
     assert!(!failure.retryable);
     assert_eq!(
         failure.message,

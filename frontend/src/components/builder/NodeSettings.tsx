@@ -806,6 +806,11 @@ function CodeFields({
         The code runs in an isolated sandbox, not on the worker. The output of the node is the value that main returns. Use {'{{ nodes.' + node.id + '.output }}'} in a later node. The text that the
         code prints shows in the events of the run.
       </p>
+      <p className="hint">
+        {c.language === 'python'
+          ? 'To show text while the code runs, call ctx.stream(text). To add the tokens of a model call to the run, call ctx.usage(input_tokens=120, output_tokens=40).'
+          : 'To show text while the code runs, call ctx.stream(text). To add the tokens of a model call to the run, call ctx.usage({ inputTokens: 120, outputTokens: 40 }).'}
+      </p>
     </>
   );
 }

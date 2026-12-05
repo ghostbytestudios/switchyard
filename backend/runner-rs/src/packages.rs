@@ -5,13 +5,12 @@ use std::sync::Mutex;
 use sha2::{Digest, Sha256};
 
 use crate::config::Config;
-use crate::exec::{self, Exit, Limits, Log};
+use crate::exec::{self, Exit, Limits, Sink};
 
 static INSTALL: Mutex<()> = Mutex::new(());
 
 pub struct InstallError {
     pub message: String,
-    pub logs: Vec<Log>,
 }
 
 pub fn valid_package(language: &str, spec: &str) -> bool {
@@ -97,6 +96,7 @@ pub fn ensure(
     language: &str,
     packages: &[String],
     uid: Option<u32>,
+    sink: Sink,
 ) -> Result<Option<PathBuf>, InstallError> {
     if packages.is_empty() {
         return Ok(None);
@@ -104,7 +104,6 @@ pub fn ensure(
     if let Some(bad) = packages.iter().find(|p| !valid_package(language, p)) {
         return Err(InstallError {
             message: format!("The package \"{bad}\" is not a correct package name."),
-            logs: Vec::new(),
         });
     }
     let family = family(language);
@@ -119,7 +118,7 @@ pub fn ensure(
     if ready.join(".ready").exists() {
         return Ok(Some(ready));
     }
-    let problem = |message: String, logs: Vec<Log>| InstallError { message, logs };
+    let problem = |message: String| InstallError { message };
     let staging = root.join(format!("staging-{key}"));
     let _ = std::fs::remove_dir_all(&staging);
     let _ = std::fs::remove_dir_all(&ready);
@@ -127,7 +126,7 @@ pub fn ensure(
     let home = staging.join("home");
     std::fs::create_dir_all(&target)
         .and_then(|_| std::fs::create_dir_all(&home))
-        .map_err(|e| problem(format!("The package folder is not available. {e}"), vec![]))?;
+        .map_err(|e| problem(format!("The package folder is not available. {e}")))?;
     if let Some(uid) = uid {
         for dir in [&staging, &target, &home] {
             let _ = chown(dir, Some(uid), Some(uid));
@@ -198,8 +197,8 @@ pub fn ensure(
         uid,
         max_log_bytes: config.max_log_bytes,
     };
-    let finished = exec::run(program, &args, &staging, &env, &limits)
-        .map_err(|e| problem(format!("The package installer did not start. {e}"), vec![]))?;
+    let finished = exec::run(program, &args, &staging, &env, &limits, None, sink)
+        .map_err(|e| problem(format!("The package installer did not start. {e}")))?;
     if finished.exit != Exit::Code(0) {
         let _ = std::fs::remove_dir_all(&staging);
         let reason = match finished.exit {
@@ -216,17 +215,14 @@ pub fn ensure(
                 .map(|log| log.text.trim().to_string())
                 .unwrap_or_else(|| "The installer gave no reason.".to_string()),
         };
-        return Err(problem(
-            format!("The packages did not install. {reason}"),
-            finished.logs,
-        ));
+        return Err(problem(format!("The packages did not install. {reason}")));
     }
     if uid.is_some() {
         give_to_root(&target);
     }
     std::fs::rename(&target, &ready)
         .and_then(|_| std::fs::write(ready.join(".ready"), b""))
-        .map_err(|e| problem(format!("The package folder is not available. {e}"), vec![]))?;
+        .map_err(|e| problem(format!("The package folder is not available. {e}")))?;
     let _ = std::fs::remove_dir_all(&staging);
     Ok(Some(ready))
 }

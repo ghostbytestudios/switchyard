@@ -1,10 +1,12 @@
+use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -30,6 +32,99 @@ pub enum Exit {
     Signal(i32),
     TimedOut,
     Memory,
+    Abandoned,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Log(Log),
+    Text(String),
+    Usage {
+        input_tokens: u64,
+        output_tokens: u64,
+    },
+    Tick,
+}
+
+pub type Sink<'a> = &'a mut dyn FnMut(Event) -> bool;
+
+const MAX_FEED_TEXT: usize = 1024 * 1024;
+const MAX_FEED_LINE: usize = 256 * 1024;
+const MAX_TOKENS: u64 = 1_000_000_000;
+
+pub struct Feed {
+    file: File,
+    pending: Vec<u8>,
+    skipping: bool,
+    text_left: usize,
+}
+
+impl Feed {
+    pub fn create(path: &Path) -> std::io::Result<Feed> {
+        File::create(path)?;
+        Ok(Feed {
+            file: File::open(path)?,
+            pending: Vec::new(),
+            skipping: false,
+            text_left: MAX_FEED_TEXT,
+        })
+    }
+
+    fn event(&mut self, line: &[u8]) -> Option<Event> {
+        let value: serde_json::Value = serde_json::from_slice(line).ok()?;
+        let count = |name: &str| {
+            value
+                .get(name)
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0)
+                .min(MAX_TOKENS)
+        };
+        match value.get("type")?.as_str()? {
+            "text" => {
+                let text = value.get("text")?.as_str()?;
+                if text.is_empty() {
+                    return None;
+                }
+                if text.len() > self.text_left {
+                    self.text_left = 0;
+                    return None;
+                }
+                self.text_left -= text.len();
+                Some(Event::Text(text.to_string()))
+            }
+            "usage" => Some(Event::Usage {
+                input_tokens: count("inputTokens"),
+                output_tokens: count("outputTokens"),
+            }),
+            _ => None,
+        }
+    }
+
+    fn drain(&mut self, sink: Sink) -> bool {
+        let mut chunk = [0u8; 16 * 1024];
+        loop {
+            let size = match self.file.read(&mut chunk) {
+                Ok(0) | Err(_) => return true,
+                Ok(size) => size,
+            };
+            self.pending.extend_from_slice(&chunk[..size]);
+            while let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = self.pending.drain(..=end).collect();
+                if std::mem::take(&mut self.skipping) {
+                    continue;
+                }
+                if let Some(event) = self.event(&line[..end]) {
+                    if !sink(event) {
+                        return false;
+                    }
+                }
+            }
+            if self.pending.len() > MAX_FEED_LINE {
+                self.pending.clear();
+                self.skipping = true;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -53,9 +148,9 @@ fn limit(resource: libc::__rlimit_resource_t, value: u64) -> std::io::Result<()>
 fn collect<R: Read + Send + 'static>(
     reader: R,
     stream: &'static str,
-    logs: Arc<Mutex<(Vec<Log>, usize)>>,
+    used: Arc<AtomicUsize>,
     cap: usize,
-    done: mpsc::Sender<()>,
+    logs: mpsc::Sender<Log>,
 ) {
     std::thread::spawn(move || {
         let mut lines = BufReader::new(reader);
@@ -73,17 +168,14 @@ fn collect<R: Read + Send + 'static>(
             let text = String::from_utf8_lossy(&buffer)
                 .trim_end_matches(['\n', '\r'])
                 .to_string();
-            let mut guard = logs.lock().unwrap();
-            if guard.1 >= cap {
+            if used.fetch_add(text.len() + 1, Ordering::Relaxed) >= cap {
                 continue;
             }
-            guard.1 += text.len() + 1;
-            guard.0.push(Log {
+            let _ = logs.send(Log {
                 stream: stream.to_string(),
                 text,
             });
         }
-        let _ = done.send(());
     });
 }
 
@@ -159,6 +251,8 @@ pub fn run(
     dir: &Path,
     env: &[(String, String)],
     limits: &Limits,
+    mut feed: Option<&mut Feed>,
+    sink: Sink,
 ) -> std::io::Result<Finished> {
     let mut command = Command::new(program);
     command
@@ -195,49 +289,62 @@ pub fn run(
 
     let mut child = command.spawn()?;
     let pid = child.id() as i32;
-    let logs = Arc::new(Mutex::new((Vec::new(), 0usize)));
-    let (done_tx, done_rx) = mpsc::channel();
+    let used = Arc::new(AtomicUsize::new(0));
+    let (log_tx, log_rx) = mpsc::channel::<Log>();
     if let Some(out) = child.stdout.take() {
         collect(
             out,
             "stdout",
-            logs.clone(),
+            used.clone(),
             limits.max_log_bytes,
-            done_tx.clone(),
+            log_tx.clone(),
         );
     }
     if let Some(err) = child.stderr.take() {
         collect(
             err,
             "stderr",
-            logs.clone(),
+            used.clone(),
             limits.max_log_bytes,
-            done_tx.clone(),
+            log_tx.clone(),
         );
     }
-    drop(done_tx);
+    drop(log_tx);
 
     let deadline = Instant::now() + limits.timeout;
-    let mut timed_out = false;
-    let mut over_memory = false;
+    let mut logs = Vec::new();
+    let mut stop = None;
     let mut next_check = Instant::now();
+    let mut next_tick = Instant::now() + Duration::from_secs(1);
     let status = loop {
+        let mut listening = true;
+        while let Ok(log) = log_rx.try_recv() {
+            logs.push(log.clone());
+            listening = sink(Event::Log(log)) && listening;
+        }
+        if let Some(feed) = feed.as_deref_mut() {
+            listening = feed.drain(sink) && listening;
+        }
+        let now = Instant::now();
+        if now >= next_tick {
+            next_tick = now + Duration::from_secs(1);
+            listening = sink(Event::Tick) && listening;
+        }
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        let check = Instant::now() >= next_check;
+        let check = now >= next_check;
         if check {
-            next_check = Instant::now() + Duration::from_millis(100);
+            next_check = now + Duration::from_millis(100);
         }
-        if check && memory_in_use(pid, limits.uid) > memory {
-            over_memory = true;
-            unsafe {
-                libc::kill(-pid, libc::SIGKILL);
-            }
-            break child.wait()?;
+        if !listening {
+            stop = Some(Exit::Abandoned);
+        } else if check && memory_in_use(pid, limits.uid) > memory {
+            stop = Some(Exit::Memory);
+        } else if now >= deadline {
+            stop = Some(Exit::TimedOut);
         }
-        if Instant::now() >= deadline {
-            timed_out = true;
+        if stop.is_some() {
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }
@@ -252,22 +359,20 @@ pub fn run(
         kill_uid(uid);
     }
     let wait_until = Instant::now() + Duration::from_millis(1000);
-    for _ in 0..2 {
-        let left = wait_until.saturating_duration_since(Instant::now());
-        if done_rx.recv_timeout(left).is_err() {
-            break;
-        }
+    while let Ok(log) = log_rx.recv_timeout(wait_until.saturating_duration_since(Instant::now())) {
+        logs.push(log.clone());
+        sink(Event::Log(log));
+    }
+    if let Some(feed) = feed {
+        feed.drain(sink);
     }
 
-    let exit = if over_memory {
-        Exit::Memory
-    } else if timed_out {
-        Exit::TimedOut
-    } else if let Some(code) = status.code() {
-        Exit::Code(code)
-    } else {
-        Exit::Signal(status.signal().unwrap_or(0))
+    let exit = match stop {
+        Some(exit) => exit,
+        None => match status.code() {
+            Some(code) => Exit::Code(code),
+            None => Exit::Signal(status.signal().unwrap_or(0)),
+        },
     };
-    let logs = logs.lock().unwrap().0.clone();
     Ok(Finished { exit, logs })
 }
