@@ -33,6 +33,7 @@ pub fn to_json(snap: &RunSnapshot) -> Value {
                 "items": state.items,
                 "results": state.results,
                 "finished": state.finished,
+                "stopped": state.stopped,
             }),
         );
     }
@@ -121,6 +122,10 @@ pub fn from_json(value: &Value) -> Option<RunSnapshot> {
                         .get("finished")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
+                    stopped: state
+                        .get("stopped")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
                 },
             );
         }
@@ -150,7 +155,7 @@ mod tests {
             "tokens": { "input": 3, "output": 4 },
             "steps": 9,
             "revisions": {},
-            "loops": { "each": { "index": 1, "items": ["a", "b", "c"], "results": ["A"], "finished": false } },
+            "loops": { "each": { "index": 1, "items": ["a", "b", "c"], "results": ["A"], "finished": false, "stopped": null } },
             "extraSteps": 6,
         });
         let snap = from_json(&value).unwrap();

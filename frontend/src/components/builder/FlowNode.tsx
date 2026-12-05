@@ -35,6 +35,11 @@ function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: s
         if (typeof out?.index === 'number') return { text: `${kind}, item ${out.index + 1} of ${out.count ?? '?'}`, tone: 'var(--accent)' };
         return { text: `${kind}, ${out?.count ?? 0} ${out?.count === 1 ? 'item' : 'items'}` };
       }
+      if (node.type === 'loop') {
+        const out = view.output as { rounds?: number; index?: number } | undefined;
+        if (typeof out?.index === 'number') return { text: `${kind}, round ${out.index + 1}`, tone: 'var(--accent)' };
+        return { text: `${kind}, ${out?.rounds ?? 0} ${out?.rounds === 1 ? 'round' : 'rounds'}` };
+      }
       return { text: kind };
     default:
       if (node.type === 'tool') return { text: node.config.tool ? `Tool, ${node.config.tool}` : 'Tool, none chosen' };

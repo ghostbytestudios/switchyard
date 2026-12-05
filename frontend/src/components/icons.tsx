@@ -30,6 +30,7 @@ const nodePaths: Record<NodeType, string> = {
   router: 'M3 12h6l5-7h7M9 12l5 7h7',
   model_router: 'M3 12h5l5-7h8M8 12l5 7h8M5 3.5l.9 2.1L8 6.500l-2.100.9L5 9.500l-.9-2.100L2 6.500l2.100-.9z',
   foreach: 'M4 12a8 8 0 0 1 13.700-5.700L20 8.500M20 4v4.500h-4.500M20 12a8 8 0 0 1-13.700 5.700L4 15.500M4 20v-4.500h4.500',
+  loop: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3',
   approval: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 11l2 2 4-4',
   output: 'M4 12l16-8-6 16-2-6z',
   note: 'M5 4h14v12l-4 4H5zM15 20v-4h4',

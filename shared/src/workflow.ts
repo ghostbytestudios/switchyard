@@ -136,6 +136,15 @@ export const foreachNode = z.object({
   }),
 });
 
+export const loopNode = z.object({
+  type: z.literal('loop'),
+  config: z.object({
+    match: z.enum(['all', 'any']).default('all'),
+    until: z.array(condition).min(1, 'A loop node needs a condition.').max(10),
+    maxIterations: z.number().int().min(1).max(50).default(5),
+  }),
+});
+
 export const approvalNode = z.object({
   type: z.literal('approval'),
   config: z.object({
@@ -166,6 +175,7 @@ const nodeBody = z.discriminatedUnion('type', [
   routerNode,
   modelRouterNode,
   foreachNode,
+  loopNode,
   approvalNode,
   outputNode,
   noteNode,

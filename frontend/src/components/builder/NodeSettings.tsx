@@ -652,6 +652,40 @@ function ConfigFields({ node, tools, models, connections, onChange }: { node: Wo
           </p>
         </>
       );
+    case 'loop':
+      return (
+        <>
+          <fieldset className="kv">
+            <legend>Stop when</legend>
+            <ConditionList
+              label="Stop condition"
+              match={node.config.match}
+              conditions={node.config.until}
+              valuePlaceholder={'A template, for example {{ nodes.check.output.ok }}'}
+              onChange={(next) => onChange({ ...node, config: { ...node.config, match: next.match, until: next.conditions } })}
+            />
+          </fieldset>
+          <Field label="Maximum number of rounds" hint="The loop stops after this number of rounds, also when the condition is not true.">
+            {(id) => (
+              <input
+                id={id}
+                type="number"
+                min={1}
+                max={50}
+                value={node.config.maxIterations}
+                onChange={(e) => onChange({ ...node, config: { ...node.config, maxIterations: Number(e.target.value) } })}
+              />
+            )}
+          </Field>
+          <p className="hint">
+            Connect the each output to the first node of the body. Connect the last node of the body back to this node. Connect the done output to the node that runs after the loop.
+          </p>
+          <p className="hint">
+            The node tests the condition after each round. The condition can use the outputs of the body. In the body, {'{{ nodes.' + node.id + '.output.index }}'} is the number of the round, from 0.
+            After the loop, the output has rounds, results and stopped.
+          </p>
+        </>
+      );
     case 'approval':
       return (
         <>

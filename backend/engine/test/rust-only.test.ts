@@ -56,6 +56,31 @@ describe('features that only the Rust engine runs', () => {
     expect(rustOnlyFeature(graph)).toBe('a model router node');
   });
 
+  it('refuses a for-each node, a loop node and an error branch', () => {
+    const body = { id: 'work', name: 'Work', position: at, type: 'tool', config: { tool: 'kb.search' } };
+    const loopEdges = [
+      { id: 'e1', source: 'start', target: 'again' },
+      { id: 'e2', source: 'again', target: 'work', route: 'each' },
+      { id: 'e3', source: 'work', target: 'again', loop: true },
+      { id: 'e4', source: 'again', target: 'done', route: 'done' },
+    ];
+    const foreach = workflowGraph.parse({ nodes: [start, { id: 'again', name: 'Again', position: at, type: 'foreach', config: {} }, body, done], edges: loopEdges });
+    expect(rustOnlyFeature(foreach)).toBe('a for-each node');
+    const loop = workflowGraph.parse({
+      nodes: [start, { id: 'again', name: 'Again', position: at, type: 'loop', config: { until: [{ value: '{{ $state.ok }}', op: 'is_not_empty' }] } }, body, done],
+      edges: loopEdges,
+    });
+    expect(rustOnlyFeature(loop)).toBe('a loop node');
+    const errorBranch = workflowGraph.parse({
+      nodes: [start, body, done],
+      edges: [
+        { id: 'e1', source: 'start', target: 'work' },
+        { id: 'e2', source: 'work', target: 'done', when: 'error' },
+      ],
+    });
+    expect(rustOnlyFeature(errorBranch)).toBe('an error branch');
+  });
+
   it('runs a router that has only exact values', async () => {
     const graph = workflowGraph.parse({
       nodes: [start, { id: 'pick', name: 'Pick', position: at, type: 'router', config: { value: '{{ $input.text }}', defaultRoute: 'other', routes: [{ route: 'a', equals: 'hello' }] } }, done],

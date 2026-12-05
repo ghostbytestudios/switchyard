@@ -874,6 +874,118 @@
               },
               "type": {
                 "type": "string",
+                "const": "loop"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "match": {
+                    "default": "all",
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "any"
+                    ]
+                  },
+                  "until": {
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "op": {
+                          "type": "string",
+                          "enum": [
+                            "equals",
+                            "not_equals",
+                            "contains",
+                            "not_contains",
+                            "starts_with",
+                            "ends_with",
+                            "matches",
+                            "gt",
+                            "gte",
+                            "lt",
+                            "lte",
+                            "is_empty",
+                            "is_not_empty"
+                          ]
+                        },
+                        "compare": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "ignoreCase": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "op"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "maxIterations": {
+                    "default": 5,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50
+                  }
+                },
+                "required": [
+                  "match",
+                  "until",
+                  "maxIterations"
+                ],
+                "additionalProperties": false,
+                "title": "LoopConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "LoopNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
                 "const": "approval"
               },
               "config": {

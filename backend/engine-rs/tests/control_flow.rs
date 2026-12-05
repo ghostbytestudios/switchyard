@@ -770,3 +770,55 @@ fn a_for_each_node_needs_a_correct_body() {
         "The approval node \"Gate\" cannot be in the body of \"each\"."
     );
 }
+
+fn loop_graph(until: Value, max_iterations: u64) -> WorkflowGraph {
+    graph(
+        vec![
+            trigger(),
+            json!({ "type": "loop", "id": "again", "name": "again", "position": at(), "config": {
+                "match": "all", "until": until, "maxIterations": max_iterations } }),
+            output("round", "{{ nodes.again.output.index }}"),
+            output("end", "{{ nodes.again.output }}"),
+        ],
+        vec![
+            edge("e0", "start", "again"),
+            route_edge("e1", "again", "round", "each"),
+            back_edge("e2", "round", "again"),
+            route_edge("e3", "again", "end", "done"),
+        ],
+    )
+}
+
+#[test]
+fn a_loop_node_repeats_its_body_until_the_condition_is_true() {
+    let until = json!([{ "value": "{{ nodes.round.output }}", "op": "gte", "compare": "2" }]);
+    let result = run(&loop_graph(until, 10), json!({ "text": "x" }));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(
+        result.output,
+        Some(json!({ "rounds": 3, "results": [0, 1, 2], "stopped": "condition" }))
+    );
+    assert_eq!(count_events(&result, "node.started", "round"), 3);
+    assert_eq!(count_events(&result, "loop.iteration", "again"), 3);
+}
+
+#[test]
+fn a_loop_node_stops_at_its_maximum_number_of_rounds() {
+    let until = json!([{ "value": "{{ nodes.round.output }}", "op": "gte", "compare": "99" }]);
+    let result = run(&loop_graph(until, 4), json!({ "text": "x" }));
+    assert_eq!(
+        result.output,
+        Some(json!({ "rounds": 4, "results": [0, 1, 2, 3], "stopped": "limit" }))
+    );
+}
+
+#[test]
+fn a_loop_node_with_a_bad_condition_fails_the_run() {
+    let until = json!([{ "value": "{{ nodes.round.output }}", "op": "matches", "compare": "(" }]);
+    let result = run(&loop_graph(until, 4), json!({ "text": "x" }));
+    assert_eq!(result.status, "failed");
+    assert_eq!(
+        result.error.as_deref(),
+        Some("again: The regular expression \"(\" is not valid.")
+    );
+}

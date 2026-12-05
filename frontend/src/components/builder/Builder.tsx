@@ -59,7 +59,7 @@ type Props = {
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
 
-const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'model_router', 'foreach', 'approval', 'output', 'note'];
+const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'model_router', 'foreach', 'loop', 'approval', 'output', 'note'];
 const deleteKeys = ['Backspace', 'Delete'];
 
 function freeSpot(nodes: EditorNode[], start: { x: number; y: number }) {

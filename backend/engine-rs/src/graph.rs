@@ -24,6 +24,7 @@ impl WorkflowNode {
             WorkflowNode::Router { id, .. } => id,
             WorkflowNode::ModelRouter { id, .. } => id,
             WorkflowNode::Foreach { id, .. } => id,
+            WorkflowNode::Loop { id, .. } => id,
             WorkflowNode::Approval { id, .. } => id,
             WorkflowNode::Output { id, .. } => id,
             WorkflowNode::Note { id, .. } => id,
@@ -40,6 +41,7 @@ impl WorkflowNode {
             WorkflowNode::Router { name, .. } => name,
             WorkflowNode::ModelRouter { name, .. } => name,
             WorkflowNode::Foreach { name, .. } => name,
+            WorkflowNode::Loop { name, .. } => name,
             WorkflowNode::Approval { name, .. } => name,
             WorkflowNode::Output { name, .. } => name,
             WorkflowNode::Note { name, .. } => name,
@@ -56,6 +58,7 @@ impl WorkflowNode {
             WorkflowNode::Router { .. } => "router",
             WorkflowNode::ModelRouter { .. } => "model_router",
             WorkflowNode::Foreach { .. } => "foreach",
+            WorkflowNode::Loop { .. } => "loop",
             WorkflowNode::Approval { .. } => "approval",
             WorkflowNode::Output { .. } => "output",
             WorkflowNode::Note { .. } => "note",
@@ -72,7 +75,7 @@ pub fn is_error_edge(edge: &WorkflowEdge) -> bool {
 }
 
 pub fn is_loop_kind(kind: &str) -> bool {
-    kind == "foreach"
+    kind == "foreach" || kind == "loop"
 }
 
 pub fn loop_body(forward: &[&WorkflowEdge], loop_id: &str) -> Vec<String> {
@@ -184,7 +187,7 @@ pub fn validate_graph(graph: &WorkflowGraph) -> Result<Vec<String>, GraphError> 
     }
     if order.len() != id_set.len() {
         return Err(GraphError(
-            "The workflow has a cycle. Use a for-each node, or the rejected output of an approval node, to go back.".into(),
+            "The workflow has a cycle. Use a for-each node, a loop node or the rejected output of an approval node to go back.".into(),
         ));
     }
 

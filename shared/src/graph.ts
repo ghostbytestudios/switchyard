@@ -22,7 +22,7 @@ export function canFail(type: NodeType): boolean {
 }
 
 export function isLoopType(type: NodeType | undefined): boolean {
-  return type === 'foreach';
+  return type === 'foreach' || type === 'loop';
 }
 
 export function validateGraph(graph: WorkflowGraph): string[] {
@@ -59,7 +59,7 @@ export function validateGraph(graph: WorkflowGraph): string[] {
     }
   }
   if (order.length !== ids.size) {
-    throw new GraphError('The workflow has a cycle. Use a for-each node, or the rejected output of an approval node, to go back.');
+    throw new GraphError('The workflow has a cycle. Use a for-each node, a loop node or the rejected output of an approval node to go back.');
   }
 
   const reaches = (from: string, to: string): boolean => {

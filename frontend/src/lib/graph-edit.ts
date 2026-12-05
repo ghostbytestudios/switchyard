@@ -33,6 +33,7 @@ export const kindLabel: Record<NodeType, string> = {
   router: 'Router',
   model_router: 'Model router',
   foreach: 'For each',
+  loop: 'Loop until',
   approval: 'Approval',
   output: 'Output',
   note: 'Note',
@@ -110,6 +111,7 @@ export function sourceHandles(node: WorkflowNode): SourceHandle[] {
         { id: 'rejected', label: 'rejected' },
       ];
     case 'foreach':
+    case 'loop':
       return [
         { id: `${ROUTE_PREFIX}each`, label: 'each' },
         { id: `${ROUTE_PREFIX}done`, label: 'done' },
@@ -184,7 +186,7 @@ export function connectionProblem(
   );
   if (duplicate) return 'These nodes are already connected.';
   if (back && !loop && isLoopType(target.type)) return 'Connect the loop edge from the main output of the last node in the body.';
-  if (back && !loop) return 'This connection makes a cycle. Go back only to a for-each node, or from the rejected output of an approval node.';
+  if (back && !loop) return 'This connection makes a cycle. Go back only to a for-each node or a loop node, or from the rejected output of an approval node.';
   return null;
 }
 
@@ -258,6 +260,8 @@ export function defaultNode(type: NodeType, id: string, position: XYPosition, to
       };
     case 'foreach':
       return { ...base, name: 'For each item', type, config: { items: '{{ $input.items }}', maxItems: 50 } };
+    case 'loop':
+      return { ...base, name: 'Repeat until done', type, config: { match: 'all', until: [{ value: '{{ $state.done }}', op: 'equals', compare: 'true' }], maxIterations: 5 } };
     case 'approval':
       return { ...base, type, config: { message: 'Review before continuing', role: 'approver', maxRevisions: 1 } };
     case 'output':

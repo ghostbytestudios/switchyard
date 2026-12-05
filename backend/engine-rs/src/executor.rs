@@ -41,6 +41,7 @@ pub struct LoopState {
     pub items: Vec<Value>,
     pub results: Vec<Value>,
     pub finished: bool,
+    pub stopped: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -596,11 +597,19 @@ impl Engine<'_> {
                 .get(&info.result_from)
                 .and_then(|r| r.output.clone())
                 .unwrap_or(Value::Null);
-            let last = self.loop_is_complete(&id);
+            let stop = match self.loop_stop(&id) {
+                Ok(stop) => stop,
+                Err(message) => {
+                    self.fail_node(&id, message);
+                    return false;
+                }
+            };
+            let last = stop.is_some();
             if let Some(state) = self.snap.loops.get_mut(&id) {
                 state.results.push(result);
                 if last {
                     state.finished = true;
+                    state.stopped = stop;
                 } else {
                     state.index += 1;
                 }
@@ -615,11 +624,55 @@ impl Engine<'_> {
         advanced
     }
 
-    fn loop_is_complete(&self, id: &str) -> bool {
+    fn loop_stop(&self, id: &str) -> Result<Option<String>, String> {
         let Some(state) = self.snap.loops.get(id) else {
-            return true;
+            return Ok(Some("items".into()));
         };
-        state.index + 1 >= state.items.len() as i64
+        match self.node(id) {
+            WorkflowNode::Loop { config, .. } => {
+                let any = config.match_.to_string() == "any";
+                if test_group(any, &conditions_of(&config.until), None, &self.scope())? {
+                    return Ok(Some("condition".into()));
+                }
+                if state.index + 1 >= config.max_iterations.get() as i64 {
+                    return Ok(Some("limit".into()));
+                }
+                Ok(None)
+            }
+            _ => Ok((state.index + 1 >= state.items.len() as i64).then(|| "items".into())),
+        }
+    }
+
+    fn run_loop(&mut self, id: &str) -> Outcome {
+        let allowance = self.loops.get(id).map(|l| l.allowance).unwrap_or(1);
+        let state = match self.snap.loops.get(id).cloned() {
+            Some(state) if state.finished => {
+                self.snap.loops.shift_remove(id);
+                return Outcome::Done {
+                    output: Some(json!({
+                        "rounds": state.results.len(),
+                        "results": state.results,
+                        "stopped": state.stopped,
+                    })),
+                    taken: Taken::LoopDone,
+                };
+            }
+            Some(state) => state,
+            None => {
+                let state = LoopState::default();
+                self.snap.loops.insert(id.to_string(), state.clone());
+                state
+            }
+        };
+        self.snap.extra_steps += allowance;
+        self.emit(
+            "loop.iteration",
+            vec![("nodeId", json!(id)), ("index", json!(state.index))],
+        );
+        Outcome::Done {
+            output: Some(json!({ "index": state.index })),
+            taken: Taken::LoopEach,
+        }
     }
 
     fn reset_body(&mut self, id: &str, info: &LoopInfo) {
@@ -692,6 +745,7 @@ impl Engine<'_> {
             items,
             results: Vec::new(),
             finished: false,
+            stopped: None,
         };
         self.snap.loops.insert(id.to_string(), state.clone());
         Ok(self.start_iteration(id, &state, allowance))
@@ -895,6 +949,7 @@ impl Engine<'_> {
             }
             WorkflowNode::ModelRouter { .. } => self.run_model_router(id, attempt),
             WorkflowNode::Foreach { .. } => self.run_foreach(id),
+            WorkflowNode::Loop { .. } => Ok(self.run_loop(id)),
             WorkflowNode::Approval { config, .. } => {
                 let decision = self.approvals.get(id);
                 let current = self.snap.revisions.get(id).copied().unwrap_or(0);
