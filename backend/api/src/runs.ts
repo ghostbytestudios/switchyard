@@ -1,8 +1,9 @@
 import { randomInt } from 'node:crypto';
 import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import { enqueueRun, RUN_CANCEL_CHANNEL, schema, type Db, type ScheduleJob } from '@switchyard/db';
-import { chaosSettings, runRequest, type StoredRunEvent } from '@switchyard/shared';
+import { chaosSettings, demoOnlyProblems, runRequest, type StoredRunEvent } from '@switchyard/shared';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
+import { isDemoWorkspace } from './demo';
 
 export async function startRun(ctx: Ctx, workflowId: string, body: unknown) {
   requireRole(ctx, 'run');
@@ -14,10 +15,15 @@ export async function startRun(ctx: Ctx, workflowId: string, body: unknown) {
     const [wf] = await t.select().from(schema.workflows).where(eq(schema.workflows.id, workflowId));
     if (!wf) throw new ApiError(404, 'Workflow not found.');
     const [version] = await t
-      .select({ id: schema.workflowVersions.id })
+      .select({ id: schema.workflowVersions.id, graph: schema.workflowVersions.graph })
       .from(schema.workflowVersions)
       .where(and(eq(schema.workflowVersions.workflowId, workflowId), eq(schema.workflowVersions.version, wf.currentVersion)));
     if (!version) throw new ApiError(409, 'This workflow has no saved version.');
+    const demo = await isDemoWorkspace(t, ctx);
+    if (!demo) {
+      const [problem] = demoOnlyProblems(version.graph);
+      if (problem) throw new ApiError(400, problem);
+    }
     const [run] = await t
       .insert(schema.runs)
       .values({
@@ -26,7 +32,7 @@ export async function startRun(ctx: Ctx, workflowId: string, body: unknown) {
         versionId: version.id,
         input,
         seed,
-        chaos: chaosSettings.parse(chaos ?? {}),
+        chaos: chaosSettings.parse((demo && chaos) || {}),
         createdBy: ctx.userId,
       })
       .returning({ id: schema.runs.id, seed: schema.runs.seed });

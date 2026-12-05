@@ -1,9 +1,12 @@
 import { ApiError, createBlank, createFromTemplate, duplicateWorkflow, importWorkflow, listTemplates, listWorkflows } from '@switchyard/api';
-import { getCtx, readJson, route } from '@/lib/server';
+import { getCtx, getSession, readJson, route } from '@/lib/server';
 
 type Body = { template?: unknown; name?: unknown; description?: unknown; import?: unknown; duplicateOf?: unknown };
 
-export const GET = route(async () => ({ workflows: await listWorkflows(await getCtx()), templates: listTemplates() }));
+export const GET = route(async () => {
+  const session = await getSession();
+  return { workflows: await listWorkflows(await getCtx(session)), templates: session.active.demo ? listTemplates() : [] };
+});
 
 export const POST = route(async (req: Request) => {
   const body = ((await readJson(req)) ?? {}) as Body;

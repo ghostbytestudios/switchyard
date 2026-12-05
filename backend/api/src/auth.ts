@@ -42,7 +42,6 @@ async function createPersonalWorkspace(db: Db, user: AuthUser): Promise<void> {
   const name = `${user.name}'s workspace`;
   const [tenant] = await db.insert(schema.tenants).values({ slug, name }).returning({ id: schema.tenants.id });
   await db.insert(schema.memberships).values({ tenantId: tenant!.id, userId: user.id, role: 'owner' });
-  await db.insert(schema.variables).values({ tenantId: tenant!.id, key: 'company_name', value: name });
 }
 
 export async function provisionUser(db: Db, input: { email: string; name: string }): Promise<AuthUser> {

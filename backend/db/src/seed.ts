@@ -18,7 +18,7 @@ async function seedTenant(slug: string, name: string, templates: WorkflowTemplat
     console.log(`workspace ${slug} already seeded`);
     return existing;
   }
-  const [tenant] = await db.insert(tenants).values({ slug, name, externalAccess: false }).returning();
+  const [tenant] = await db.insert(tenants).values({ slug, name, externalAccess: false, demo: true }).returning();
   for (const [userId, role] of members) {
     await db.insert(memberships).values({ tenantId: tenant!.id, userId, role });
   }
