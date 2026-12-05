@@ -61,6 +61,7 @@ while IFS= read -r line; do
   esac
 done < "$dir/.env.example" > "$work/$name/.env.example"
 cp "$root/docs/self-hosting.md" "$work/$name/README.md"
+cp "$root/LICENSE" "$work/$name/LICENSE"
 tar -C "$work" -czf "$out" "$name"
 
 echo "Wrote $out."
