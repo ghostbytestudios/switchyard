@@ -213,3 +213,25 @@ describe('for-each node', () => {
     expect(graphProblems(graph)).toEqual(['"For each item" needs one loop edge from the last node of its body back to "For each item".']);
   });
 });
+
+describe('sub-workflow nodes', () => {
+  const call = defaultNode('subworkflow', 'sub', at, tools) as NodeOf<'subworkflow'>;
+  const nodes = toFlowNodes({ state: {}, nodes: [defaultNode('trigger', 'start', at, tools), call, defaultNode('output', 'done', at, tools)], edges: [] });
+  const links = [
+    { id: 'e0', source: 'start', target: 'sub', data: {} },
+    { id: 'e1', source: 'sub', target: 'done', data: {} },
+  ];
+
+  it('has a main output and an error output', () => {
+    expect(sourceHandles(call).map((h) => h.id)).toEqual([null, 'error']);
+  });
+
+  it('reports a node that has no workflow', () => {
+    expect(graphProblems(toGraph(nodes, links, {}))).toEqual(['Run a workflow (config.workflowId): Select a workflow.']);
+  });
+
+  it('accepts a node that has a workflow', () => {
+    const ready = toFlowNodes({ state: {}, nodes: [defaultNode('trigger', 'start', at, tools), { ...call, config: { ...call.config, workflowId: 'wf-1' } }, defaultNode('output', 'done', at, tools)], edges: [] });
+    expect(graphProblems(toGraph(ready, links, {}))).toEqual([]);
+  });
+});

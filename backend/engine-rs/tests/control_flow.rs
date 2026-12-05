@@ -822,3 +822,313 @@ fn a_loop_node_with_a_bad_condition_fails_the_run() {
         Some("again: The regular expression \"(\" is not valid.")
     );
 }
+
+fn subworkflow(id: &str, workflow: &str, extra: Value) -> Value {
+    let mut config = json!({ "workflowId": workflow, "input": "{{ $input }}", "maxItems": 50, "concurrency": 1, "writeState": {} });
+    for (key, value) in extra.as_object().unwrap() {
+        config[key] = value.clone();
+    }
+    json!({ "type": "subworkflow", "id": id, "name": id, "position": at(), "config": config })
+}
+
+fn parent_graph(extra: Value) -> WorkflowGraph {
+    graph(
+        vec![
+            trigger(),
+            subworkflow("child", "wf-child", extra),
+            output("end", "{{ nodes.child.output }}"),
+        ],
+        vec![edge("e0", "start", "child"), edge("e1", "child", "end")],
+    )
+}
+
+fn greeting_graph() -> WorkflowGraph {
+    graph(
+        vec![trigger(), output("hello", "Hello {{ $input.text }}")],
+        vec![edge("e0", "start", "hello")],
+    )
+}
+
+fn run_with_workflows(
+    graph: &WorkflowGraph,
+    input: Value,
+    workflows: Vec<(&str, WorkflowGraph)>,
+) -> RunResult {
+    execute_run_with(
+        options(graph, input),
+        Hooks {
+            workflows: workflows
+                .into_iter()
+                .map(|(id, child)| (id.to_string(), child))
+                .collect(),
+            ..Hooks::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_sub_workflow_node_runs_another_workflow_as_one_step() {
+    let result = run_with_workflows(
+        &parent_graph(json!({})),
+        json!({ "text": "Dana" }),
+        vec![("wf-child", greeting_graph())],
+    );
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(result.output, Some(json!("Hello Dana")));
+    assert_eq!(count_events(&result, "node.started", "child"), 1);
+    let steps: Vec<&Value> = result
+        .events
+        .iter()
+        .filter(|e| e["type"] == "subworkflow.node")
+        .collect();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1]["name"], json!("hello"));
+    assert_eq!(steps[1]["status"], json!("done"));
+    assert_eq!(steps[1].get("index"), None);
+}
+
+#[test]
+fn a_sub_workflow_node_makes_its_input_from_a_template() {
+    let result = run_with_workflows(
+        &parent_graph(json!({ "input": "team {{ $input.text }}" })),
+        json!({ "text": "blue" }),
+        vec![("wf-child", greeting_graph())],
+    );
+    assert_eq!(result.output, Some(json!("Hello team blue")));
+}
+
+#[test]
+fn a_sub_workflow_node_runs_one_time_for_each_item_and_keeps_the_sequence() {
+    let extra = json!({ "items": "{{ $input.names }}", "input": "{{ $item }}", "concurrency": 3 });
+    let input = json!({ "names": ["a", "b", "c", "d", "e"] });
+    let workflows = || vec![("wf-child", greeting_graph())];
+    let first = run_with_workflows(&parent_graph(extra.clone()), input.clone(), workflows());
+    let second = run_with_workflows(&parent_graph(extra), input, workflows());
+    assert_eq!(first.status, "succeeded");
+    assert_eq!(
+        first.output,
+        Some(
+            json!({ "count": 5, "results": ["Hello a", "Hello b", "Hello c", "Hello d", "Hello e"] })
+        )
+    );
+    assert_eq!(first.events, second.events);
+    let indexes: Vec<i64> = first
+        .events
+        .iter()
+        .filter(|e| e["type"] == "subworkflow.node" && e["name"] == "hello")
+        .map(|e| e["index"].as_i64().unwrap())
+        .collect();
+    assert_eq!(indexes, vec![0, 1, 2, 3, 4]);
+}
+
+struct SlowTool {
+    active: std::sync::atomic::AtomicUsize,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+impl switchyard_engine::ToolHost for &'static SlowTool {
+    fn spec(&self, name: &str) -> Option<switchyard_engine::ToolSpec> {
+        (name == "slow.echo").then(|| switchyard_engine::ToolSpec {
+            name: name.to_string(),
+            description: "Waits and gives the arguments back.".into(),
+            parameters: None,
+        })
+    }
+
+    fn run(
+        &self,
+        name: &str,
+        args: &Value,
+    ) -> Option<Result<Value, switchyard_engine::ToolFailure>> {
+        use std::sync::atomic::Ordering;
+        if name != "slow.echo" {
+            return None;
+        }
+        let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(now, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        Some(Ok(args.clone()))
+    }
+}
+
+fn peak_for(concurrency: u64) -> (RunResult, usize) {
+    let slow: &'static SlowTool = Box::leak(Box::new(SlowTool {
+        active: Default::default(),
+        peak: Default::default(),
+    }));
+    let child = graph(
+        vec![
+            trigger(),
+            tool("wait", "slow.echo"),
+            output("end", "{{ nodes.wait.output.query }}"),
+        ],
+        vec![edge("e0", "start", "wait"), edge("e1", "wait", "end")],
+    );
+    let parent = parent_graph(
+        json!({ "items": "{{ $input.names }}", "input": "{{ $item }}", "concurrency": concurrency }),
+    );
+    let result = execute_run_with(
+        options(&parent, json!({ "names": ["a", "b", "c", "d", "e", "f"] })),
+        Hooks {
+            tools: Some(Box::new(slow)),
+            workflows: [("wf-child".to_string(), child)].into_iter().collect(),
+            ..Hooks::default()
+        },
+    )
+    .unwrap();
+    (result, slow.peak.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+#[test]
+fn the_parallel_limit_of_a_sub_workflow_node_controls_how_many_items_run_together() {
+    let (one, peak_one) = peak_for(1);
+    assert_eq!(one.status, "succeeded");
+    assert_eq!(peak_one, 1);
+    let (three, peak_three) = peak_for(3);
+    assert_eq!(
+        three.output,
+        Some(json!({ "count": 6, "results": ["a", "b", "c", "d", "e", "f"] }))
+    );
+    assert!(peak_three > 1 && peak_three <= 3, "peak was {peak_three}");
+}
+
+#[test]
+fn a_sub_workflow_node_fails_when_the_other_workflow_fails() {
+    let child = graph(
+        vec![trigger(), tool("call", "missing.tool"), output("end", "ok")],
+        vec![edge("e0", "start", "call"), edge("e1", "call", "end")],
+    );
+    let result = run_with_workflows(
+        &parent_graph(json!({})),
+        json!({ "text": "x" }),
+        vec![("wf-child", child.clone())],
+    );
+    assert_eq!(result.status, "failed");
+    assert_eq!(
+        result.error.as_deref(),
+        Some("child: call: Unknown tool \"missing.tool\".")
+    );
+
+    let parent = parent_graph(
+        json!({ "items": "{{ $input.names }}", "input": "{{ $item }}", "concurrency": 2 }),
+    );
+    let result = run_with_workflows(
+        &parent,
+        json!({ "names": ["a", "b"] }),
+        vec![("wf-child", child.clone())],
+    );
+    assert_eq!(
+        result.error.as_deref(),
+        Some("child: Item 0: call: Unknown tool \"missing.tool\".")
+    );
+
+    let rescued = graph(
+        vec![
+            trigger(),
+            subworkflow("child", "wf-child", json!({})),
+            output("end", "fine"),
+            output("rescue", "Problem: {{ nodes.child.output.error }}"),
+        ],
+        vec![
+            edge("e0", "start", "child"),
+            edge("e1", "child", "end"),
+            error_edge("e2", "child", "rescue"),
+        ],
+    );
+    let result = run_with_workflows(&rescued, json!({ "text": "x" }), vec![("wf-child", child)]);
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(
+        result.output,
+        Some(json!("Problem: call: Unknown tool \"missing.tool\"."))
+    );
+}
+
+#[test]
+fn a_sub_workflow_node_fails_for_a_workflow_that_is_not_available() {
+    let result = run_with_workflows(&parent_graph(json!({})), json!({ "text": "x" }), vec![]);
+    assert_eq!(
+        result.error.as_deref(),
+        Some("child: The workflow of this node was not found. Select a workflow again.")
+    );
+}
+
+#[test]
+fn a_sub_workflow_cannot_wait_for_an_approval() {
+    let child = graph(
+        vec![
+            trigger(),
+            json!({ "type": "approval", "id": "gate", "name": "Gate", "position": at(), "config": {
+                "message": "Check", "role": "approver", "maxRevisions": 0 } }),
+            output("end", "ok"),
+        ],
+        vec![
+            edge("e0", "start", "gate"),
+            json!({ "id": "e1", "source": "gate", "target": "end", "when": "approved" }),
+        ],
+    );
+    let result = run_with_workflows(
+        &parent_graph(json!({})),
+        json!({ "text": "x" }),
+        vec![("wf-child", child)],
+    );
+    assert_eq!(
+        result.error.as_deref(),
+        Some("child: The sub-workflow stopped at an approval node. A sub-workflow cannot wait for an approval.")
+    );
+}
+
+#[test]
+fn a_workflow_that_calls_itself_stops_at_the_depth_limit() {
+    let parent = parent_graph(json!({}));
+    let result = run_with_workflows(
+        &parent,
+        json!({ "text": "x" }),
+        vec![("wf-child", parent.clone())],
+    );
+    assert_eq!(result.status, "failed");
+    assert!(
+        result
+            .error
+            .as_deref()
+            .unwrap()
+            .ends_with("A sub-workflow can be at most 3 levels deep."),
+        "{:?}",
+        result.error
+    );
+}
+
+#[test]
+fn the_tokens_of_a_sub_workflow_count_for_the_parent_run() {
+    static MODEL: std::sync::OnceLock<Scripted> = std::sync::OnceLock::new();
+    let model = MODEL.get_or_init(|| Scripted::new(vec![Ok("One"), Ok("Two")]));
+    let child = graph(
+        vec![
+            trigger(),
+            json!({ "type": "agent", "id": "writer", "name": "Writer", "position": at(), "config": {
+                "persona": "generic", "model": "key-1", "instructions": "", "prompt": "{{ $input.text }}",
+                "tools": [], "retries": 0, "timeoutMs": 1000, "outputSchema": {}, "fallbacks": [], "writeState": {} } }),
+            output("end", "{{ nodes.writer.output.text }}"),
+        ],
+        vec![edge("e0", "start", "writer"), edge("e1", "writer", "end")],
+    );
+    let parent = parent_graph(json!({ "items": "{{ $input.names }}", "input": "{{ $item }}" }));
+    let mut providers = ProviderMap::new();
+    providers.insert("key-1".to_string(), Box::new(model));
+    let result = execute_run_with(
+        options(&parent, json!({ "names": ["a", "b"] })),
+        Hooks {
+            providers,
+            workflows: [("wf-child".to_string(), child)].into_iter().collect(),
+            ..Hooks::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.error, None);
+    assert_eq!(
+        result.output,
+        Some(json!({ "count": 2, "results": ["One", "Two"] }))
+    );
+    assert_eq!(result.tokens, 30);
+}

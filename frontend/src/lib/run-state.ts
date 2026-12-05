@@ -72,6 +72,12 @@ export function applyEvent(prev: RunView, e: StoredRunEvent): RunView {
       (n.notes ??= []).push({ t, text: e.count === undefined ? `round ${e.index + 1} starts` : `item ${e.index + 1} of ${e.count} starts` });
       break;
     }
+    case 'subworkflow.node': {
+      const n = node(v, e.nodeId);
+      const where = e.index === undefined ? '' : `item ${e.index + 1}, `;
+      (n.notes ??= []).push({ t, text: `${where}${e.name} ${e.status === 'failed' ? 'failed' : 'is done'}` });
+      break;
+    }
     case 'node.token': {
       node(v, e.nodeId).text += e.text;
       v.lastTextNode = e.nodeId;

@@ -56,7 +56,7 @@ describe('features that only the Rust engine runs', () => {
     expect(rustOnlyFeature(graph)).toBe('a model router node');
   });
 
-  it('refuses a for-each node, a loop node and an error branch', () => {
+  it('refuses a for-each node, a loop node, an error branch and a sub-workflow node', () => {
     const body = { id: 'work', name: 'Work', position: at, type: 'tool', config: { tool: 'kb.search' } };
     const loopEdges = [
       { id: 'e1', source: 'start', target: 'again' },
@@ -79,6 +79,14 @@ describe('features that only the Rust engine runs', () => {
       ],
     });
     expect(rustOnlyFeature(errorBranch)).toBe('an error branch');
+    const subworkflow = workflowGraph.parse({
+      nodes: [start, { id: 'work', name: 'Work', position: at, type: 'subworkflow', config: { workflowId: 'wf-1' } }, done],
+      edges: [
+        { id: 'e1', source: 'start', target: 'work' },
+        { id: 'e2', source: 'work', target: 'done' },
+      ],
+    });
+    expect(rustOnlyFeature(subworkflow)).toBe('a sub-workflow node');
   });
 
   it('runs a router that has only exact values', async () => {

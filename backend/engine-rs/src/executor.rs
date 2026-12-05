@@ -20,6 +20,7 @@ use crate::tools::{is_builtin, run_tool, tool_specs, ToolHost, HTTP_TOOL};
 
 const PRICE_INPUT: f64 = 3.0 / 1_000_000.0;
 const PRICE_OUTPUT: f64 = 15.0 / 1_000_000.0;
+const MAX_DEPTH: usize = 3;
 
 #[derive(Clone, Debug, Default)]
 pub struct Tokens {
@@ -117,6 +118,7 @@ pub struct ExecuteOptions<'a> {
 pub struct Hooks<'a> {
     pub providers: ProviderMap,
     pub tools: Option<Box<dyn ToolHost>>,
+    pub workflows: HashMap<String, WorkflowGraph>,
     pub on_event: Option<&'a mut dyn FnMut(&Value)>,
     pub cancel: Option<Arc<AtomicBool>>,
 }
@@ -130,6 +132,14 @@ pub struct RunResult {
     pub tokens: i64,
     pub cost_usd: f64,
     pub events: Vec<Value>,
+}
+
+#[derive(Clone, Copy)]
+struct Shared<'s> {
+    providers: &'s ProviderMap,
+    tool_host: Option<&'s dyn ToolHost>,
+    workflows: &'s HashMap<String, WorkflowGraph>,
+    cancel: Option<&'s AtomicBool>,
 }
 
 struct RunErr {
@@ -177,7 +187,7 @@ fn persona_str(node: &WorkflowNode) -> String {
     }
 }
 
-struct Engine<'a> {
+struct Engine<'a, 's> {
     graph: &'a WorkflowGraph,
     order: Vec<String>,
     forward: Vec<WorkflowEdge>,
@@ -196,10 +206,9 @@ struct Engine<'a> {
     failure: Option<String>,
     waiting: bool,
     cancelled: bool,
-    providers: ProviderMap,
-    tool_host: Option<Box<dyn ToolHost>>,
+    shared: Shared<'s>,
+    depth: usize,
     on_event: Option<&'a mut dyn FnMut(&Value)>,
-    cancel: Option<Arc<AtomicBool>>,
 }
 
 pub fn execute_run(opts: ExecuteOptions) -> Result<RunResult, GraphError> {
@@ -209,6 +218,28 @@ pub fn execute_run(opts: ExecuteOptions) -> Result<RunResult, GraphError> {
 pub fn execute_run_with<'a>(
     opts: ExecuteOptions<'a>,
     hooks: Hooks<'a>,
+) -> Result<RunResult, GraphError> {
+    let Hooks {
+        providers,
+        tools,
+        workflows,
+        on_event,
+        cancel,
+    } = hooks;
+    let shared = Shared {
+        providers: &providers,
+        tool_host: tools.as_deref(),
+        workflows: &workflows,
+        cancel: cancel.as_deref(),
+    };
+    start(opts, shared, on_event, 0)
+}
+
+fn start<'a>(
+    opts: ExecuteOptions<'a>,
+    shared: Shared<'_>,
+    on_event: Option<&'a mut dyn FnMut(&Value)>,
+    depth: usize,
 ) -> Result<RunResult, GraphError> {
     let order = validate_graph(opts.graph)?;
 
@@ -336,10 +367,9 @@ pub fn execute_run_with<'a>(
         failure: None,
         waiting: false,
         cancelled: false,
-        providers: hooks.providers,
-        tool_host: hooks.tools,
-        on_event: hooks.on_event,
-        cancel: hooks.cancel,
+        shared,
+        depth,
+        on_event,
     };
     Ok(engine.run(resumed))
 }
@@ -348,7 +378,7 @@ fn state_from_graph(graph: &WorkflowGraph) -> Map<String, Value> {
     graph.state.clone()
 }
 
-impl Engine<'_> {
+impl Engine<'_, '_> {
     fn node(&self, id: &str) -> &WorkflowNode {
         &self.graph.nodes[self.node_index[id]]
     }
@@ -368,8 +398,8 @@ impl Engine<'_> {
     }
 
     fn is_cancelled(&self) -> bool {
-        self.cancel
-            .as_ref()
+        self.shared
+            .cancel
             .map(|flag| flag.load(Ordering::Relaxed))
             .unwrap_or(false)
     }
@@ -773,6 +803,204 @@ impl Engine<'_> {
         }
     }
 
+    fn run_subworkflow(&mut self, id: &str, attempt: i64) -> Result<Outcome, RunErr> {
+        let node = self.node(id).clone();
+        let WorkflowNode::Subworkflow { config, .. } = &node else {
+            unreachable!()
+        };
+        let fatal = |message: String| RunErr {
+            message,
+            retryable: false,
+        };
+        if self.depth >= MAX_DEPTH {
+            return Err(fatal(format!(
+                "A sub-workflow can be at most {MAX_DEPTH} levels deep."
+            )));
+        }
+        let shared = self.shared;
+        let child = shared
+            .workflows
+            .get(config.workflow_id.as_str())
+            .ok_or_else(|| {
+                fatal("The workflow of this node was not found. Select a workflow again.".into())
+            })?;
+        let scope = self.scope();
+        let items = match config.items.as_ref().filter(|tpl| !tpl.is_empty()) {
+            Some(tpl) => Some(
+                list_of(resolve_template(tpl, &scope))
+                    .ok_or_else(|| fatal(format!("{} did not give a list.", tpl.as_str())))?,
+            ),
+            None => None,
+        };
+        let inputs: Vec<Value> = match &items {
+            None => vec![child_input(resolve_template(&config.input, &scope))],
+            Some(list) => {
+                let limit = config.max_items.get() as usize;
+                if list.len() > limit {
+                    return Err(fatal(format!(
+                        "The list has {} items. The limit of this node is {limit}.",
+                        list.len()
+                    )));
+                }
+                list.iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        let mut local = scope.clone();
+                        local["$item"] = item.clone();
+                        local["$index"] = json!(index);
+                        child_input(resolve_template(&config.input, &local))
+                    })
+                    .collect()
+            }
+        };
+
+        let width = if items.is_some() {
+            config.concurrency.get() as usize
+        } else {
+            1
+        };
+        let base_seed = self.seed as u32;
+        let depth = self.depth + 1;
+        let max_steps = self.max_steps;
+        let vars = self.vars.clone();
+        let chaos = self.chaos.clone();
+        let mut outputs: Vec<Value> = Vec::new();
+        let mut index = 0usize;
+        for chunk in inputs.chunks(width.max(1)) {
+            if self.is_cancelled() {
+                self.cancelled = true;
+                return Err(fatal("The run was cancelled.".into()));
+            }
+            let budget = self.max_tokens - self.total_tokens();
+            let first = index;
+            let run_one = |offset: usize, input: &Value| {
+                let seed = derive_seed(
+                    base_seed,
+                    &seed_parts(id, &[attempt.into(), "sub".into(), (first + offset).into()]),
+                );
+                start(
+                    ExecuteOptions {
+                        graph: child,
+                        input: input.clone(),
+                        vars: vars.clone(),
+                        snapshot: None,
+                        approvals: IndexMap::new(),
+                        seed: seed as i64,
+                        chaos: chaos.clone(),
+                        limits: Limits {
+                            max_steps,
+                            max_tokens: budget,
+                        },
+                    },
+                    shared,
+                    None,
+                    depth,
+                )
+            };
+            let finished: Vec<Result<RunResult, GraphError>> = if chunk.len() == 1 {
+                vec![run_one(0, &chunk[0])]
+            } else {
+                std::thread::scope(|threads| {
+                    let run_one = &run_one;
+                    let handles: Vec<_> = chunk
+                        .iter()
+                        .enumerate()
+                        .map(|(offset, input)| threads.spawn(move || run_one(offset, input)))
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|handle| {
+                            handle.join().unwrap_or_else(|_| {
+                                Err(GraphError("A sub-workflow run stopped.".into()))
+                            })
+                        })
+                        .collect()
+                })
+            };
+            let mut problem: Option<String> = None;
+            for result in finished {
+                let position = index;
+                index += 1;
+                let label = |message: &str| match &items {
+                    Some(_) => format!("Item {position}: {message}"),
+                    None => message.to_string(),
+                };
+                let result = match result {
+                    Ok(result) => result,
+                    Err(e) => {
+                        problem
+                            .get_or_insert(label(&format!("The sub-workflow is not valid. {e}")));
+                        continue;
+                    }
+                };
+                self.snap.tokens.input += result.snapshot.tokens.input;
+                self.snap.tokens.output += result.snapshot.tokens.output;
+                for event in &result.events {
+                    let status = match event.get("type").and_then(Value::as_str) {
+                        Some("node.completed") => "done",
+                        Some("node.failed") => "failed",
+                        _ => continue,
+                    };
+                    let child_id = event.get("nodeId").and_then(Value::as_str).unwrap_or("");
+                    let name = child
+                        .nodes
+                        .iter()
+                        .find(|n| n.id() == child_id)
+                        .map(|n| n.name().to_string())
+                        .unwrap_or_else(|| child_id.to_string());
+                    let mut fields = vec![
+                        ("nodeId", json!(id)),
+                        ("name", json!(name)),
+                        ("status", json!(status)),
+                    ];
+                    if items.is_some() {
+                        fields.push(("index", json!(position)));
+                    }
+                    self.emit("subworkflow.node", fields);
+                }
+                match result.status.as_str() {
+                    "succeeded" => outputs.push(result.output.unwrap_or(Value::Null)),
+                    "waiting" => {
+                        problem.get_or_insert(label(
+                            "The sub-workflow stopped at an approval node. A sub-workflow cannot wait for an approval.",
+                        ));
+                    }
+                    "cancelled" => {
+                        self.cancelled = true;
+                        problem.get_or_insert("The run was cancelled.".into());
+                    }
+                    _ => {
+                        problem.get_or_insert(label(
+                            result
+                                .error
+                                .as_deref()
+                                .unwrap_or("The sub-workflow failed."),
+                        ));
+                    }
+                }
+            }
+            if self.total_tokens() > self.max_tokens {
+                return Err(fatal(format!(
+                    "Token budget of {} exceeded.",
+                    self.max_tokens
+                )));
+            }
+            if let Some(message) = problem {
+                return Err(fatal(message));
+            }
+        }
+
+        let output = match &items {
+            Some(_) => json!({ "count": outputs.len(), "results": outputs }),
+            None => outputs.into_iter().next().unwrap_or(Value::Null),
+        };
+        self.write_state(&config.write_state.clone(), &Some(output.clone()));
+        Ok(Outcome::Done {
+            output: Some(output),
+            taken: Taken::All,
+        })
+    }
+
     fn run_body(&mut self, id: &str) {
         let retries = self.policy(self.node(id));
         let mut attempt = 0;
@@ -950,6 +1178,7 @@ impl Engine<'_> {
             WorkflowNode::ModelRouter { .. } => self.run_model_router(id, attempt),
             WorkflowNode::Foreach { .. } => self.run_foreach(id),
             WorkflowNode::Loop { .. } => Ok(self.run_loop(id)),
+            WorkflowNode::Subworkflow { .. } => self.run_subworkflow(id, attempt),
             WorkflowNode::Approval { config, .. } => {
                 let decision = self.approvals.get(id);
                 let current = self.snap.revisions.get(id).copied().unwrap_or(0);
@@ -1017,7 +1246,7 @@ impl Engine<'_> {
             }
             system.push_str(&schema_instruction(schema));
         }
-        let specs = tool_specs(&config.tools, self.tool_host.as_deref());
+        let specs = tool_specs(&config.tools, self.shared.tool_host);
         let revision: i64 = self.snap.revisions.values().sum();
         let mut messages = vec![ChatMessage::User {
             content: resolve_string(&config.prompt, &scope),
@@ -1052,7 +1281,7 @@ impl Engine<'_> {
                 let generated = if model == "simulated" {
                     simulated.generate(&req, &self.chaos)
                 } else {
-                    match self.providers.get(model) {
+                    match self.shared.providers.get(model) {
                         Some(provider) => provider.generate(&req, &self.chaos),
                         None => Err(RetryableErr {
                             message: format!("No provider is configured for \"{model}\"."),
@@ -1256,7 +1485,7 @@ impl Engine<'_> {
                 output_schema: Some(&schema),
                 seed,
             };
-            let events = match self.providers.get(&config.model) {
+            let events = match self.shared.providers.get(&config.model) {
                 Some(provider) => provider.generate(&req, &self.chaos),
                 None => Err(RetryableErr {
                     message: format!("No provider is configured for \"{}\".", config.model),
@@ -1332,8 +1561,8 @@ impl Engine<'_> {
         seed: u32,
     ) -> Result<Value, RunErr> {
         let hosted = self
+            .shared
             .tool_host
-            .as_ref()
             .is_some_and(|h| h.spec(name).is_some());
         if !is_builtin(name) && !hosted {
             return Err(RunErr {
@@ -1374,7 +1603,7 @@ impl Engine<'_> {
                 retryable: false,
             })
         } else {
-            match self.tool_host.as_ref().and_then(|h| h.run(name, args)) {
+            match self.shared.tool_host.and_then(|h| h.run(name, args)) {
                 Some(result) => result.map_err(|e| RunErr {
                     message: e.message,
                     retryable: e.retryable,
@@ -1555,6 +1784,15 @@ fn retries_of(node: &WorkflowNode) -> i64 {
         WorkflowNode::Http { config, .. } => config.retries,
         WorkflowNode::ModelRouter { config, .. } => config.retries,
         _ => 0,
+    }
+}
+
+fn child_input(value: Option<Value>) -> Value {
+    match value {
+        Some(Value::Object(map)) => Value::Object(map),
+        Some(Value::String(text)) => json!({ "text": text }),
+        None | Some(Value::Null) => json!({}),
+        Some(other) => json!({ "value": other }),
     }
 }
 

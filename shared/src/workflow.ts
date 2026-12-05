@@ -145,6 +145,18 @@ export const loopNode = z.object({
   }),
 });
 
+export const subworkflowNode = z.object({
+  type: z.literal('subworkflow'),
+  config: z.object({
+    workflowId: z.string().trim().min(1, 'Select a workflow.').max(80),
+    input: z.string().max(20_000).default('{{ $input }}'),
+    items: z.string().trim().max(2000).optional(),
+    maxItems: z.number().int().min(1).max(200).default(50),
+    concurrency: z.number().int().min(1).max(8).default(1),
+    writeState: stateWrites,
+  }),
+});
+
 export const approvalNode = z.object({
   type: z.literal('approval'),
   config: z.object({
@@ -176,6 +188,7 @@ const nodeBody = z.discriminatedUnion('type', [
   modelRouterNode,
   foreachNode,
   loopNode,
+  subworkflowNode,
   approvalNode,
   outputNode,
   noteNode,

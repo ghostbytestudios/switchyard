@@ -33,6 +33,7 @@ import {
   type EditorEdge,
   type EditorNode,
   type ConnectionOption,
+  type WorkflowOption,
   type ModelOption,
   type ToolOption,
 } from '@/lib/graph-edit';
@@ -54,12 +55,13 @@ type Props = {
   tools: ToolOption[];
   models: ModelOption[];
   connections: ConnectionOption[];
+  workflows: WorkflowOption[];
   external: boolean;
 };
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
 
-const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'model_router', 'foreach', 'loop', 'approval', 'output', 'note'];
+const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'model_router', 'foreach', 'loop', 'subworkflow', 'approval', 'output', 'note'];
 const deleteKeys = ['Backspace', 'Delete'];
 
 function freeSpot(nodes: EditorNode[], start: { x: number; y: number }) {
@@ -82,7 +84,7 @@ export function Builder(props: Props) {
   );
 }
 
-function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, external }: Props) {
+function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, workflows, external }: Props) {
   const router = useRouter();
   const flow = useReactFlow<EditorNode, EditorEdge>();
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -283,6 +285,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
       tools={tools}
       models={models}
       connections={connections}
+      workflows={workflows}
       canEdit={canEdit}
       onChange={updateNode}
       onDelete={() => void flow.deleteElements({ nodes: [{ id: selectedNode.id }] })}

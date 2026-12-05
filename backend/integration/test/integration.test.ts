@@ -133,6 +133,22 @@ suite('backend against Postgres', () => {
       await expect(saveVersion(acme, triageId, cyclic)).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/cycle/) });
       await expect(saveVersion(approver, triageId, version.graph)).rejects.toMatchObject({ status: 403 });
     });
+
+    it('saves a sub-workflow node only with a different workflow of the workspace', async () => {
+      const wf = await createFromTemplate(acme, 'support-ticket-triage');
+      const { version } = await getWorkflow(acme, wf.id);
+      const [foreign] = await listWorkflows(globex);
+      const withCall = (workflowId: string): WorkflowGraph => ({
+        ...version.graph,
+        nodes: [
+          ...version.graph.nodes,
+          { id: 'sub_1', name: 'Run the triage', type: 'subworkflow', position: { x: 0, y: 400 }, config: { workflowId, input: '{{ $input }}', maxItems: 50, concurrency: 1, writeState: {} } },
+        ],
+      });
+      expect((await saveVersion(acme, wf.id, withCall(triageId))).version).toBe(2);
+      await expect(saveVersion(acme, wf.id, withCall(wf.id))).rejects.toMatchObject({ status: 400, message: 'The node "Run the triage" cannot run its own workflow.' });
+      await expect(saveVersion(acme, wf.id, withCall(foreign!.id))).rejects.toMatchObject({ status: 400, message: 'The node "Run the triage" uses a workflow that does not exist.' });
+    });
   });
 
   describe('workspace keys', () => {

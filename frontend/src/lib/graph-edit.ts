@@ -21,6 +21,7 @@ export type EdgeData = { route?: string; when?: 'approved' | 'rejected' | 'error
 export type EditorEdge = Edge<EdgeData>;
 export type ToolOption = { name: string; description: string };
 export type ConnectionOption = { id: string; name: string; host: string };
+export type WorkflowOption = { id: string; name: string };
 export type ModelOption = { id: string; label: string; provider: string; model: string | null };
 export type SourceHandle = { id: string | null; label?: string };
 
@@ -34,6 +35,7 @@ export const kindLabel: Record<NodeType, string> = {
   model_router: 'Model router',
   foreach: 'For each',
   loop: 'Loop until',
+  subworkflow: 'Sub-workflow',
   approval: 'Approval',
   output: 'Output',
   note: 'Note',
@@ -262,6 +264,8 @@ export function defaultNode(type: NodeType, id: string, position: XYPosition, to
       return { ...base, name: 'For each item', type, config: { items: '{{ $input.items }}', maxItems: 50 } };
     case 'loop':
       return { ...base, name: 'Repeat until done', type, config: { match: 'all', until: [{ value: '{{ $state.done }}', op: 'equals', compare: 'true' }], maxIterations: 5 } };
+    case 'subworkflow':
+      return { ...base, name: 'Run a workflow', type, config: { workflowId: '', input: '{{ $input }}', maxItems: 50, concurrency: 1, writeState: {} } };
     case 'approval':
       return { ...base, type, config: { message: 'Review before continuing', role: 'approver', maxRevisions: 1 } };
     case 'output':

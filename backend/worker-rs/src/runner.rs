@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
@@ -19,7 +20,11 @@ use crate::providers::{build, ByokOptions};
 use crate::redact::redact;
 use crate::snapshot;
 
+const MAX_DEPTH: usize = 3;
+const MAX_WORKFLOWS: usize = 20;
+
 struct Loaded {
+    workflows: HashMap<String, Value>,
     input: Value,
     seed: i64,
     chaos: Value,
@@ -51,13 +56,21 @@ pub async fn process_run(
         })
         .map_err(|e| anyhow!("run chaos settings do not parse: {e}"))?;
     let snapshot = loaded.snapshot.as_ref().and_then(snapshot::from_json);
+    let mut workflows: HashMap<String, WorkflowGraph> = HashMap::new();
+    let mut all = graph.clone();
+    for (id, value) in &loaded.workflows {
+        if let Ok(child) = serde_json::from_value::<WorkflowGraph>(value.clone()) {
+            all.nodes.extend(child.nodes.iter().cloned());
+            workflows.insert(id.clone(), child);
+        }
+    }
     let (providers, mut secrets) =
-        build_providers(db, private_key, tenant_id, &graph, net, cancel.clone()).await?;
+        build_providers(db, private_key, tenant_id, &all, net, cancel.clone()).await?;
     let (tools, tool_secrets) = crate::tools::load(
         db,
         private_key,
         tenant_id,
-        &graph,
+        &all,
         &loaded.vars,
         net,
         cancel.clone(),
@@ -110,6 +123,7 @@ pub async fn process_run(
             Hooks {
                 providers,
                 tools: Some(Box::new(tools)),
+                workflows,
                 on_event: Some(&mut sink),
                 cancel: Some(cancel),
             },
@@ -157,6 +171,32 @@ async fn load(db: &Db, tenant_id: &str, run_id: &str) -> Result<Option<Loaded>> 
             &[&version_id],
         )
         .await?;
+    let graph: Value = graph_row.get("graph");
+    let mut workflows: HashMap<String, Value> = HashMap::new();
+    let mut wanted = subworkflow_ids(&graph);
+    for _ in 0..MAX_DEPTH {
+        wanted.retain(|id| !workflows.contains_key(id));
+        wanted.sort();
+        wanted.dedup();
+        wanted.truncate(MAX_WORKFLOWS - workflows.len());
+        if wanted.is_empty() {
+            break;
+        }
+        let rows = tx
+            .query(
+                "select w.id::text as id, v.graph from workflows w \
+                 join workflow_versions v on v.workflow_id = w.id and v.version = w.current_version \
+                 where w.tenant_id = $1::text::uuid and w.id::text = any($2)",
+                &[&tenant_id, &wanted],
+            )
+            .await?;
+        wanted.clear();
+        for row in rows {
+            let child: Value = row.get("graph");
+            wanted.extend(subworkflow_ids(&child));
+            workflows.insert(row.get("id"), child);
+        }
+    }
     let approval_rows = tx
         .query(
             "select node_id, iteration, decision, comment from approvals where run_id = $1::text::uuid order by iteration",
@@ -212,11 +252,24 @@ async fn load(db: &Db, tenant_id: &str, run_id: &str) -> Result<Option<Loaded>> 
         seed: run.get::<_, i32>("seed") as i64,
         chaos: run.get("chaos"),
         snapshot: run.get("snapshot"),
-        graph: graph_row.get("graph"),
+        graph,
+        workflows,
         approvals,
         vars: Value::Object(vars),
         last_seq: seq_row.get("last_seq"),
     }))
+}
+
+fn subworkflow_ids(graph: &Value) -> Vec<String> {
+    graph
+        .get("nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|node| node.get("type").and_then(Value::as_str) == Some("subworkflow"))
+        .filter_map(|node| node.pointer("/config/workflowId").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect()
 }
 
 async fn build_providers(

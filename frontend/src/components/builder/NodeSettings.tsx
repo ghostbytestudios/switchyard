@@ -3,7 +3,7 @@
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
 import { describeCron } from '@/lib/cron';
-import { kindLabel, type ConnectionOption, type ModelOption, type ToolOption } from '@/lib/graph-edit';
+import { kindLabel, type ConnectionOption, type ModelOption, type ToolOption, type WorkflowOption } from '@/lib/graph-edit';
 import { NodeIcon } from '../icons';
 import { ConditionList } from './ConditionFields';
 
@@ -12,6 +12,7 @@ type Props = {
   tools: ToolOption[];
   models: ModelOption[];
   connections: ConnectionOption[];
+  workflows: WorkflowOption[];
   canEdit: boolean;
   onChange: (next: WorkflowNode) => void;
   onDelete: () => void;
@@ -600,7 +601,88 @@ function HttpFields({ node, connections, set }: { node: NodeOf<'http'>; connecti
   );
 }
 
-function ConfigFields({ node, tools, models, connections, onChange }: { node: WorkflowNode; tools: ToolOption[]; models: ModelOption[]; connections: ConnectionOption[]; onChange: (n: WorkflowNode) => void }) {
+function SubworkflowFields({ node, workflows, set }: { node: NodeOf<'subworkflow'>; workflows: WorkflowOption[]; set: (c: NodeOf<'subworkflow'>['config']) => void }) {
+  const c = node.config;
+  const selected = workflows.find((w) => w.id === c.workflowId);
+  const forEach = c.items !== undefined;
+  return (
+    <>
+      <Field label="Workflow" hint="The node runs the current version of this workflow as one step.">
+        {(id) => (
+          <select id={id} value={c.workflowId} onChange={(e) => set({ ...c, workflowId: e.target.value })}>
+            <option value="">Select a workflow</option>
+            {c.workflowId && !selected && <option value={c.workflowId}>Unknown workflow</option>}
+            {workflows.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={forEach}
+          onChange={(e) => set(e.target.checked ? { ...c, items: '{{ $input.items }}', input: '{{ $item }}' } : { ...c, items: undefined, input: '{{ $input }}', concurrency: 1 })}
+        />
+        <span>
+          <span>Run one time for each item of a list</span>
+          <span className="hint">Each item gets its own run of the workflow. The runs can be parallel.</span>
+        </span>
+      </label>
+      {forEach && (
+        <>
+          <Field label="List" hint="A template that gives a list, for example {{ $input.items }}. JSON text of a list is also correct.">
+            {(id) => <input id={id} type="text" className="mono-input" value={c.items ?? ''} maxLength={2000} onChange={(e) => set({ ...c, items: e.target.value })} />}
+          </Field>
+          <div className="field-row">
+            <Field label="Maximum number of items" hint="The node fails if the list is longer.">
+              {(id) => <input id={id} type="number" min={1} max={200} value={c.maxItems} onChange={(e) => set({ ...c, maxItems: Number(e.target.value) })} />}
+            </Field>
+            <Field label="Parallel runs" hint="From 1 to 8. With 1, the items run one after the other.">
+              {(id) => <input id={id} type="number" min={1} max={8} value={c.concurrency} onChange={(e) => set({ ...c, concurrency: Number(e.target.value) })} />}
+            </Field>
+          </div>
+        </>
+      )}
+      <Field
+        label="Input"
+        hint={
+          forEach
+            ? 'A template for the input of each run. {{ $item }} is the item and {{ $index }} is its position, from 0. An object goes in as it is. Text goes in as the text field.'
+            : 'A template for the input of the workflow. An object goes in as it is. Text goes in as the text field.'
+        }
+      >
+        {(id) => <textarea id={id} rows={3} className="mono" value={c.input} maxLength={20_000} onChange={(e) => set({ ...c, input: e.target.value })} />}
+      </Field>
+      <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />
+      <p className="hint">
+        {forEach
+          ? 'The output has count and results. The results have the same sequence as the list. '
+          : 'The output of the node is the output of the workflow. '}
+        Use {'{{ nodes.' + node.id + '.output }}'} in a later node.
+      </p>
+      <p className="hint">A workflow that has an approval node cannot run as a sub-workflow. Sub-workflows can be 3 levels deep.</p>
+    </>
+  );
+}
+
+function ConfigFields({
+  node,
+  tools,
+  models,
+  connections,
+  workflows,
+  onChange,
+}: {
+  node: WorkflowNode;
+  tools: ToolOption[];
+  models: ModelOption[];
+  connections: ConnectionOption[];
+  workflows: WorkflowOption[];
+  onChange: (n: WorkflowNode) => void;
+}) {
   switch (node.type) {
     case 'trigger':
       return (
@@ -686,6 +768,8 @@ function ConfigFields({ node, tools, models, connections, onChange }: { node: Wo
           </p>
         </>
       );
+    case 'subworkflow':
+      return <SubworkflowFields node={node} workflows={workflows} set={(config) => onChange({ ...node, config })} />;
     case 'approval':
       return (
         <>
@@ -733,7 +817,7 @@ function ConfigFields({ node, tools, models, connections, onChange }: { node: Wo
   }
 }
 
-export function NodeSettings({ node, tools, models, connections, canEdit, onChange, onDelete }: Props) {
+export function NodeSettings({ node, tools, models, connections, workflows, canEdit, onChange, onDelete }: Props) {
   return (
     <form className="node-settings" onSubmit={(e) => e.preventDefault()} aria-label={`${node.name} settings`}>
       <div className="node-settings-head">
@@ -747,7 +831,7 @@ export function NodeSettings({ node, tools, models, connections, canEdit, onChan
             {(id) => <input id={id} type="text" value={node.name} maxLength={80} onChange={(e) => onChange({ ...node, name: e.target.value })} />}
           </Field>
         )}
-        <ConfigFields node={node} tools={tools} models={models} connections={connections} onChange={onChange} />
+        <ConfigFields node={node} tools={tools} models={models} connections={connections} workflows={workflows} onChange={onChange} />
         <div>
           <button type="button" className="btn btn-sm btn-danger" onClick={onDelete}>
             Delete node

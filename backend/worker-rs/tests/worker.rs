@@ -915,3 +915,127 @@ async fn an_mcp_server_gives_its_tools_to_a_workflow() {
         .await
         .unwrap();
 }
+
+async fn create_workflow(db: &Db, tenant: &str, name: &str, graph: Value) -> (String, String) {
+    let mut client = db.client().await.unwrap();
+    let tx = begin_tenant(&mut client, tenant).await.unwrap();
+    let wf = tx
+        .query_one(
+            "insert into workflows (tenant_id, name, sample_input, current_version) \
+             values ($1::text::uuid, $2, '{\"text\":\"\"}', 1) returning id::text",
+            &[&tenant, &name],
+        )
+        .await
+        .unwrap();
+    let wf_id: String = wf.get(0);
+    let version = tx
+        .query_one(
+            "insert into workflow_versions (tenant_id, workflow_id, version, graph) \
+             values ($1::text::uuid, $2::text::uuid, 1, $3) returning id::text",
+            &[&tenant, &wf_id, &graph],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    (wf_id, version.get(0))
+}
+
+#[tokio::test]
+async fn a_sub_workflow_node_runs_the_current_version_of_another_workflow() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipped: DATABASE_URL is not set or the seed data is missing");
+        return;
+    };
+    let at = json!({ "x": 0, "y": 0 });
+    let child = json!({
+        "nodes": [
+            { "type": "trigger", "id": "start", "name": "Start", "position": at, "config": { "kind": "manual" } },
+            { "type": "output", "id": "out", "name": "Out", "position": at, "config": { "template": "Hello {{ $input.text }}" } }
+        ],
+        "edges": [{ "id": "e1", "source": "start", "target": "out" }],
+        "state": {}
+    });
+    let (child_id, _) = create_workflow(&fx.db, &fx.tenant, "Sub-workflow child", child).await;
+    let parent = json!({
+        "nodes": [
+            { "type": "trigger", "id": "start", "name": "Start", "position": at, "config": { "kind": "manual" } },
+            { "type": "subworkflow", "id": "greet", "name": "Greet", "position": at,
+              "config": { "workflowId": child_id, "input": "{{ $item }}", "items": "{{ $input.names }}",
+                          "maxItems": 50, "concurrency": 2, "writeState": {} } },
+            { "type": "output", "id": "out", "name": "Out", "position": at, "config": { "template": "{{ nodes.greet.output.results }}" } }
+        ],
+        "edges": [
+            { "id": "e1", "source": "start", "target": "greet" },
+            { "id": "e2", "source": "greet", "target": "out" }
+        ],
+        "state": {}
+    });
+    let (wf, version) = create_workflow(&fx.db, &fx.tenant, "Sub-workflow parent", parent).await;
+    let run_id = enqueue(
+        &fx.db,
+        &fx.tenant,
+        &wf,
+        &version,
+        json!({ "names": ["a", "b", "c"] }),
+    )
+    .await;
+    drain(&fx).await;
+
+    assert_eq!(run_status(&fx.db, &run_id).await, "succeeded");
+    let client = fx.db.client().await.unwrap();
+    let row = client
+        .query_one(
+            "select output from runs where id = $1::text::uuid",
+            &[&run_id],
+        )
+        .await
+        .unwrap();
+    let output: Value = row.get(0);
+    assert_eq!(output, json!(["Hello a", "Hello b", "Hello c"]));
+    let steps = events(&fx.db, &run_id)
+        .await
+        .iter()
+        .filter(|e| e["type"] == "subworkflow.node")
+        .count();
+    assert_eq!(steps, 6);
+
+    let other = client
+        .query_one(
+            "insert into tenants (name, slug) values ('Other', $1) returning id::text",
+            &[&format!("other-{}", &run_id[..8])],
+        )
+        .await
+        .unwrap();
+    {
+        let other_tenant: String = other.get(0);
+        let stranger = json!({
+            "nodes": [
+                { "type": "trigger", "id": "start", "name": "Start", "position": at, "config": { "kind": "manual" } },
+                { "type": "subworkflow", "id": "greet", "name": "Greet", "position": at,
+                  "config": { "workflowId": child_id, "input": "{{ $input }}", "maxItems": 50, "concurrency": 1, "writeState": {} } },
+                { "type": "output", "id": "out", "name": "Out", "position": at, "config": { "template": "{{ nodes.greet.output }}" } }
+            ],
+            "edges": [
+                { "id": "e1", "source": "start", "target": "greet" },
+                { "id": "e2", "source": "greet", "target": "out" }
+            ],
+            "state": {}
+        });
+        let (wf, version) = create_workflow(&fx.db, &other_tenant, "Stranger", stranger).await;
+        let run_id = enqueue(&fx.db, &other_tenant, &wf, &version, json!({ "text": "x" })).await;
+        drain(&fx).await;
+        assert_eq!(run_status(&fx.db, &run_id).await, "failed");
+        let row = client
+            .query_one(
+                "select error from runs where id = $1::text::uuid",
+                &[&run_id],
+            )
+            .await
+            .unwrap();
+        let error: Option<String> = row.get(0);
+        assert_eq!(
+            error.as_deref(),
+            Some("Greet: The workflow of this node was not found. Select a workflow again.")
+        );
+    }
+}
