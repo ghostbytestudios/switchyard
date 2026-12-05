@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
@@ -16,7 +17,7 @@ async function signUp(page: Page) {
 async function makeKey(page: Page, name: string): Promise<string> {
   await page.getByRole('link', { name: 'API keys' }).click();
   await expect(page.getByRole('heading', { name: /^API keys in / })).toBeVisible();
-  await page.getByLabel('Name').fill(name);
+  await page.getByLabel('Name', { exact: true }).fill(name);
   await page.getByRole('button', { name: 'Make API key' }).click();
   const key = (await page.getByTestId('new-api-key').textContent()) ?? '';
   expect(key).toMatch(/^sy_[A-Za-z0-9_-]{32}$/);
@@ -269,9 +270,65 @@ test('the API reference and the OpenAPI document open with no sign-in', async ({
 
   await page.goto('/docs/api');
   await expect(page.getByRole('heading', { name: 'Switchyard API', level: 1 })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Start a run', level: 3 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Start a run', level: 3, exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Answer an approval', level: 3 })).toBeVisible();
   await expect(page.getByText(`curl -X POST "${baseURL}/api/v1/workflows/`).first()).toBeVisible();
   await page.getByRole('navigation', { name: 'Operations' }).getByRole('link', { name: /Cancel a run/ }).click();
   await expect(page).toHaveURL(/#cancelRun$/);
+});
+
+test('a signed webhook starts a run only for a request with a correct signature', async ({ page, request }) => {
+  await signUp(page);
+  await importWorkflow(page, directWorkflow(`Hook ${Date.now()}`));
+  const key = await makeKey(page, 'Read the runs');
+  const headers = { authorization: `Bearer ${key}` };
+  const secret = 'a-signing-secret-from-the-sender';
+
+  await page.getByLabel('Webhook name').fill('GitHub issues');
+  await page.getByLabel('Signing secret').fill(secret);
+  await page.getByRole('button', { name: 'Add webhook' }).click();
+  const address = (await page.getByTestId('new-webhook-address').textContent()) ?? '';
+  expect(address).toMatch(/\/api\/v1\/hooks\/[0-9a-f-]{36}$/);
+  await expect(page.getByTestId('new-webhook-secret')).toHaveCount(0);
+  await expect(page.getByRole('listitem').filter({ hasText: 'GitHub issues' })).toContainText('No request yet');
+
+  const body = JSON.stringify({ action: 'opened', issue: { number: 42 } });
+  const signature = `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+  const send = (sig: string, data = body) =>
+    request.post(address, { headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig, 'x-github-event': 'issues' }, data });
+
+  const wrong = await send(`sha256=${createHmac('sha256', 'a-different-secret-value').update(body).digest('hex')}`);
+  expect(wrong.status()).toBe(401);
+  expect(await wrong.json()).toEqual({ error: { code: 'unauthorized', message: 'The webhook address or the signature is not correct.' } });
+  expect((await send(signature, '{"action":"changed"}')).status()).toBe(401);
+
+  const accepted = await send(signature);
+  expect(accepted.status()).toBe(202);
+  const { id } = (await accepted.json()) as { id: string };
+  const run = (await (await request.get(`/api/v1/runs/${id}?wait=15`, { headers })).json()) as { status: string; input: Record<string, unknown>; output: unknown };
+  expect(run.status).toBe('succeeded');
+  expect(run.input).toMatchObject({ body: { action: 'opened', issue: { number: 42 } }, webhook: 'GitHub issues', headers: { 'x-github-event': 'issues' } });
+  expect(run.input.headers).not.toHaveProperty('x-hub-signature-256');
+  expect(JSON.stringify(run.output)).toContain('Echo: ');
+
+  await page.getByLabel('Webhook name').fill('Payments');
+  await page.getByLabel('Signature', { exact: true }).selectOption('stripe');
+  await expect(page.getByLabel('Signature header')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add webhook' }).click();
+  const made = (await page.getByTestId('new-webhook-secret').textContent()) ?? '';
+  expect(made).toMatch(/^whsec_/);
+  const stripeAddress = (await page.getByTestId('new-webhook-address').textContent()) ?? '';
+  const t = Math.floor(Date.now() / 1000);
+  const stripe = await request.post(stripeAddress, {
+    headers: { 'content-type': 'application/json', 'stripe-signature': `t=${t},v1=${createHmac('sha256', made).update(`${t}.${body}`).digest('hex')}` },
+    data: body,
+  });
+  expect(stripe.status()).toBe(202);
+
+  await page.reload();
+  const row = page.getByRole('listitem').filter({ hasText: 'GitHub issues' });
+  await expect(row).toContainText('Last request');
+  await row.getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByRole('listitem').filter({ hasText: 'GitHub issues' })).toHaveCount(0);
+  expect((await send(signature)).status()).toBe(401);
 });

@@ -110,7 +110,7 @@ The settings are in `infra/selfhost/.env`. After a change, run the `up -d` comma
 | Variable | Value |
 | --- | --- |
 | `POSTGRES_PASSWORD` | The database password. `setup.sh` makes it. Do not change it after the first start. |
-| `AUTH_SECRET` | The secret for the sign-in sessions. `setup.sh` makes it. |
+| `AUTH_SECRET` | The secret for the sign-in sessions. It also encrypts the secrets of the signed webhooks. `setup.sh` makes it. If you change it, make the signed webhooks again. |
 | `KEYVAULT_PUBLIC_KEY` | The web app seals model keys with this key. `setup.sh` makes it. |
 | `KEYVAULT_PRIVATE_KEY` | Only the worker gets this key. It opens the sealed model keys. `setup.sh` makes it. |
 | `SWITCHYARD_PORT` | The port of the web app on the computer. Default `3000`. |

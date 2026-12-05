@@ -95,7 +95,7 @@ describe('the API reference page', () => {
   const reference = referenceModel(document as unknown as Json);
 
   it('groups the operations and gives a curl example with the key header', () => {
-    expect(reference.groups.map((group) => group.tag)).toEqual(['Workflows', 'Runs', 'Approvals']);
+    expect(reference.groups.map((group) => group.tag)).toEqual(['Workflows', 'Runs', 'Approvals', 'Webhooks']);
     const start = reference.groups.flatMap((group) => group.operations).find((operation) => operation.id === 'startRun')!;
     expect(start.method).toBe('POST');
     expect(start.curl).toBe(
@@ -113,6 +113,13 @@ describe('the API reference page', () => {
       expect.objectContaining({ name: 'wait', in: 'query', required: false, type: 'number' }),
     ]);
     expect(start.responses.map((response) => response.status)).toEqual(['200', '202', '400', '401', '404', '413']);
+  });
+
+  it('gives the webhook example the signature header and no API key', () => {
+    const hook = reference.groups.flatMap((group) => group.operations).find((operation) => operation.id === 'receiveWebhook')!;
+    expect(hook.curl).toContain('-H "X-Hub-Signature-256: sha256=');
+    expect(hook.curl).not.toContain('Authorization');
+    expect(hook.curl).toContain('/api/v1/hooks/3f2b8c1d-9e4a-4b6f-a1c2-5d7e9f0a1b2c"');
   });
 
   it('lists the fields of the objects', () => {

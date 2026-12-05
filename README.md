@@ -39,7 +39,7 @@ A team uses real models with its own key in its own workspace. The browser-facin
 - **Import from n8n.** The import converts the nodes that have an equivalent and lists the nodes that do not. See [Import from n8n](docs/n8n-import.md).
 - **JSON export.**
 - **Templates gallery** in the demo workspace.
-- **A REST API and clients.** Other software starts a run with a workspace API key, waits for the result, reads the events and answers an approval. The reference is at `/docs/api`, and there are clients for TypeScript and Python. See [API](docs/api.md).
+- **A REST API and clients.** Other software starts a run with a workspace API key, waits for the result, reads the events and answers an approval. A signed webhook starts a run from a service that signs its requests, for example GitHub or Stripe. The reference is at `/docs/api`, and there are clients for TypeScript and Python. See [API](docs/api.md).
 - **A durable queue** with retries, a dead-letter queue and schedules. The queue is native in Postgres. The Rust worker drives it.
 - **Fault injection and seeds** that you can repeat, in the demo workspace.
 - **Real models with your own key.** Eleven provider entries, a model picker on the agent node and fallback models. See [Model providers](#model-providers).

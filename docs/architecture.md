@@ -310,6 +310,7 @@ The routes under `frontend/src/app/api/v1/` are the public API. The use cases ar
 - **Sign-in.** A route reads the workspace API key from the `Authorization` header and finds the row by the SHA-256 hash of the key. The key gives a context with the workspace, the editor role and `via: api`. The same tenant transaction and row-level security apply as for a signed-in user. The session cookie has no effect on these routes.
 - **Wait.** A request with `wait` reads the run each 250 ms until the run stops or the time ends. The web tier does this. The worker does not change.
 - **Events.** The stream uses the same reader as the builder. It closes after 20 seconds, and the caller connects again.
+- **Signed webhooks.** `POST /api/v1/hooks/{id}` needs no key. The route reads the raw body, finds the webhook row, opens its signing secret and compares the signature in constant time before it starts the run. The secret is in the `webhooks` table, encrypted with AES-256-GCM. The key comes from `AUTH_SECRET` and the workspace id with HKDF, so the web tier can open the secret and the worker key is not necessary. The code is in `backend/api/src/webhooks.ts`.
 - **Reference.** `backend/api/src/openapi.ts` is the OpenAPI document. The page at `/docs/api` shows it. A test compares the document with the route files, so a new route without an entry fails the test.
 - **Clients.** `sdk/typescript` and `sdk/python` call the API. The browser tests run the two clients against the web app, the worker and Postgres.
 
