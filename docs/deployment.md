@@ -19,6 +19,7 @@ For local development, copy `.env.example` to `.env`. Do not commit `.env`.
 | `KEYVAULT_PUBLIC_KEY` | The public key from `npm run keys:generate` | Yes | **No** |
 | `KEYVAULT_PRIVATE_KEY` | The private key from `npm run keys:generate`. Only the worker opens sealed keys. | **No** | Yes |
 | `WORKER_CONCURRENCY` | The number of runs the worker does at the same time. Optional, default 4. | No | Yes |
+| `API_WAIT_MAX_SECONDS` | The maximum time that a request to the REST API waits for a run. Optional, default 20. Keep it less than the function time limit of the host. | Yes | No |
 | `WORKER_URL` | The URL that the web tier uses to start the worker. Production: the Render URL. Set it after the worker deploys. | Yes | No |
 | `SWITCHYARD_ALLOW_PRIVATE_HOSTS` | `1` to let the worker call private, loopback and link-local addresses. Use it only when a model server or an API is on the same private network as the worker. Leave it empty in production. | No | Yes |
 | `CODE_RUNNER_URL`, `CODE_RUNNER_TOKEN` | The address and the token of the code runner. Leave them empty in the hosted setup. The hosted setup has no code runner, so code nodes are available only in the self-host package. | No | No |

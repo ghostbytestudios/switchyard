@@ -292,6 +292,16 @@ These are the security limits. Read them before you let other persons write code
 - Code nodes are not available in the demo workspace or when `CODE_RUNNER_URL` is not set. The API refuses to save such a workflow and the worker refuses to run it.
 - The TypeScript reference engine does not run code nodes.
 
+## Public API
+
+The routes under `frontend/src/app/api/v1/` are the public API. The use cases are in `backend/api/src/public.ts`. For the addresses and examples, see [API](api.md).
+
+- **Sign-in.** A route reads the workspace API key from the `Authorization` header and finds the row by the SHA-256 hash of the key. The key gives a context with the workspace, the editor role and `via: api`. The same tenant transaction and row-level security apply as for a signed-in user. The session cookie has no effect on these routes.
+- **Wait.** A request with `wait` reads the run each 250 ms until the run stops or the time ends. The web tier does this. The worker does not change.
+- **Events.** The stream uses the same reader as the builder. It closes after 20 seconds, and the caller connects again.
+- **Reference.** `backend/api/src/openapi.ts` is the OpenAPI document. The page at `/docs/api` shows it. A test compares the document with the route files, so a new route without an entry fails the test.
+- **Clients.** `sdk/typescript` and `sdk/python` call the API. The browser tests run the two clients against the web app, the worker and Postgres.
+
 ## Events
 
 `shared/src/events.ts` defines all event shapes with zod. A pure reducer in the browser (`frontend/src/lib/run-state.ts`) applies the events. The same reducer applies the live stream and the events after a page reload.

@@ -102,6 +102,7 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?Run infra/selfhost/setup.sh first}
       WORKER_URL: http://worker:8787
       CODE_RUNNER_URL: ${CODE_RUNNER_URL:-}
+      API_WAIT_MAX_SECONDS: ${API_WAIT_MAX_SECONDS:-120}
       SWITCHYARD_DEMO_AUTH: ${SWITCHYARD_DEMO_AUTH:-}
       DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-demo@switchyard.dev}
       AUTH_ALLOWED_EMAILS: ${AUTH_ALLOWED_EMAILS:-}

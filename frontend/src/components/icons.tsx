@@ -93,12 +93,13 @@ export function StatusIcon({ status }: { status: string }) {
   }
 }
 
-export function RailIcon({ name }: { name: 'workflows' | 'runs' | 'keys' | 'connectors' | 'members' | 'audit' }) {
+export function RailIcon({ name }: { name: 'workflows' | 'runs' | 'keys' | 'connectors' | 'api' | 'members' | 'audit' }) {
   const d = {
     workflows: 'M3 3h7v7H3zM14 14h7v7h-7zM6.5 10v4a3 3 0 0 0 3 3H14',
     runs: 'M4 6h10M4 12h16M4 18h7',
     keys: 'M11 12l9-9M17 6l2 2M15 8l2 2M12 15a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
     connectors: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
+    api: 'M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14',
     members: 'M12.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a5.5 5.5 0 0 1 3.5 6',
     audit: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5',
   }[name];
