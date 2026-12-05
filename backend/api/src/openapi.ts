@@ -1,9 +1,11 @@
 import { WAIT_HARD_MAX_SECONDS } from './public';
+import { WEBHOOK_DEFAULT_HEADER, WEBHOOK_TOLERANCE_SECONDS } from './webhooks';
 
 type Json = Record<string, unknown>;
 
 const RUN_ID = '0b7e3d0a-5f0c-4d0e-9a53-6a3f0f6f2c11';
 const WORKFLOW_ID = '7c1f9f1e-2a55-4f0b-8f0a-1d2c3b4a5e6f';
+const WEBHOOK_ID = '3f2b8c1d-9e4a-4b6f-a1c2-5d7e9f0a1b2c';
 
 const runExample = {
   id: RUN_ID,
@@ -80,6 +82,7 @@ export function openApiDocument(serverUrl: string): Json {
       { name: 'Workflows', description: 'Find the workflows that the key can run.' },
       { name: 'Runs', description: 'Start a run, wait for the result, read the events and cancel.' },
       { name: 'Approvals', description: 'Answer the approval that a run waits for.' },
+      { name: 'Webhooks', description: 'Start a run from a service that signs its requests, for example GitHub or Stripe.' },
     ],
     paths: {
       '/workflows': {
@@ -238,6 +241,43 @@ export function openApiDocument(serverUrl: string): Json {
             401: unauthorized,
             404: errorResponse('The run is not in this workspace.', 'not_found', 'Run not found.'),
             409: errorResponse('The run or the step does not wait for an approval.', 'conflict', 'This run is not waiting for approval.'),
+          },
+        },
+      },
+      '/hooks/{webhookId}': {
+        post: {
+          operationId: 'receiveWebhook',
+          tags: ['Webhooks'],
+          summary: 'Start a run from a signed request',
+          security: [],
+          description: [
+            'This address needs no API key. The sender signs the body with the signing secret of the webhook, and Switchyard checks the signature before it starts the run. An owner makes the webhook on the **API keys** page and gets the address there.',
+            `A webhook uses one of three signature types. \`hmac-sha256\`: one header has the HMAC SHA-256 of the body, as hex or base64, with or without the prefix \`sha256=\`. The default header is \`${WEBHOOK_DEFAULT_HEADER}\`, which GitHub uses. \`stripe\`: the \`Stripe-Signature\` header has a timestamp and a signature. \`standard\`: the \`webhook-id\`, \`webhook-timestamp\` and \`webhook-signature\` headers of Standard Webhooks. The two types with a timestamp refuse a request that is older than ${WEBHOOK_TOLERANCE_SECONDS} seconds.`,
+            'The run input has four fields. `body` is the JSON of the request, or null if the body is not JSON. `text` is the body as text, if it has 20,000 characters or less. `headers` has the content type, the user agent and the `x-` headers of the request, without the signature. `webhook` is the name of the webhook.',
+            'The answer does not wait for the run. An incorrect address and an incorrect signature give the same 401 answer.',
+          ].join('\n\n'),
+          parameters: [
+            { name: 'webhookId', in: 'path', required: true, description: 'The id of the webhook.', schema: { type: 'string', format: 'uuid' }, example: WEBHOOK_ID },
+            {
+              name: WEBHOOK_DEFAULT_HEADER,
+              in: 'header',
+              required: false,
+              description: 'The signature, for a webhook of the type `hmac-sha256` with the default header.',
+              schema: { type: 'string' },
+              example: 'sha256=5d5c1f7e0f1c6a3b0d8e2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e',
+            },
+          ],
+          requestBody: {
+            required: true,
+            ...jsonBody({ description: 'The body that the sender signed. A maximum of 256 KB.' }, { action: 'opened', issue: { number: 42, title: 'Login is broken' } }),
+          },
+          responses: {
+            202: {
+              description: 'The signature is correct and the run started.',
+              ...jsonBody({ type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid', description: 'The id of the run.' } } }, { id: RUN_ID }),
+            },
+            401: errorResponse('The address or the signature is not correct.', 'unauthorized', 'The webhook address or the signature is not correct.'),
+            413: errorResponse('The body is larger than 256 KB.', 'too_large', 'The request body is larger than 256 KB.'),
           },
         },
       },

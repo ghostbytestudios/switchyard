@@ -8,6 +8,7 @@ Other software can start a workflow run, wait for the result, read the events an
 - [Start a run and get the result](#start-a-run-and-get-the-result)
 - [Approvals](#approvals)
 - [Events](#events)
+- [Signed webhooks](#signed-webhooks)
 - [Errors](#errors)
 - [Clients](#clients)
 - [Limits](#limits)
@@ -77,6 +78,43 @@ The run then continues. The audit log records the decision with `via: api`. An A
 `GET /api/v1/runs/{runId}/events` gives the events of a run as JSON pages. Send the `next` value of a page as `after` to get the next page.
 
 With `?stream=1`, the answer is a server-sent event stream. The stream closes after approximately 20 seconds or when the run ends. Connect again with the `Last-Event-ID` header or with `after`. The `streamEvents` and `stream_events` functions of the clients connect again automatically.
+
+## Signed webhooks
+
+A service such as GitHub or Stripe cannot send an API key. It signs each request with a secret. A signed webhook checks the signature and then starts one workflow.
+
+An owner makes a signed webhook on the **API keys** page:
+
+1. Type a name and select the workflow.
+2. Select the signature type.
+3. Type the signing secret that the sender gave you. As an alternative, keep the field empty. Switchyard then makes a secret and shows it one time, and you give it to the sender.
+4. Give the address that Switchyard shows to the sender. The address is `/api/v1/hooks/{webhookId}`.
+
+| Signature type | Headers | Signed text |
+| --- | --- | --- |
+| `hmac-sha256` | One header, `X-Hub-Signature-256` by default. The value is the HMAC SHA-256 as hex or base64, with or without the prefix `sha256=`. | The body |
+| `stripe` | `Stripe-Signature: t=<time>,v1=<hex>` | `<time>.<body>` |
+| `standard` | `webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64>` | `<id>.<time>.<body>`. A secret with the prefix `whsec_` is base64. |
+
+GitHub uses `hmac-sha256` with the default header. The `stripe` and `standard` types refuse a request that is older than 5 minutes.
+
+The run input has these fields:
+
+| Field | Contents |
+| --- | --- |
+| `body` | The JSON of the request, or null if the body is not JSON. Read it with `{{ $input.body.<field> }}`. |
+| `text` | The body as text, if it has 20,000 characters or less |
+| `headers` | The content type, the user agent and the `x-` headers of the request, in small letters. For example, `{{ $input.headers.x-github-event }}`. The signature is not there. |
+| `webhook` | The name of the webhook |
+
+The answer is `202` with the id of the run. It does not wait for the run. An incorrect address and an incorrect signature give the same `401` answer, and no run starts.
+
+These are the limits:
+
+- Switchyard stores the signing secret encrypted with a key that it derives from `AUTH_SECRET`. If you change `AUTH_SECRET`, delete each signed webhook and make it again.
+- The `hmac-sha256` type has no timestamp. A person who records a signed request can send it again. Use a workflow step that ignores a repeated delivery id if this is important.
+- Switchyard does not keep a log of refused requests. If the sender reports `401`, make sure that the secret, the signature type and the header name agree.
+- A workspace can have 20 signed webhooks. The demo workspace cannot have them. The body has a maximum of 256 KB.
 
 ## Errors
 

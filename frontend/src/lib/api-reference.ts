@@ -62,12 +62,16 @@ function firstExample(content: unknown): unknown {
   return json?.example;
 }
 
-function curlFor(server: string, method: string, path: string, parameters: Json[], body: unknown): string {
+function curlFor(server: string, method: string, path: string, parameters: Json[], body: unknown, withKey: boolean): string {
   let url = path;
   for (const parameter of parameters) {
     if (parameter.in === 'path' && parameter.example !== undefined) url = url.replace(`{${String(parameter.name)}}`, String(parameter.example));
   }
-  const lines = [`curl${method === 'GET' ? '' : ` -X ${method}`} "${server}${url}"`, '  -H "Authorization: Bearer $SWITCHYARD_API_KEY"'];
+  const lines = [`curl${method === 'GET' ? '' : ` -X ${method}`} "${server}${url}"`];
+  if (withKey) lines.push('  -H "Authorization: Bearer $SWITCHYARD_API_KEY"');
+  for (const parameter of parameters) {
+    if (parameter.in === 'header' && parameter.example !== undefined) lines.push(`  -H "${String(parameter.name)}: ${String(parameter.example)}"`);
+  }
   if (body !== undefined) {
     lines.push('  -H "Content-Type: application/json"');
     lines.push(`  -d '${JSON.stringify(body)}'`);
@@ -107,7 +111,14 @@ export function referenceModel(document: Json): Reference {
         })),
         body: requestBody ? { required: requestBody.required === true, example: pretty(bodyExample ?? {}) } : undefined,
         responses,
-        curl: curlFor(server, method.toUpperCase(), path, parameters, requestBody ? bodyExample : undefined),
+        curl: curlFor(
+          server,
+          method.toUpperCase(),
+          path,
+          parameters,
+          requestBody ? bodyExample : undefined,
+          !(Array.isArray(operation.security) && operation.security.length === 0),
+        ),
       };
       const tag = String((operation.tags as string[] | undefined)?.[0] ?? 'Other');
       let group = groups.find((candidate) => candidate.tag === tag);

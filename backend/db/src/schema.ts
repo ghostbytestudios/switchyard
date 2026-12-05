@@ -204,6 +204,21 @@ export const apiKeys = pgTable('api_keys', {
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
 });
 
+export type WebhookScheme = 'hmac-sha256' | 'stripe' | 'standard';
+
+export const webhooks = pgTable('webhooks', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
+  workflowId: uuid('workflow_id').notNull(),
+  name: text('name').notNull(),
+  scheme: text('scheme').$type<WebhookScheme>().notNull(),
+  header: text('header'),
+  secret: text('secret').notNull(),
+  createdBy: uuid('created_by'),
+  createdAt: created(),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+});
+
 export const auditLog = pgTable('audit_log', {
   id: bigserial('id', { mode: 'number' }).primaryKey(),
   tenantId: uuid('tenant_id').notNull(),

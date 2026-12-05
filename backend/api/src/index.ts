@@ -10,3 +10,4 @@ export * from './connections';
 export * from './tools';
 export * from './public';
 export * from './openapi';
+export * from './webhooks';
