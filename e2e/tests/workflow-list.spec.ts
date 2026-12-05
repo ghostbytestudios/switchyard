@@ -135,3 +135,57 @@ test('an n8n workflow imports with a report of the nodes that have no equivalent
   await expect(canvas.getByText('This workflow came from n8n.')).toBeVisible();
   await expect(page.locator('.react-flow__edge')).toHaveCount(2);
 });
+
+test('the node palette finds a node, and a drag puts it on the canvas', async ({ page }) => {
+  await enterDemo(page);
+  await createBlank(page, `Palette ${Date.now()}`);
+  const palette = page.getByRole('complementary', { name: 'Node palette' });
+  await expect(palette).toBeVisible();
+  await expect(palette.getByRole('button', { name: 'Trigger', exact: true })).toHaveAttribute('aria-disabled', 'true');
+
+  await palette.getByLabel('Search nodes').fill('approve');
+  await expect(palette.getByRole('button')).toHaveCount(2);
+  const approval = palette.getByRole('button', { name: 'Approval', exact: true });
+  await approval.dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 300, y: 320 } });
+  await expect(page.locator('.react-flow__node')).toHaveCount(2);
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('New approval');
+
+  await palette.getByLabel('Search nodes').fill('zzz');
+  await expect(palette.getByText('No node agrees with this search.')).toBeVisible();
+  await palette.getByRole('button', { name: 'Close the node palette' }).click();
+  await expect(palette).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add node' }).click();
+  await page.getByRole('complementary', { name: 'Node palette' }).getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(page.locator('.react-flow__node')).toHaveCount(3);
+});
+
+test('undo, redo and duplicate change the canvas', async ({ page }) => {
+  await enterDemo(page);
+  await createBlank(page, `History ${Date.now()}`);
+  const nodes = page.locator('.react-flow__node');
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  const redo = page.getByRole('button', { name: 'Redo', exact: true });
+  await expect(undo).toBeDisabled();
+
+  await page.getByRole('button', { name: 'Output', exact: true }).click();
+  await expect(nodes).toHaveCount(2);
+  await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
+  await expect(nodes).toHaveCount(3);
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('New output copy');
+
+  await undo.click();
+  await expect(nodes).toHaveCount(2);
+  await undo.click();
+  await expect(nodes).toHaveCount(1);
+  await expect(page.getByText('Saved as v1')).toBeVisible();
+  await expect(undo).toBeDisabled();
+  await redo.click();
+  await redo.click();
+  await expect(nodes).toHaveCount(3);
+  await expect(redo).toBeDisabled();
+
+  await page.locator('.react-flow__pane').click({ position: { x: 20, y: 20 } });
+  await nodes.filter({ hasText: 'New output copy' }).click();
+  await page.keyboard.press('Control+z');
+  await expect(nodes).toHaveCount(2);
+});
