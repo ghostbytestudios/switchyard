@@ -3,7 +3,6 @@ import { eq } from 'drizzle-orm';
 import {
   cancelPublicRun,
   createApiKey,
-  createFromTemplate,
   ctxFor,
   ctxForApiKey,
   decidePublicApproval,
@@ -19,6 +18,7 @@ import {
   waitSeconds,
   type Ctx,
 } from '@switchyard/api';
+import { workflowGraph } from '@switchyard/shared';
 import { createDb, schema, withTenant } from '@switchyard/db';
 
 const url = process.env.DATABASE_URL;
@@ -32,6 +32,26 @@ suite('the public API against Postgres', () => {
   let key: string;
   let workflowId: string;
 
+  const approvalGraph = workflowGraph.parse({
+    state: {},
+    nodes: [
+      { type: 'trigger', id: 'start', name: 'Start', position: { x: 0, y: 0 }, config: { kind: 'webhook' } },
+      { type: 'approval', id: 'check', name: 'Check the request', position: { x: 0, y: 120 }, config: { message: 'Is this request correct?', role: 'approver', maxRevisions: 0 } },
+      { type: 'output', id: 'done', name: 'Done', position: { x: 0, y: 240 }, config: { template: 'Approved: {{ $input.text }}' } },
+    ],
+    edges: [
+      { id: 'e1', source: 'start', target: 'check' },
+      { id: 'e2', source: 'check', target: 'done' },
+    ],
+  });
+
+  const insertWorkflow = (ctx: Ctx) =>
+    withTenant(db, ctx.tenantId, async (t) => {
+      const [wf] = await t.insert(schema.workflows).values({ tenantId: ctx.tenantId, name: 'Request approval', sampleInput: { text: '' } }).returning();
+      await t.insert(schema.workflowVersions).values({ tenantId: ctx.tenantId, workflowId: wf!.id, version: 1, graph: approvalGraph });
+      return wf!;
+    });
+
   const setRun = (ctx: Ctx, runId: string, values: Partial<typeof schema.runs.$inferInsert>) =>
     withTenant(db, ctx.tenantId, (t) => t.update(schema.runs).set(values).where(eq(schema.runs.id, runId)));
 
@@ -41,7 +61,7 @@ suite('the public API against Postgres', () => {
     await provisionUser(db, { email: `api-other-${stamp}@example.com`, name: 'Other Person' });
     owner = ctxFor(db, await sessionFor(db, `api-${stamp}@example.com`));
     other = ctxFor(db, await sessionFor(db, `api-other-${stamp}@example.com`));
-    workflowId = (await createFromTemplate(owner, 'support-ticket-triage')).id;
+    workflowId = (await insertWorkflow(owner)).id;
     key = (await createApiKey(owner, 'Integration test')).key;
     api = await ctxForApiKey(db, key);
   });
@@ -53,7 +73,7 @@ suite('the public API against Postgres', () => {
   describe('runs', () => {
     it('lists the workflows of the workspace of the key only', async () => {
       const mine = await listPublicWorkflows(api);
-      expect(mine).toEqual([expect.objectContaining({ id: workflowId, name: 'Support ticket triage', version: 1 })]);
+      expect(mine).toEqual([expect.objectContaining({ id: workflowId, name: 'Request approval', version: 1 })]);
       const theirs = await listPublicWorkflows(await ctxForApiKey(db, (await createApiKey(other, 'Other')).key));
       expect(theirs.map((item) => item.id)).not.toContain(workflowId);
     });

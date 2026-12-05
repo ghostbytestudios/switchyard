@@ -4,6 +4,7 @@ import { GraphError, scheduleOf, templates, validateGraph } from '@switchyard/en
 import { workflowGraph, type WorkflowGraph } from '@switchyard/shared';
 import { codeNodesEnabled, requireExternal } from './connections';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
+import { isDemoWorkspace } from './demo';
 
 export function listTemplates() {
   return templates.map(({ slug, name, description }) => ({ slug, name, description }));
@@ -50,7 +51,10 @@ export async function createFromTemplate(ctx: Ctx, slug: string) {
   requireRole(ctx, 'edit');
   const template = templates.find((t) => t.slug === slug);
   if (!template) throw new ApiError(404, 'Template not found.');
-  return tx(ctx, (t) => insertWorkflow(t, ctx, template, { template: slug }));
+  return tx(ctx, async (t) => {
+    if (!(await isDemoWorkspace(t, ctx))) throw new ApiError(403, 'Templates are available only in the demo workspace.');
+    return insertWorkflow(t, ctx, template, { template: slug });
+  });
 }
 
 const NAME_MAX = 80;
@@ -176,11 +180,7 @@ export async function deleteWorkflow(ctx: Ctx, workflowId: string) {
   return tx(ctx, async (t) => {
     const [wf] = await t.select().from(schema.workflows).where(eq(schema.workflows.id, workflowId)).for('update');
     if (!wf) throw new ApiError(404, 'Workflow not found.');
-    const [tenant] = await t
-      .select({ externalAccess: schema.tenants.externalAccess })
-      .from(schema.tenants)
-      .where(eq(schema.tenants.id, ctx.tenantId));
-    if (tenant?.externalAccess === false) {
+    if (await isDemoWorkspace(t, ctx)) {
       const [first] = await t
         .select({ createdBy: schema.workflowVersions.createdBy })
         .from(schema.workflowVersions)

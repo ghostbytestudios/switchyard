@@ -14,7 +14,7 @@ import {
   type NodeChangeset,
   type OnConnectEnd,
 } from '@xyflow/react';
-import { isFlowNode, type NodeType, type WorkflowGraph, type WorkflowNode } from '@switchyard/shared';
+import { demoOnlyProblems, isFlowNode, type NodeType, type WorkflowGraph, type WorkflowNode } from '@switchyard/shared';
 import { useRun } from '@/lib/use-run';
 import {
   codeTools,
@@ -60,6 +60,7 @@ type Props = {
   connections: ConnectionOption[];
   workflows: WorkflowOption[];
   external: boolean;
+  demo: boolean;
   codeNodes: boolean;
 };
 
@@ -87,6 +88,13 @@ function freeSpot(nodes: EditorNode[], start: { x: number; y: number }) {
   return start;
 }
 
+function withModel(node: WorkflowNode, model: string | undefined): WorkflowNode {
+  if (!model) return node;
+  if (node.type === 'agent') return { ...node, config: { ...node.config, model } };
+  if (node.type === 'model_router') return { ...node, config: { ...node.config, model } };
+  return node;
+}
+
 export function Builder(props: Props) {
   return (
     <ReactFlowProvider>
@@ -95,7 +103,7 @@ export function Builder(props: Props) {
   );
 }
 
-function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, workflows, external, codeNodes }: Props) {
+function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, workflows, external, demo, codeNodes }: Props) {
   const router = useRouter();
   const flow = useReactFlow<EditorNode, EditorEdge>();
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -124,6 +132,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   const currentJson = useMemo(() => JSON.stringify(current), [current]);
   const dirty = currentJson !== saved;
   const problems = useMemo(() => graphProblems(current), [current]);
+  const runProblems = useMemo(() => (demo ? [] : demoOnlyProblems(current)), [demo, current]);
   const positions = useMemo(() => Object.fromEntries(layout.map((n) => [n.id, n.position])), [layout]);
   const executable = useMemo(() => current.nodes.filter(isFlowNode), [current.nodes]);
   const allTools = useMemo(() => [...codeTools(current.nodes), ...tools], [current.nodes, tools]);
@@ -233,7 +242,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
     const center = rect ? flow.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }) : { x: 0, y: 0 };
     const pos = at ?? freeSpot(layout, { x: Math.round(center.x - 100), y: Math.round(center.y - 28) });
     checkpoint();
-    const node = defaultNode(type, nextNodeId(type, layout), pos, tools);
+    const node = withModel(defaultNode(type, nextNodeId(type, layout), pos, tools), demo ? undefined : models[0]?.id);
     setLayout((cur) => [...cur.map((n) => (n.selected ? { ...n, selected: false } : n)), { ...toFlowNode(node), selected: true }]);
     setLinks((cur) => cur.map((e) => (e.selected ? { ...e, selected: false } : e)));
     setTab('Node settings');
@@ -387,15 +396,19 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
     setError(undefined);
     const res = await fetch(`/api/workflows/${workflowId}/runs`, {
       method: 'POST',
-      body: JSON.stringify({
-        input: { text: input },
-        seed: chaos.seed,
-        chaos: {
-          failureRate: chaos.failureRate,
-          malformedRate: chaos.malformedRate,
-          latencyMs: [Math.min(100, chaos.maxLatency), chaos.maxLatency],
-        },
-      }),
+      body: JSON.stringify(
+        demo
+          ? {
+              input: { text: input },
+              seed: chaos.seed,
+              chaos: {
+                failureRate: chaos.failureRate,
+                malformedRate: chaos.malformedRate,
+                latencyMs: [Math.min(100, chaos.maxLatency), chaos.maxLatency],
+              },
+            }
+          : { input: { text: input } },
+      ),
     });
     const body = await res.json();
     if (!res.ok) return setError(body.error);
@@ -423,6 +436,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
       connections={connections}
       workflows={workflows}
       canEdit={canEdit}
+      demo={demo}
       onChange={updateNode}
       onDelete={() => void flow.deleteElements({ nodes: [{ id: selectedNode.id }] })}
     />
@@ -496,8 +510,8 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
               type="button"
               className="btn btn-primary"
               onClick={run}
-              disabled={!canEdit || !input.trim() || dirty}
-              title={dirty ? 'Save the changes first. A run uses the saved version.' : undefined}
+              disabled={!canEdit || !input.trim() || dirty || runProblems.length > 0}
+              title={dirty ? 'Save the changes first. A run uses the saved version.' : runProblems.length > 0 ? 'Fix the problems below before you run the workflow.' : undefined}
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8z" /></svg>
               Run workflow
@@ -508,6 +522,14 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
         {canEdit && dirty && problems.length > 0 && (
           <ul className="problems" aria-label="Problems to fix before you save">
             {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+
+        {runProblems.length > 0 && (
+          <ul className="problems" aria-label="Problems to fix before you run the workflow">
+            {runProblems.map((p) => (
               <li key={p}>{p}</li>
             ))}
           </ul>
@@ -572,7 +594,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
           <label htmlFor="run-input" style={{ fontSize: 13, fontWeight: 600 }}>Test input</label>
           <textarea id="run-input" rows={2} value={input} onChange={(e) => setInput(e.target.value)} />
         </div>
-        <ChaosStrip value={chaos} onChange={setChaos} />
+        {demo && <ChaosStrip value={chaos} onChange={setChaos} />}
       </main>
 
       <VersionHistory workflowId={workflowId} open={historyOpen} canEdit={canEdit} onClose={() => setHistoryOpen(false)} onLoad={loadVersion} />
@@ -587,6 +609,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
         tab={tab}
         onTab={setTab}
         settings={settings}
+        demo={demo}
       />
     </div>
   );

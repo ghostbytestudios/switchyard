@@ -1,4 +1,5 @@
 export * from './context';
+export * from './demo';
 export * from './auth';
 export * from './local-auth';
 export * from './workflows';

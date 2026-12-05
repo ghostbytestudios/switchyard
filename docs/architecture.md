@@ -121,6 +121,17 @@ The worker resolves each host name before it connects and refuses loopback, priv
 
 Each visitor can change the demo workspace. Connections, HTTP request nodes, custom tools and MCP servers are off there. The `tenants.external_access` column holds the setting, and the API and the worker both check it. `SWITCHYARD_DEMO_EXTERNAL=1` turns the features on for local development.
 
+The `tenants.demo` column marks a demo workspace. The seed sets it. A workspace that `provisionUser` makes at sign-in has `demo = false`. These functions are available only when the column is true:
+
+- **The simulated model.** The value `simulated` stays valid in the graph schema, thus a graph can be saved before a model key exists. In a user workspace, the builder shows the value as "Select a model".
+- **Fault injection.** `startRun` stores the `chaos` of the request only for a demo workspace. For a user workspace it stores zero rates, and the worker also ignores the stored value.
+- **The sample tools** of the engine (`crm.lookup_customer`, `kb.search`, `deploys.recent`). `listWorkspaceTools` gives them only for a demo workspace.
+- **The templates.** `createFromTemplate` gives status 403 in a user workspace.
+
+`demoOnlyProblems` in `shared/src/demo.ts` finds the nodes of a graph that use the simulated model or a sample tool. The builder shows the result and disables **Run workflow**. `startRun` refuses the run with status 400. The worker does the same check on the graph and on its sub-workflows before the first step, because a scheduled run does not go through `startRun`. A refused run gets the status `failed` and the cause in its error. The worker does not try it again.
+
+`addMember` gives status 403 in a demo workspace, thus a demo workspace does not show in the account of a user. The session has the setting as `session.active.demo`, and the pages use it to show or hide the fault injection panel, the templates and the text about simulated numbers.
+
 The worker removes the opened secrets of a run from each event, and from the output, the snapshot and the error of the run.
 
 ## Agent control

@@ -46,17 +46,19 @@ export async function audit(t: TenantTx, ctx: Ctx, action: string, target?: stri
   await t.insert(schema.auditLog).values({ tenantId: ctx.tenantId, actor: ctx.userId, action, target, data: record });
 }
 
+export type Workspace = { id: string; slug: string; name: string; role: Role; demo: boolean };
+
 export type Session = {
   user: { id: string; email: string; name: string };
-  workspaces: { id: string; slug: string; name: string; role: Role }[];
-  active: { id: string; slug: string; name: string; role: Role };
+  workspaces: Workspace[];
+  active: Workspace;
 };
 
 export async function sessionFor(db: Db, email: string, workspaceSlug?: string): Promise<Session> {
   const [user] = await db.select().from(schema.users).where(eq(schema.users.email, email));
-  if (!user) throw new ApiError(401, 'No account for this email. Run npm run db:seed for the demo user.');
+  if (!user) throw new ApiError(401, 'No account has this email.');
   const rows = await db
-    .select({ id: schema.tenants.id, slug: schema.tenants.slug, name: schema.tenants.name, role: schema.memberships.role })
+    .select({ id: schema.tenants.id, slug: schema.tenants.slug, name: schema.tenants.name, role: schema.memberships.role, demo: schema.tenants.demo })
     .from(schema.memberships)
     .innerJoin(schema.tenants, eq(schema.tenants.id, schema.memberships.tenantId))
     .where(eq(schema.memberships.userId, user.id))

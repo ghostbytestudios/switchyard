@@ -7,6 +7,7 @@ use anyhow::{anyhow, Result};
 use indexmap::IndexMap;
 use serde_json::{json, Value};
 use switchyard_engine::executor::{ApprovalDecision, Limits};
+use switchyard_engine::tools::is_builtin;
 use switchyard_engine::{
     execute_run_with, CodeRunner, ExecuteOptions, Hooks, ProviderMap, RunResult, WorkflowGraph,
 };
@@ -22,8 +23,11 @@ use crate::snapshot;
 
 const MAX_DEPTH: usize = 3;
 const MAX_WORKFLOWS: usize = 20;
+const SIMULATED_MODEL: &str = "simulated";
+const NO_CHAOS: &str = r#"{"failureRate":0,"malformedRate":0,"latencyMs":[0,0]}"#;
 
 struct Loaded {
+    demo: bool,
     workflows: HashMap<String, Value>,
     input: Value,
     seed: i64,
@@ -50,11 +54,16 @@ pub async fn process_run(
 
     let graph: WorkflowGraph = serde_json::from_value(loaded.graph.clone())
         .map_err(|e| anyhow!("the workflow graph does not parse: {e}"))?;
-    let chaos = serde_json::from_value(loaded.chaos.clone())
-        .or_else(|_| {
-            serde_json::from_str(r#"{"failureRate":0,"malformedRate":0,"latencyMs":[0,0]}"#)
-        })
-        .map_err(|e| anyhow!("run chaos settings do not parse: {e}"))?;
+    let stored_chaos = if loaded.demo {
+        serde_json::from_value(loaded.chaos.clone()).ok()
+    } else {
+        None
+    };
+    let chaos = match stored_chaos {
+        Some(chaos) => chaos,
+        None => serde_json::from_str(NO_CHAOS)
+            .map_err(|e| anyhow!("run chaos settings do not parse: {e}"))?,
+    };
     let snapshot = loaded.snapshot.as_ref().and_then(snapshot::from_json);
     let mut workflows: HashMap<String, WorkflowGraph> = HashMap::new();
     let mut all = graph.clone();
@@ -62,6 +71,11 @@ pub async fn process_run(
         if let Ok(child) = serde_json::from_value::<WorkflowGraph>(value.clone()) {
             all.nodes.extend(child.nodes.iter().cloned());
             workflows.insert(id.clone(), child);
+        }
+    }
+    if !loaded.demo {
+        if let Some(message) = demo_only_use(&all) {
+            return refuse(db, tenant_id, run_id, loaded.last_seq, &message).await;
         }
     }
     let (providers, mut secrets) =
@@ -207,6 +221,14 @@ async fn load(db: &Db, tenant_id: &str, run_id: &str) -> Result<Option<Loaded>> 
             workflows.insert(row.get("id"), child);
         }
     }
+    let demo = tx
+        .query_opt(
+            "select demo from tenants where id = $1::text::uuid",
+            &[&tenant_id],
+        )
+        .await?
+        .map(|row| row.get::<_, bool>("demo"))
+        .unwrap_or(false);
     let approval_rows = tx
         .query(
             "select node_id, iteration, decision, comment from approvals where run_id = $1::text::uuid order by iteration",
@@ -258,6 +280,7 @@ async fn load(db: &Db, tenant_id: &str, run_id: &str) -> Result<Option<Loaded>> 
     }
 
     Ok(Some(Loaded {
+        demo,
         input: run.get("input"),
         seed: run.get::<_, i32>("seed") as i64,
         chaos: run.get("chaos"),
@@ -282,6 +305,74 @@ fn subworkflow_ids(graph: &Value) -> Vec<String> {
         .collect()
 }
 
+fn demo_only_use(graph: &WorkflowGraph) -> Option<String> {
+    let value = serde_json::to_value(graph).ok()?;
+    for node in value.get("nodes").and_then(Value::as_array)? {
+        let name = node.get("name").and_then(Value::as_str).unwrap_or("");
+        let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind == "agent" || kind == "model_router" {
+            if node.pointer("/config/model").and_then(Value::as_str) == Some(SIMULATED_MODEL) {
+                return Some(format!(
+                    "The node \"{name}\" has no model. Select a model in the node settings."
+                ));
+            }
+            let fallback = node
+                .pointer("/config/fallbacks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|f| f.get("model").and_then(Value::as_str) == Some(SIMULATED_MODEL));
+            if fallback {
+                return Some(format!(
+                    "The node \"{name}\" has a fallback with no model. Select a model for the fallback or remove the fallback."
+                ));
+            }
+        }
+        let listed = node
+            .pointer("/config/tools")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str);
+        let single = node.pointer("/config/tool").and_then(Value::as_str);
+        for tool in listed.chain(single) {
+            if is_builtin(tool) {
+                return Some(format!(
+                    "The node \"{name}\" uses the tool {tool}, which is not in this workspace. Select a different tool."
+                ));
+            }
+        }
+    }
+    None
+}
+
+async fn refuse(
+    db: &Db,
+    tenant_id: &str,
+    run_id: &str,
+    last_seq: i32,
+    message: &str,
+) -> Result<Option<String>> {
+    let event = json!({
+        "type": "run.completed",
+        "status": "failed",
+        "error": message,
+        "tokens": 0,
+        "costUsd": 0,
+        "t": 0,
+    });
+    write_events(db, tenant_id, run_id, last_seq, &[], &[event]).await?;
+    let mut client = db.client().await?;
+    let tx = begin_tenant(&mut client, tenant_id).await?;
+    tx.execute(
+        "update runs set status = 'failed', error = $2, finished_at = now() where id = $1::text::uuid",
+        &[&run_id, &message],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Some("failed".to_string()))
+}
+
 async fn build_providers(
     db: &Db,
     private_key: Option<&str>,
@@ -304,7 +395,7 @@ async fn build_providers(
                     .flatten()
                     .filter_map(|f| f.get("model").and_then(Value::as_str));
                 for model in first.into_iter().chain(fallbacks) {
-                    if model != "simulated" {
+                    if model != SIMULATED_MODEL {
                         wanted.insert(model.to_string());
                     }
                 }

@@ -62,13 +62,13 @@ suite('the workflow list against Postgres', () => {
   });
 
   it('imports the file that the export makes', async () => {
-    const source = await createFromTemplate(own, 'support-ticket-triage');
-    const file = JSON.parse(JSON.stringify(await exportWorkflow(own, source.id)));
+    const source = await createFromTemplate(demo, 'support-ticket-triage');
+    const file = JSON.parse(JSON.stringify(await exportWorkflow(demo, source.id)));
     const copy = await importWorkflow(other, file);
     expect(copy.id).not.toBe(source.id);
     expect(copy.name).toBe(source.name);
     expect(copy.sampleInput).toEqual(source.sampleInput);
-    const a = await getWorkflow(own, source.id);
+    const a = await getWorkflow(demo, source.id);
     const b = await getWorkflow(other, copy.id);
     expect(b.version.version).toBe(1);
     expect(b.version.graph).toEqual(a.version.graph);
@@ -130,7 +130,7 @@ suite('the workflow list against Postgres', () => {
   });
 
   it('deletes a workflow with its versions and its runs', async () => {
-    const wf = await createFromTemplate(own, 'incident-summary');
+    const wf = await createBlank(own, { name: 'With a run' });
     const run = await startRun(own, wf.id, { input: { text: 'An incident' } });
     await expect(deleteWorkflow(own, wf.id)).rejects.toMatchObject({ status: 409 });
     await cancelRun(own, run.id);

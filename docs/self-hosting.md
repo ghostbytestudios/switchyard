@@ -212,13 +212,15 @@ These rules apply:
 
 Set `SWITCHYARD_DEMO_AUTH=1` and start the stack with `--profile demo`. The `seed` service adds two demo workspaces. Each visitor who opens `/demo` uses the same demo account. Do not use the demo account for real work.
 
+The simulated model, fault injection, the sample tools and the templates are available only in the demo workspaces. The workspace of an account does not have them.
+
 ### Methods that need the internet
 
 GitHub, Google and the email code also work when the web container has an internet connection. See [Sign-in](deployment.md#sign-in). In the OAuth app, set the callback URL to `<your Switchyard URL>/api/auth/callback/github` or `.../callback/google`.
 
 ## Models
 
-The simulated provider needs no network and no key. Each workflow runs with it by default.
+The simulated provider needs no network and no key. It is available only in the demo workspaces. In the workspace of an account, each agent needs a model key. Ollama gives a model with no internet connection.
 
 ### Ollama
 
@@ -313,7 +315,7 @@ Code that uses only the standard library of Python or Node.js needs no packages 
 | Function | Internet |
 | --- | --- |
 | The canvas, runs, approvals, schedules, webhooks | No |
-| The simulated provider | No |
+| The simulated provider (demo workspaces only) | No |
 | Ollama and other local model servers | No, after the model is on the computer |
 | Local accounts, OIDC with a provider on your network, demo sign-in | No |
 | GitHub, Google and email code sign-in | Yes |
