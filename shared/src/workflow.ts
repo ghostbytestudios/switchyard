@@ -128,6 +128,14 @@ export const modelRouterNode = z.object({
   }),
 });
 
+export const foreachNode = z.object({
+  type: z.literal('foreach'),
+  config: z.object({
+    items: z.string().trim().min(1, 'A for-each node needs a list.').max(2000).default('{{ $input.items }}'),
+    maxItems: z.number().int().min(1).max(200).default(50),
+  }),
+});
+
 export const approvalNode = z.object({
   type: z.literal('approval'),
   config: z.object({
@@ -157,6 +165,7 @@ const nodeBody = z.discriminatedUnion('type', [
   httpNode,
   routerNode,
   modelRouterNode,
+  foreachNode,
   approvalNode,
   outputNode,
   noteNode,

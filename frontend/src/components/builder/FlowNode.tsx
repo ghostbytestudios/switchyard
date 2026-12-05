@@ -30,6 +30,11 @@ function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: s
     case 'done':
       if (failedAttempts > 0) return { text: `${kind}, ${failedAttempts} ${failedAttempts === 1 ? 'retry' : 'retries'}`, tone: 'var(--warn)' };
       if (node.type === 'router' || node.type === 'model_router') return { text: `${kind}, chose ${(view.output as { route?: string })?.route ?? '?'}` };
+      if (node.type === 'foreach') {
+        const out = view.output as { count?: number; index?: number } | undefined;
+        if (typeof out?.index === 'number') return { text: `${kind}, item ${out.index + 1} of ${out.count ?? '?'}`, tone: 'var(--accent)' };
+        return { text: `${kind}, ${out?.count ?? 0} ${out?.count === 1 ? 'item' : 'items'}` };
+      }
       return { text: kind };
     default:
       if (node.type === 'tool') return { text: node.config.tool ? `Tool, ${node.config.tool}` : 'Tool, none chosen' };

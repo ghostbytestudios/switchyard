@@ -95,6 +95,7 @@ export function rustOnlyFeature(graph: WorkflowGraph): string | undefined {
   for (const node of graph.nodes) {
     if (node.type === 'router' && node.config.routes.some((r) => (r.conditions?.length ?? 0) > 0)) return 'a router with conditions';
     if (node.type === 'model_router') return 'a model router node';
+    if (node.type === 'foreach') return 'a for-each node';
   }
   if (graph.edges.some((e) => e.when === 'error')) return 'an error branch';
   return undefined;
@@ -329,7 +330,8 @@ export async function executeRun(opts: ExecuteOptions): Promise<RunResult> {
         return { kind: 'done', output: { value, route }, taken: (e) => e.route === undefined || e.route === route };
       }
       case 'model_router':
-        throw new GraphError('The TypeScript engine cannot run a model router node. The Rust engine runs it.');
+      case 'foreach':
+        throw new GraphError(`The TypeScript engine cannot run a ${node.type} node. The Rust engine runs it.`);
       case 'approval': {
         const decision = opts.approvals?.[node.id];
         const current = snap.revisions[node.id] ?? 0;

@@ -6,7 +6,9 @@ use indexmap::IndexMap;
 use serde_json::{json, Map, Number, Value};
 
 use crate::conditions::{conditions_of, test_group};
-use crate::graph::{is_error_edge, is_loop_edge, validate_graph, GraphError};
+use crate::graph::{
+    is_error_edge, is_loop_edge, is_loop_kind, loop_body, validate_graph, GraphError,
+};
 use crate::provider::{
     approx_tokens, ChatMessage, GenerateRequest, Provider, ProviderMap, RetryableErr, Simulated,
 };
@@ -33,6 +35,14 @@ pub struct NodeRecord {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct LoopState {
+    pub index: i64,
+    pub items: Vec<Value>,
+    pub results: Vec<Value>,
+    pub finished: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct RunSnapshot {
     pub nodes: IndexMap<String, NodeRecord>,
@@ -41,6 +51,15 @@ pub struct RunSnapshot {
     pub tokens: Tokens,
     pub steps: i64,
     pub revisions: IndexMap<String, i64>,
+    pub loops: IndexMap<String, LoopState>,
+    pub extra_steps: i64,
+}
+
+#[derive(Clone, Debug)]
+struct LoopInfo {
+    body: Vec<String>,
+    result_from: String,
+    allowance: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +140,8 @@ enum Taken {
     All,
     None,
     Error,
+    LoopEach,
+    LoopDone,
     Router(String),
     Approval(String),
 }
@@ -161,6 +182,7 @@ struct Engine<'a> {
     forward: Vec<WorkflowEdge>,
     node_index: HashMap<String, usize>,
     loop_back: HashMap<String, (String, i64)>,
+    loops: HashMap<String, LoopInfo>,
     input: Value,
     vars: Value,
     approvals: IndexMap<String, ApprovalDecision>,
@@ -215,11 +237,52 @@ pub fn execute_run_with<'a>(
         if !is_loop_edge(e) {
             continue;
         }
+        if !live
+            .iter()
+            .any(|n| n.id() == e.source && n.kind() == "approval")
+        {
+            continue;
+        }
         let max_revisions = match opts.graph.nodes.iter().find(|n| n.id() == e.source) {
             Some(WorkflowNode::Approval { config, .. }) => config.max_revisions,
             _ => 0,
         };
         loop_back.insert(e.source.clone(), (e.target.clone(), max_revisions));
+    }
+
+    let mut loops: HashMap<String, LoopInfo> = HashMap::new();
+    let forward_refs: Vec<&WorkflowEdge> = forward.iter().collect();
+    for n in &live {
+        if !is_loop_kind(n.kind()) {
+            continue;
+        }
+        let body = loop_body(&forward_refs, n.id());
+        let result_from = opts
+            .graph
+            .edges
+            .iter()
+            .find(|e| {
+                is_loop_edge(e)
+                    && e.target == n.id()
+                    && !live
+                        .iter()
+                        .any(|m| m.id() == e.source && m.kind() == "approval")
+            })
+            .map(|e| e.source.clone())
+            .unwrap_or_default();
+        let allowance = 1 + body
+            .iter()
+            .filter_map(|id| live.iter().find(|m| m.id() == id))
+            .map(|m| 1 + retries_of(m))
+            .sum::<i64>();
+        loops.insert(
+            n.id().to_string(),
+            LoopInfo {
+                body,
+                result_from,
+                allowance,
+            },
+        );
     }
 
     let resumed = opts.snapshot.is_some();
@@ -230,6 +293,8 @@ pub fn execute_run_with<'a>(
         tokens: Tokens::default(),
         steps: 0,
         revisions: IndexMap::new(),
+        loops: IndexMap::new(),
+        extra_steps: 0,
     });
     for n in &live {
         let id = n.id().to_string();
@@ -257,6 +322,7 @@ pub fn execute_run_with<'a>(
         forward,
         node_index,
         loop_back,
+        loops,
         input: opts.input,
         vars: opts.vars,
         approvals: opts.approvals,
@@ -379,6 +445,9 @@ impl Engine<'_> {
                 }
             }
             if batch.is_empty() {
+                if self.advance_loops() {
+                    continue;
+                }
                 break;
             }
             for id in batch {
@@ -427,13 +496,16 @@ impl Engine<'_> {
             );
             ("waiting".to_string(), None, None)
         } else {
+            let finished_output = |id: &&String| {
+                self.node(id).kind() == "output"
+                    && self.snap.nodes.get(*id).map(|r| r.status.as_str()) == Some("done")
+            };
+            let in_a_body = |id: &&String| self.loops.values().any(|info| info.body.contains(*id));
             let last_output = self
                 .order
                 .iter()
-                .rfind(|id| {
-                    self.node(id).kind() == "output"
-                        && self.snap.nodes.get(*id).map(|r| r.status.as_str()) == Some("done")
-                })
+                .rfind(|id| finished_output(id) && !in_a_body(id))
+                .or_else(|| self.order.iter().rfind(finished_output))
                 .and_then(|id| self.snap.nodes.get(id).and_then(|r| r.output.clone()));
             let mut fields = vec![("status", json!("succeeded"))];
             if let Some(o) = &last_output {
@@ -470,6 +542,12 @@ impl Engine<'_> {
             .cloned()
             .collect();
         for e in edges {
+            let each = e.route.as_deref() == Some("each");
+            match taken {
+                Taken::LoopEach if !each => continue,
+                Taken::LoopDone if each => continue,
+                _ => {}
+            }
             let val = if taken_matches(taken, &e) {
                 "taken"
             } else {
@@ -480,12 +558,164 @@ impl Engine<'_> {
     }
 
     fn policy(&self, node: &WorkflowNode) -> i64 {
-        match node {
-            WorkflowNode::Agent { config, .. } => config.retries,
-            WorkflowNode::Tool { config, .. } => config.retries,
-            WorkflowNode::Http { config, .. } => config.retries,
-            WorkflowNode::ModelRouter { config, .. } => config.retries,
-            _ => 0,
+        retries_of(node)
+    }
+
+    fn status_of(&self, id: &str) -> &str {
+        self.snap
+            .nodes
+            .get(id)
+            .map(|r| r.status.as_str())
+            .unwrap_or("pending")
+    }
+
+    fn settled(&self, id: &str) -> bool {
+        matches!(self.status_of(id), "done" | "skipped" | "failed")
+            && !self.snap.loops.contains_key(id)
+    }
+
+    fn advance_loops(&mut self) -> bool {
+        let active: Vec<String> = self.snap.loops.keys().cloned().collect();
+        let mut advanced = false;
+        for id in active {
+            let Some(info) = self.loops.get(&id).cloned() else {
+                continue;
+            };
+            let Some(state) = self.snap.loops.get(&id) else {
+                continue;
+            };
+            if state.finished || self.status_of(&id) != "done" {
+                continue;
+            }
+            if !info.body.iter().all(|member| self.settled(member)) {
+                continue;
+            }
+            let result = self
+                .snap
+                .nodes
+                .get(&info.result_from)
+                .and_then(|r| r.output.clone())
+                .unwrap_or(Value::Null);
+            let last = self.loop_is_complete(&id);
+            if let Some(state) = self.snap.loops.get_mut(&id) {
+                state.results.push(result);
+                if last {
+                    state.finished = true;
+                } else {
+                    state.index += 1;
+                }
+            }
+            if !last {
+                self.reset_body(&id, &info);
+            }
+            self.snap.extra_steps += 1;
+            self.set_status(&id, "pending");
+            advanced = true;
+        }
+        advanced
+    }
+
+    fn loop_is_complete(&self, id: &str) -> bool {
+        let Some(state) = self.snap.loops.get(id) else {
+            return true;
+        };
+        state.index + 1 >= state.items.len() as i64
+    }
+
+    fn reset_body(&mut self, id: &str, info: &LoopInfo) {
+        for member in &info.body {
+            self.snap.nodes.insert(
+                member.clone(),
+                NodeRecord {
+                    status: "pending".into(),
+                    output: None,
+                    attempts: 0,
+                    error: None,
+                },
+            );
+            self.snap.loops.shift_remove(member);
+        }
+        let stale: Vec<String> = self
+            .forward
+            .iter()
+            .filter(|e| {
+                info.body.contains(&e.source)
+                    || (e.source == id && e.route.as_deref() == Some("each"))
+            })
+            .map(|e| e.id.clone())
+            .collect();
+        for edge_id in stale {
+            self.snap.edges.shift_remove(&edge_id);
+        }
+    }
+
+    fn run_foreach(&mut self, id: &str) -> Result<Outcome, RunErr> {
+        let node = self.node(id).clone();
+        let WorkflowNode::Foreach { config, .. } = &node else {
+            unreachable!()
+        };
+        let allowance = self.loops.get(id).map(|l| l.allowance).unwrap_or(1);
+        if let Some(state) = self.snap.loops.get(id).cloned() {
+            let count = state.items.len() as i64;
+            if state.finished {
+                self.snap.loops.shift_remove(id);
+                return Ok(Outcome::Done {
+                    output: Some(json!({ "count": count, "results": state.results })),
+                    taken: Taken::LoopDone,
+                });
+            }
+            return Ok(self.start_iteration(id, &state, allowance));
+        }
+        let scope = self.scope();
+        let items = list_of(resolve_template(&config.items, &scope)).ok_or_else(|| RunErr {
+            message: format!("{} did not give a list.", config.items.as_str()),
+            retryable: false,
+        })?;
+        let limit = config.max_items.get() as usize;
+        if items.len() > limit {
+            return Err(RunErr {
+                message: format!(
+                    "The list has {} items. The limit of this node is {limit}.",
+                    items.len()
+                ),
+                retryable: false,
+            });
+        }
+        if items.is_empty() {
+            return Ok(Outcome::Done {
+                output: Some(json!({ "count": 0, "results": [] })),
+                taken: Taken::Router("done".into()),
+            });
+        }
+        let state = LoopState {
+            index: 0,
+            items,
+            results: Vec::new(),
+            finished: false,
+        };
+        self.snap.loops.insert(id.to_string(), state.clone());
+        Ok(self.start_iteration(id, &state, allowance))
+    }
+
+    fn start_iteration(&mut self, id: &str, state: &LoopState, allowance: i64) -> Outcome {
+        let count = state.items.len() as i64;
+        self.snap.extra_steps += allowance;
+        self.emit(
+            "loop.iteration",
+            vec![
+                ("nodeId", json!(id)),
+                ("index", json!(state.index)),
+                ("count", json!(count)),
+            ],
+        );
+        let item = state
+            .items
+            .get(state.index as usize)
+            .cloned()
+            .unwrap_or(Value::Null);
+        Outcome::Done {
+            output: Some(json!({ "item": item, "index": state.index, "count": count })),
+            taken: Taken::LoopEach,
         }
     }
 
@@ -495,7 +725,7 @@ impl Engine<'_> {
         loop {
             attempt += 1;
             self.snap.steps += 1;
-            if self.snap.steps > self.max_steps {
+            if self.snap.steps > self.max_steps + self.snap.extra_steps {
                 self.fail_node(id, format!("Step budget of {} exceeded.", self.max_steps));
                 return;
             }
@@ -664,6 +894,7 @@ impl Engine<'_> {
                 })
             }
             WorkflowNode::ModelRouter { .. } => self.run_model_router(id, attempt),
+            WorkflowNode::Foreach { .. } => self.run_foreach(id),
             WorkflowNode::Approval { config, .. } => {
                 let decision = self.approvals.get(id);
                 let current = self.snap.revisions.get(id).copied().unwrap_or(0);
@@ -1192,6 +1423,12 @@ impl Engine<'_> {
                             for eid in to_clear {
                                 self.snap.edges.shift_remove(&eid);
                             }
+                            for bid in &body {
+                                if let Some(info) = self.loops.get(bid).cloned() {
+                                    self.snap.loops.shift_remove(bid);
+                                    self.reset_body(bid, &info);
+                                }
+                            }
                             self.emit(
                                 "loop.revise",
                                 vec![
@@ -1256,6 +1493,27 @@ impl Engine<'_> {
     }
 }
 
+fn retries_of(node: &WorkflowNode) -> i64 {
+    match node {
+        WorkflowNode::Agent { config, .. } => config.retries,
+        WorkflowNode::Tool { config, .. } => config.retries,
+        WorkflowNode::Http { config, .. } => config.retries,
+        WorkflowNode::ModelRouter { config, .. } => config.retries,
+        _ => 0,
+    }
+}
+
+fn list_of(value: Option<Value>) -> Option<Vec<Value>> {
+    match value {
+        Some(Value::Array(items)) => Some(items),
+        Some(Value::String(text)) => match serde_json::from_str::<Value>(text.trim()) {
+            Ok(Value::Array(items)) => Some(items),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn route_words(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -1296,7 +1554,7 @@ fn taken_matches(taken: &Taken, edge: &WorkflowEdge) -> bool {
         return matches!(taken, Taken::Error);
     }
     match taken {
-        Taken::All => true,
+        Taken::All | Taken::LoopEach | Taken::LoopDone => true,
         Taken::None | Taken::Error => false,
         Taken::Router(route) => edge.route.is_none() || edge.route.as_deref() == Some(route),
         Taken::Approval(decision) => {

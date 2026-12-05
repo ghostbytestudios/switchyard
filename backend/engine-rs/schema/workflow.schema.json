@@ -808,6 +808,72 @@
               },
               "type": {
                 "type": "string",
+                "const": "foreach"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "default": "{{ $input.items }}",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "maxItems": {
+                    "default": 50,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200
+                  }
+                },
+                "required": [
+                  "items",
+                  "maxItems"
+                ],
+                "additionalProperties": false,
+                "title": "ForeachConfig"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "position",
+              "type",
+              "config"
+            ],
+            "additionalProperties": false,
+            "title": "ForeachNode"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "position": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "type": {
+                "type": "string",
                 "const": "approval"
               },
               "config": {

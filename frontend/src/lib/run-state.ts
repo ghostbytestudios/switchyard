@@ -67,6 +67,11 @@ export function applyEvent(prev: RunView, e: StoredRunEvent): RunView {
     }
     case 'loop.revise':
       break;
+    case 'loop.iteration': {
+      const n = node(v, e.nodeId);
+      (n.notes ??= []).push({ t, text: e.count === undefined ? `round ${e.index + 1} starts` : `item ${e.index + 1} of ${e.count} starts` });
+      break;
+    }
     case 'node.token': {
       node(v, e.nodeId).text += e.text;
       v.lastTextNode = e.nodeId;

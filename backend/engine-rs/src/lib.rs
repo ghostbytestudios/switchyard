@@ -10,7 +10,8 @@ pub mod template;
 pub mod tools;
 
 pub use executor::{
-    execute_run, execute_run_with, ExecuteOptions, Hooks, NodeRecord, RunResult, RunSnapshot,
+    execute_run, execute_run_with, ExecuteOptions, Hooks, LoopState, NodeRecord, RunResult,
+    RunSnapshot,
 };
 pub use graph::{can_fail, is_error_edge, is_loop_edge, validate_graph, GraphError};
 pub use provider::{

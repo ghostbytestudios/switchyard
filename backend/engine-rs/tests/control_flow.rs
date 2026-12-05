@@ -464,3 +464,309 @@ fn an_error_branch_must_start_at_a_node_that_can_fail() {
         "Edge e1 is an error branch, but its source node has no error output."
     );
 }
+
+fn foreach(id: &str, items: &str, max_items: u64) -> Value {
+    json!({ "type": "foreach", "id": id, "name": id, "position": at(), "config": { "items": items, "maxItems": max_items } })
+}
+
+fn lookup(id: &str, query: &str) -> Value {
+    json!({ "type": "tool", "id": id, "name": id, "position": at(), "config": {
+        "tool": "kb.search", "args": { "query": query }, "retries": 0, "timeoutMs": 1000, "writeState": {} } })
+}
+
+fn back_edge(id: &str, source: &str, target: &str) -> Value {
+    json!({ "id": id, "source": source, "target": target, "loop": true })
+}
+
+fn foreach_graph(max_items: u64) -> WorkflowGraph {
+    graph(
+        vec![
+            trigger(),
+            foreach("each", "{{ $input.items }}", max_items),
+            lookup("search", "{{ nodes.each.output.item }}"),
+            output(
+                "item_done",
+                "{{ nodes.each.output.index }}: {{ nodes.search.output.query }}",
+            ),
+            output("all_done", "{{ nodes.each.output }}"),
+        ],
+        vec![
+            edge("e0", "start", "each"),
+            route_edge("e1", "each", "search", "each"),
+            edge("e2", "search", "item_done"),
+            back_edge("e3", "item_done", "each"),
+            route_edge("e4", "each", "all_done", "done"),
+        ],
+    )
+}
+
+fn count_events(result: &RunResult, kind: &str, node: &str) -> usize {
+    result
+        .events
+        .iter()
+        .filter(|e| e["type"] == kind && e["nodeId"] == node)
+        .count()
+}
+
+#[test]
+fn a_for_each_node_runs_its_body_one_time_for_each_item() {
+    let result = run(
+        &foreach_graph(50),
+        json!({ "text": "x", "items": ["login", "export", "webhook"] }),
+    );
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(
+        result.output,
+        Some(json!({ "count": 3, "results": ["0: login", "1: export", "2: webhook"] }))
+    );
+    assert_eq!(count_events(&result, "node.started", "search"), 3);
+    assert_eq!(count_events(&result, "loop.iteration", "each"), 3);
+    assert_eq!(count_events(&result, "node.started", "all_done"), 1);
+    assert!(result.snapshot.loops.is_empty());
+    assert_eq!(
+        result.snapshot.nodes["search"].output.as_ref().unwrap()["query"],
+        json!("webhook")
+    );
+}
+
+#[test]
+fn a_for_each_node_reads_a_list_from_json_text() {
+    let result = run(
+        &foreach_graph(50),
+        json!({ "text": "x", "items": "[\"a\", \"b\"]" }),
+    );
+    assert_eq!(
+        result.output,
+        Some(json!({ "count": 2, "results": ["0: a", "1: b"] }))
+    );
+}
+
+#[test]
+fn a_for_each_node_with_an_empty_list_skips_its_body() {
+    let result = run(&foreach_graph(50), json!({ "text": "x", "items": [] }));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(result.output, Some(json!({ "count": 0, "results": [] })));
+    assert_eq!(status(&result, "search"), "skipped");
+    assert_eq!(status(&result, "item_done"), "skipped");
+}
+
+#[test]
+fn a_for_each_node_fails_for_a_value_that_is_not_a_list_and_for_a_long_list() {
+    let not_a_list = run(&foreach_graph(50), json!({ "text": "x", "items": "one" }));
+    assert_eq!(not_a_list.status, "failed");
+    assert_eq!(
+        not_a_list.error.as_deref(),
+        Some("each: {{ $input.items }} did not give a list.")
+    );
+
+    let too_long = run(
+        &foreach_graph(2),
+        json!({ "text": "x", "items": [1, 2, 3] }),
+    );
+    assert_eq!(
+        too_long.error.as_deref(),
+        Some("each: The list has 3 items. The limit of this node is 2.")
+    );
+}
+
+#[test]
+fn a_long_list_does_not_use_up_the_step_budget() {
+    let items: Vec<String> = (0..60).map(|i| format!("item {i}")).collect();
+    let result = run(&foreach_graph(100), json!({ "text": "x", "items": items }));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(result.output.unwrap()["count"], json!(60));
+}
+
+#[test]
+fn a_for_each_node_can_be_in_the_body_of_a_for_each_node() {
+    let g = graph(
+        vec![
+            trigger(),
+            foreach("groups", "{{ $input.groups }}", 50),
+            foreach("members", "{{ nodes.groups.output.item }}", 50),
+            output(
+                "member",
+                "{{ nodes.groups.output.index }}-{{ nodes.members.output.item }}",
+            ),
+            output("group", "{{ nodes.members.output.results }}"),
+            output("end", "{{ nodes.groups.output.results }}"),
+        ],
+        vec![
+            edge("e0", "start", "groups"),
+            route_edge("e1", "groups", "members", "each"),
+            route_edge("e2", "members", "member", "each"),
+            back_edge("e3", "member", "members"),
+            route_edge("e4", "members", "group", "done"),
+            back_edge("e5", "group", "groups"),
+            route_edge("e6", "groups", "end", "done"),
+        ],
+    );
+    let result = run(&g, json!({ "text": "x", "groups": [["a", "b"], ["c"]] }));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(result.output, Some(json!([["0-a", "0-b"], ["1-c"]])));
+}
+
+#[test]
+fn an_error_branch_in_the_body_lets_the_subsequent_items_run() {
+    let g = graph(
+        vec![
+            trigger(),
+            foreach("each", "{{ $input.items }}", 50),
+            json!({ "type": "tool", "id": "call", "name": "call", "position": at(), "config": {
+                "tool": "{{ nodes.each.output.item }}", "args": {}, "retries": 0, "timeoutMs": 1000, "writeState": {} } }),
+            output("rescue", "failed"),
+            output("end", "{{ nodes.each.output.count }}"),
+        ],
+        vec![
+            edge("e0", "start", "each"),
+            route_edge("e1", "each", "call", "each"),
+            error_edge("e2", "call", "rescue"),
+            back_edge("e3", "rescue", "each"),
+            route_edge("e4", "each", "end", "done"),
+        ],
+    );
+    let result = run(&g, json!({ "text": "x", "items": ["a", "b"] }));
+    assert_eq!(result.status, "succeeded");
+    assert_eq!(result.output, Some(json!(2)));
+    assert_eq!(count_events(&result, "node.failed", "call"), 2);
+}
+
+#[test]
+fn a_rejected_approval_runs_a_for_each_node_again() {
+    let g = graph(
+        vec![
+            trigger(),
+            foreach("each", "{{ $input.items }}", 50),
+            output("item", "{{ nodes.each.output.item }}"),
+            json!({ "type": "approval", "id": "gate", "name": "gate", "position": at(),
+                "config": { "message": "ok?", "role": "approver", "maxRevisions": 1 } }),
+            output("end", "{{ nodes.each.output.results }}"),
+        ],
+        vec![
+            edge("e0", "start", "each"),
+            route_edge("e1", "each", "item", "each"),
+            back_edge("e2", "item", "each"),
+            route_edge("e3", "each", "gate", "done"),
+            json!({ "id": "e4", "source": "gate", "target": "end", "when": "approved" }),
+            json!({ "id": "e5", "source": "gate", "target": "each", "when": "rejected", "loop": true }),
+        ],
+    );
+    let first = run(&g, json!({ "text": "x", "items": ["a", "b"] }));
+    assert_eq!(first.status, "waiting");
+    let mut opts = options(&g, json!({ "text": "x", "items": ["a", "b"] }));
+    opts.snapshot = Some(first.snapshot);
+    opts.approvals.insert(
+        "gate".to_string(),
+        switchyard_engine::executor::ApprovalDecision {
+            decision: "rejected".into(),
+            comment: None,
+            by: None,
+            iteration: Some(0),
+        },
+    );
+    let second = execute_run(opts).unwrap();
+    assert_eq!(second.status, "waiting");
+    assert_eq!(count_events(&second, "node.started", "item"), 2);
+    assert_eq!(
+        second.snapshot.nodes["each"].output,
+        Some(json!({ "count": 2, "results": ["a", "b"] }))
+    );
+}
+
+fn graph_error(nodes: Vec<Value>, edges: Vec<Value>) -> String {
+    switchyard_engine::validate_graph(&graph(nodes, edges))
+        .unwrap_err()
+        .0
+}
+
+#[test]
+fn a_for_each_node_needs_a_correct_body() {
+    let nodes = || {
+        vec![
+            trigger(),
+            foreach("each", "{{ $input.items }}", 50),
+            output("a", "a"),
+            output("b", "b"),
+        ]
+    };
+    assert_eq!(
+        graph_error(
+            nodes(),
+            vec![edge("e0", "start", "each"), edge("e1", "each", "a")]
+        ),
+        "Edge e1 must start at the each output or the done output of \"each\"."
+    );
+    assert_eq!(
+        graph_error(
+            nodes(),
+            vec![
+                edge("e0", "start", "each"),
+                route_edge("e1", "each", "a", "done")
+            ]
+        ),
+        "\"each\" needs a connection from its each output to the first node of its body."
+    );
+    assert_eq!(
+        graph_error(
+            nodes(),
+            vec![
+                edge("e0", "start", "each"),
+                route_edge("e1", "each", "a", "each")
+            ]
+        ),
+        "\"each\" needs one loop edge from the last node of its body back to \"each\"."
+    );
+    assert_eq!(
+        graph_error(
+            nodes(),
+            vec![
+                edge("e0", "start", "each"),
+                route_edge("e1", "each", "a", "each"),
+                route_edge("e2", "each", "b", "done"),
+                back_edge("e3", "b", "each"),
+            ]
+        ),
+        "Loop edge e3 must start at a node in the body of \"each\"."
+    );
+    assert_eq!(
+        graph_error(
+            nodes(),
+            vec![
+                edge("e0", "start", "each"),
+                route_edge("e1", "each", "a", "each"),
+                route_edge("e2", "each", "a", "done"),
+                back_edge("e3", "a", "each"),
+            ]
+        ),
+        "The done output of \"each\" connects to \"a\", but that node is in the body of \"each\"."
+    );
+    assert_eq!(
+        graph_error(
+            nodes(),
+            vec![
+                edge("e0", "start", "each"),
+                route_edge("e1", "each", "a", "each"),
+                edge("e2", "start", "a"),
+                back_edge("e3", "a", "each"),
+            ]
+        ),
+        "Edge e2 goes into the body of \"each\" from outside. Connect it to \"each\" instead."
+    );
+    let with_approval = vec![
+        trigger(),
+        foreach("each", "{{ $input.items }}", 50),
+        json!({ "type": "approval", "id": "gate", "name": "Gate", "position": at(),
+            "config": { "message": "ok?", "role": "approver", "maxRevisions": 0 } }),
+    ];
+    assert_eq!(
+        graph_error(
+            with_approval,
+            vec![
+                edge("e0", "start", "each"),
+                route_edge("e1", "each", "gate", "each"),
+                back_edge("e2", "gate", "each"),
+            ]
+        ),
+        "The approval node \"Gate\" cannot be in the body of \"each\"."
+    );
+}

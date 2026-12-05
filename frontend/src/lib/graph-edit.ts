@@ -2,6 +2,7 @@ import type { Connection, Edge, Node, XYPosition } from '@xyflow/react';
 import {
   GraphError,
   canFail,
+  isLoopType,
   validateGraph,
   workflowGraph,
   type NodeOf,
@@ -31,6 +32,7 @@ export const kindLabel: Record<NodeType, string> = {
   http: 'HTTP request',
   router: 'Router',
   model_router: 'Model router',
+  foreach: 'For each',
   approval: 'Approval',
   output: 'Output',
   note: 'Note',
@@ -53,7 +55,8 @@ const errorHandle: SourceHandle = { id: ERROR_HANDLE, label: 'on error' };
 
 function handleOf(source: WorkflowNode | undefined, edge: WorkflowEdge): string | null {
   if (edge.when === 'error') return ERROR_HANDLE;
-  if (source && isRouted(source)) return edge.route === undefined ? null : `${ROUTE_PREFIX}${edge.route}`;
+  if (edge.loop && source?.type !== 'approval') return null;
+  if (source && (isRouted(source) || isLoopType(source.type))) return edge.route === undefined ? null : `${ROUTE_PREFIX}${edge.route}`;
   if (source?.type === 'approval') return edge.when ?? 'approved';
   return null;
 }
@@ -106,6 +109,11 @@ export function sourceHandles(node: WorkflowNode): SourceHandle[] {
         { id: 'approved', label: 'approved' },
         { id: 'rejected', label: 'rejected' },
       ];
+    case 'foreach':
+      return [
+        { id: `${ROUTE_PREFIX}each`, label: 'each' },
+        { id: `${ROUTE_PREFIX}done`, label: 'done' },
+      ];
     case 'output':
     case 'note':
       return [];
@@ -120,7 +128,8 @@ export function hasTarget(type: NodeType): boolean {
 
 function edgeData(source: WorkflowNode, handle: string | null | undefined, loop = false): EdgeData {
   if (handle === ERROR_HANDLE && canFail(source.type)) return { when: 'error' };
-  if (isRouted(source) && handle?.startsWith(ROUTE_PREFIX)) return { route: handle.slice(ROUTE_PREFIX.length) };
+  if (loop && source.type !== 'approval') return { loop: true };
+  if ((isRouted(source) || isLoopType(source.type)) && handle?.startsWith(ROUTE_PREFIX)) return { route: handle.slice(ROUTE_PREFIX.length) };
   if (source.type === 'approval') {
     const when = handle === 'rejected' ? 'rejected' : 'approved';
     return loop ? { when, loop: true } : { when };
@@ -145,8 +154,10 @@ function backEdge(target: string, source: string, edges: EditorEdge[]): boolean 
   return reaches(edges.filter((e) => !e.data?.loop), target, source);
 }
 
-function isLoopConnection(source: WorkflowNode, handle: string | null | undefined, back: boolean): boolean {
-  return back && source.type === 'approval' && handle === 'rejected';
+function isLoopConnection(source: WorkflowNode, target: WorkflowNode, handle: string | null | undefined, back: boolean): boolean {
+  if (!back) return false;
+  if (source.type === 'approval') return handle === 'rejected';
+  return isLoopType(target.type) && (handle ?? null) === null;
 }
 
 export function connectionProblem(
@@ -161,7 +172,7 @@ export function connectionProblem(
   if (!hasTarget(target.type)) return `A ${kindLabel[target.type].toLowerCase()} node cannot have an input.`;
   if (sourceHandles(source).length === 0) return `A ${kindLabel[source.type].toLowerCase()} node cannot have an output.`;
   const back = backEdge(target.id, source.id, edges);
-  const loop = isLoopConnection(source, conn.sourceHandle, back);
+  const loop = isLoopConnection(source, target, conn.sourceHandle, back);
   const data = edgeData(source, conn.sourceHandle, loop);
   const duplicate = edges.some(
     (e) =>
@@ -172,15 +183,17 @@ export function connectionProblem(
       Boolean(e.data?.loop) === Boolean(data.loop),
   );
   if (duplicate) return 'These nodes are already connected.';
-  if (back && !loop) return 'This connection makes a cycle. Loop back only from an approval node, on the rejected branch.';
+  if (back && !loop && isLoopType(target.type)) return 'Connect the loop edge from the main output of the last node in the body.';
+  if (back && !loop) return 'This connection makes a cycle. Go back only to a for-each node, or from the rejected output of an approval node.';
   return null;
 }
 
 export function edgeFromConnection(conn: Connection, nodes: EditorNode[], edges: EditorEdge[]): EditorEdge | null {
   if (connectionProblem(conn, nodes, edges)) return null;
   const source = nodes.find((n) => n.id === conn.source)!.data.node;
+  const target = nodes.find((n) => n.id === conn.target)!.data.node;
   const back = backEdge(conn.target!, conn.source!, edges);
-  const loop = isLoopConnection(source, conn.sourceHandle, back);
+  const loop = isLoopConnection(source, target, conn.sourceHandle, back);
   const data = edgeData(source, conn.sourceHandle, loop);
   const taken = new Set(edges.map((e) => e.id));
   const base = `e_${conn.source}_${conn.target}`;
@@ -243,6 +256,8 @@ export function defaultNode(type: NodeType, id: string, position: XYPosition, to
           writeState: {},
         },
       };
+    case 'foreach':
+      return { ...base, name: 'For each item', type, config: { items: '{{ $input.items }}', maxItems: 50 } };
     case 'approval':
       return { ...base, type, config: { message: 'Review before continuing', role: 'approver', maxRevisions: 1 } };
     case 'output':

@@ -625,6 +625,33 @@ function ConfigFields({ node, tools, models, connections, onChange }: { node: Wo
       return <RouterFields node={node} set={(config) => onChange({ ...node, config })} />;
     case 'model_router':
       return <ModelRouterFields node={node} models={models} set={(config) => onChange({ ...node, config })} />;
+    case 'foreach':
+      return (
+        <>
+          <Field label="List" hint="A template that gives a list, for example {{ $input.items }} or {{ nodes.search.output.results }}. JSON text of a list is also correct.">
+            {(id) => <input id={id} type="text" className="mono-input" value={node.config.items} maxLength={2000} onChange={(e) => onChange({ ...node, config: { ...node.config, items: e.target.value } })} />}
+          </Field>
+          <Field label="Maximum number of items" hint="The node fails if the list is longer.">
+            {(id) => (
+              <input
+                id={id}
+                type="number"
+                min={1}
+                max={200}
+                value={node.config.maxItems}
+                onChange={(e) => onChange({ ...node, config: { ...node.config, maxItems: Number(e.target.value) } })}
+              />
+            )}
+          </Field>
+          <p className="hint">
+            Connect the each output to the first node of the body. Connect the last node of the body back to this node. Connect the done output to the node that runs after the last item.
+          </p>
+          <p className="hint">
+            In the body, use {'{{ nodes.' + node.id + '.output.item }}'} and {'{{ nodes.' + node.id + '.output.index }}'}. After the loop, {'{{ nodes.' + node.id + '.output.results }}'} is the list of the
+            outputs of the last node of the body. The items run one after the other.
+          </p>
+        </>
+      );
     case 'approval':
       return (
         <>

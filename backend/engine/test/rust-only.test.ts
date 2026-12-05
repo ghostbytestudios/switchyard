@@ -53,6 +53,7 @@ describe('features that only the Rust engine runs', () => {
       ],
     });
     await expect(run(graph)).rejects.toThrow('The TypeScript engine cannot run a model router node. The Rust engine runs it.');
+    expect(rustOnlyFeature(graph)).toBe('a model router node');
   });
 
   it('runs a router that has only exact values', async () => {

@@ -59,7 +59,7 @@ type Props = {
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
 
-const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'model_router', 'approval', 'output', 'note'];
+const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'model_router', 'foreach', 'approval', 'output', 'note'];
 const deleteKeys = ['Backspace', 'Delete'];
 
 function freeSpot(nodes: EditorNode[], start: { x: number; y: number }) {
@@ -144,6 +144,8 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
     [layout, view.nodes],
   );
 
+  const kinds = useMemo(() => new Map(layout.map((n) => [n.id, n.data.node.type])), [layout]);
+
   const edges = useMemo<EditorEdge[]>(
     () =>
       links.map((e) => {
@@ -159,14 +161,14 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
         const stroke = loop && !skipped && !flowing && !done ? 'var(--warn)' : base;
         return {
           ...e,
-          label: loop ? 'revise' : onError ? 'on error' : (e.data?.route ?? e.data?.when),
+          label: loop ? (kinds.get(e.source) === 'approval' ? 'revise' : 'next') : onError ? 'on error' : (e.data?.route ?? e.data?.when),
           className: flowing ? 'flowing' : undefined,
           style: { stroke, strokeDasharray: skipped ? '2 5' : loop ? '4 4' : undefined },
           labelStyle: { fill: loop ? 'var(--warn)' : done ? 'var(--ok)' : 'var(--muted)', fontSize: 11 },
           labelBgStyle: { fill: 'var(--bg-sunk)' },
         };
       }),
-    [links, view.nodes],
+    [links, view.nodes, kinds],
   );
 
   const onNodesChange = useCallback((changes: NodeChangeset<EditorNode>) => setLayout((cur) => changes.applyTo(cur)), []);
