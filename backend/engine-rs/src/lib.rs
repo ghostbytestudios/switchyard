@@ -1,3 +1,4 @@
+pub mod conditions;
 pub mod executor;
 pub mod graph;
 pub mod provider;
@@ -9,9 +10,10 @@ pub mod template;
 pub mod tools;
 
 pub use executor::{
-    execute_run, execute_run_with, ExecuteOptions, Hooks, NodeRecord, RunResult, RunSnapshot,
+    execute_run, execute_run_with, ExecuteOptions, Hooks, LoopState, NodeRecord, RunResult,
+    RunSnapshot,
 };
-pub use graph::{is_loop_edge, validate_graph, GraphError};
+pub use graph::{can_fail, is_error_edge, is_loop_edge, validate_graph, GraphError};
 pub use provider::{
     ChatMessage, GenerateRequest, Provider, ProviderMap, RetryableErr, StreamEvent, ToolCall,
     ToolSpec,

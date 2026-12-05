@@ -1513,6 +1513,7 @@ name = "switchyard-engine"
 version = "0.0.0"
 dependencies = [
  "indexmap",
+ "regex",
  "regress",
  "serde",
  "serde_json",

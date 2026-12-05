@@ -3,14 +3,16 @@
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { modelProvider, type NodeOf, type WorkflowNode } from '@switchyard/shared';
 import { describeCron } from '@/lib/cron';
-import { kindLabel, type ConnectionOption, type ModelOption, type ToolOption } from '@/lib/graph-edit';
+import { kindLabel, type ConnectionOption, type ModelOption, type ToolOption, type WorkflowOption } from '@/lib/graph-edit';
 import { NodeIcon } from '../icons';
+import { ConditionList } from './ConditionFields';
 
 type Props = {
   node: WorkflowNode;
   tools: ToolOption[];
   models: ModelOption[];
   connections: ConnectionOption[];
+  workflows: WorkflowOption[];
   canEdit: boolean;
   onChange: (next: WorkflowNode) => void;
   onDelete: () => void;
@@ -239,10 +241,11 @@ function ScheduleFields({ node, set }: { node: NodeOf<'schedule'>; set: (c: Node
   );
 }
 
+type Route = NodeOf<'router'>['config']['routes'][number];
+
 function RouterFields({ node, set }: { node: NodeOf<'router'>; set: (c: NodeOf<'router'>['config']) => void }) {
   const c = node.config;
-  const setRoute = (i: number, patch: Partial<{ route: string; equals: string }>) =>
-    set({ ...c, routes: c.routes.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  const replaceRoute = (i: number, next: Route) => set({ ...c, routes: c.routes.map((r, j) => (j === i ? next : r)) });
   return (
     <>
       <Field label="Value to test" hint="A template, for example {{ $state.category }}.">
@@ -250,26 +253,52 @@ function RouterFields({ node, set }: { node: NodeOf<'router'>; set: (c: NodeOf<'
       </Field>
       <fieldset className="kv">
         <legend>Routes</legend>
-        <div className="kv-row kv-head" aria-hidden="true">
-          <span>Route</span>
-          <span>When the value is</span>
-          <span />
-        </div>
-        {c.routes.map((r, i) => (
-          <div key={i} className="kv-row">
-            <input type="text" aria-label={`Route ${i + 1} name`} value={r.route} onChange={(e) => setRoute(i, { route: e.target.value })} />
-            <input type="text" aria-label={`Route ${i + 1} value`} value={r.equals} onChange={(e) => setRoute(i, { equals: e.target.value })} />
-            <button
-              type="button"
-              className="btn btn-sm icon-btn"
-              aria-label={`Remove route ${r.route}`}
-              disabled={c.routes.length === 1}
-              onClick={() => set({ ...c, routes: c.routes.filter((_, j) => j !== i) })}
-            >
-              ×
-            </button>
-          </div>
-        ))}
+        {c.routes.map((r, i) => {
+          const withConditions = (r.conditions?.length ?? 0) > 0;
+          const label = `Route ${i + 1}`;
+          return (
+            <div key={i} className="route-block">
+              <div className="kv-row">
+                <input type="text" aria-label={`${label} name`} value={r.route} onChange={(e) => replaceRoute(i, { ...r, route: e.target.value })} />
+                <select
+                  aria-label={`${label} test`}
+                  value={withConditions ? 'conditions' : 'equals'}
+                  onChange={(e) =>
+                    replaceRoute(
+                      i,
+                      e.target.value === 'conditions'
+                        ? { route: r.route, equals: '', match: 'all', conditions: [{ op: 'contains', compare: r.equals }] }
+                        : { route: r.route, equals: r.conditions?.[0]?.compare ?? '' },
+                    )
+                  }
+                >
+                  <option value="equals">when the value is equal to</option>
+                  <option value="conditions">when conditions are true</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-sm icon-btn"
+                  aria-label={`Remove route ${r.route}`}
+                  disabled={c.routes.length === 1}
+                  onClick={() => set({ ...c, routes: c.routes.filter((_, j) => j !== i) })}
+                >
+                  ×
+                </button>
+              </div>
+              {withConditions ? (
+                <ConditionList
+                  label={label}
+                  match={r.match ?? 'all'}
+                  conditions={r.conditions ?? []}
+                  valuePlaceholder="Empty uses the value to test"
+                  onChange={(next) => replaceRoute(i, { route: r.route, equals: '', match: next.match, conditions: next.conditions })}
+                />
+              ) : (
+                <input type="text" aria-label={`${label} value`} value={r.equals} onChange={(e) => replaceRoute(i, { ...r, equals: e.target.value })} />
+              )}
+            </div>
+          );
+        })}
         <button
           type="button"
           className="btn btn-sm"
@@ -281,10 +310,65 @@ function RouterFields({ node, set }: { node: NodeOf<'router'>; set: (c: NodeOf<'
           Add route
         </button>
       </fieldset>
-      <Field label="Default route" hint="The run takes this route when no value matches.">
+      <Field label="Default route" hint="The run takes this route when no route is true.">
         {(id) => <input id={id} type="text" value={c.defaultRoute} onChange={(e) => set({ ...c, defaultRoute: e.target.value })} />}
       </Field>
-      <p className="hint">Each route has its own output on the node. Drag from an output to connect that route.</p>
+      <p className="hint">
+        The run takes the first route that is true. A condition can compare text, compare numbers, test a regular expression or test for an empty value. Each route has its own output on the
+        node. Drag from an output to connect that route.
+      </p>
+    </>
+  );
+}
+
+function ModelRouterFields({ node, models, set }: { node: NodeOf<'model_router'>; models: ModelOption[]; set: (c: NodeOf<'model_router'>['config']) => void }) {
+  const c = node.config;
+  const setRoute = (i: number, patch: Partial<{ route: string; description: string }>) =>
+    set({ ...c, routes: c.routes.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  return (
+    <>
+      <ModelFields model={c.model} modelName={c.modelName ?? ''} models={models} onChange={(next) => set({ ...c, model: next.model, modelName: next.modelName || undefined })} />
+      {c.model === 'simulated' && <p className="hint">The simulated model selects the route whose name and description have the most words in common with the input.</p>}
+      <Field label="Input" hint="The text that the model reads. A template, for example {{ $input.text }}.">
+        {(id) => <textarea id={id} rows={2} className="mono-input" value={c.input} onChange={(e) => set({ ...c, input: e.target.value })} />}
+      </Field>
+      <Field label="Instructions" hint="Optional. More rules for the selection.">
+        {(id) => <textarea id={id} rows={2} value={c.instructions} onChange={(e) => set({ ...c, instructions: e.target.value })} />}
+      </Field>
+      <fieldset className="kv">
+        <legend>Routes</legend>
+        <div className="kv-row kv-head" aria-hidden="true">
+          <span>Route</span>
+          <span>When to use it</span>
+          <span />
+        </div>
+        {c.routes.map((r, i) => (
+          <div key={i} className="kv-row">
+            <input type="text" aria-label={`Route ${i + 1} name`} value={r.route} maxLength={60} onChange={(e) => setRoute(i, { route: e.target.value })} />
+            <input type="text" aria-label={`Route ${i + 1} description`} value={r.description} maxLength={500} onChange={(e) => setRoute(i, { description: e.target.value })} />
+            <button
+              type="button"
+              className="btn btn-sm icon-btn"
+              aria-label={`Remove route ${r.route}`}
+              disabled={c.routes.length === 1}
+              onClick={() => set({ ...c, routes: c.routes.filter((_, j) => j !== i) })}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        {c.routes.length < 20 && (
+          <button type="button" className="btn btn-sm" onClick={() => set({ ...c, routes: [...c.routes, { route: `route_${c.routes.length + 1}`, description: '' }] })}>
+            Add route
+          </button>
+        )}
+      </fieldset>
+      <Field label="Default route" hint="The run takes this route when the answer of the model is not one of the routes.">
+        {(id) => <input id={id} type="text" value={c.defaultRoute} maxLength={60} onChange={(e) => set({ ...c, defaultRoute: e.target.value })} />}
+      </Field>
+      <RetryFields config={c} onChange={(r) => set({ ...c, ...r })} />
+      <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />
+      <p className="hint">The output has route and reason. Each route has its own output on the node. Drag from an output to connect that route.</p>
     </>
   );
 }
@@ -517,7 +601,88 @@ function HttpFields({ node, connections, set }: { node: NodeOf<'http'>; connecti
   );
 }
 
-function ConfigFields({ node, tools, models, connections, onChange }: { node: WorkflowNode; tools: ToolOption[]; models: ModelOption[]; connections: ConnectionOption[]; onChange: (n: WorkflowNode) => void }) {
+function SubworkflowFields({ node, workflows, set }: { node: NodeOf<'subworkflow'>; workflows: WorkflowOption[]; set: (c: NodeOf<'subworkflow'>['config']) => void }) {
+  const c = node.config;
+  const selected = workflows.find((w) => w.id === c.workflowId);
+  const forEach = c.items !== undefined;
+  return (
+    <>
+      <Field label="Workflow" hint="The node runs the current version of this workflow as one step.">
+        {(id) => (
+          <select id={id} value={c.workflowId} onChange={(e) => set({ ...c, workflowId: e.target.value })}>
+            <option value="">Select a workflow</option>
+            {c.workflowId && !selected && <option value={c.workflowId}>Unknown workflow</option>}
+            {workflows.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={forEach}
+          onChange={(e) => set(e.target.checked ? { ...c, items: '{{ $input.items }}', input: '{{ $item }}' } : { ...c, items: undefined, input: '{{ $input }}', concurrency: 1 })}
+        />
+        <span>
+          <span>Run one time for each item of a list</span>
+          <span className="hint">Each item gets its own run of the workflow. The runs can be parallel.</span>
+        </span>
+      </label>
+      {forEach && (
+        <>
+          <Field label="List" hint="A template that gives a list, for example {{ $input.items }}. JSON text of a list is also correct.">
+            {(id) => <input id={id} type="text" className="mono-input" value={c.items ?? ''} maxLength={2000} onChange={(e) => set({ ...c, items: e.target.value })} />}
+          </Field>
+          <div className="field-row">
+            <Field label="Maximum number of items" hint="The node fails if the list is longer.">
+              {(id) => <input id={id} type="number" min={1} max={200} value={c.maxItems} onChange={(e) => set({ ...c, maxItems: Number(e.target.value) })} />}
+            </Field>
+            <Field label="Parallel runs" hint="From 1 to 8. With 1, the items run one after the other.">
+              {(id) => <input id={id} type="number" min={1} max={8} value={c.concurrency} onChange={(e) => set({ ...c, concurrency: Number(e.target.value) })} />}
+            </Field>
+          </div>
+        </>
+      )}
+      <Field
+        label="Input"
+        hint={
+          forEach
+            ? 'A template for the input of each run. {{ $item }} is the item and {{ $index }} is its position, from 0. An object goes in as it is. Text goes in as the text field.'
+            : 'A template for the input of the workflow. An object goes in as it is. Text goes in as the text field.'
+        }
+      >
+        {(id) => <textarea id={id} rows={3} className="mono" value={c.input} maxLength={20_000} onChange={(e) => set({ ...c, input: e.target.value })} />}
+      </Field>
+      <KeyValues label="Write to state" keyLabel="State key" valueLabel="Template" value={c.writeState} onChange={(writeState) => set({ ...c, writeState })} />
+      <p className="hint">
+        {forEach
+          ? 'The output has count and results. The results have the same sequence as the list. '
+          : 'The output of the node is the output of the workflow. '}
+        Use {'{{ nodes.' + node.id + '.output }}'} in a later node.
+      </p>
+      <p className="hint">A workflow that has an approval node cannot run as a sub-workflow. Sub-workflows can be 3 levels deep.</p>
+    </>
+  );
+}
+
+function ConfigFields({
+  node,
+  tools,
+  models,
+  connections,
+  workflows,
+  onChange,
+}: {
+  node: WorkflowNode;
+  tools: ToolOption[];
+  models: ModelOption[];
+  connections: ConnectionOption[];
+  workflows: WorkflowOption[];
+  onChange: (n: WorkflowNode) => void;
+}) {
   switch (node.type) {
     case 'trigger':
       return (
@@ -540,6 +705,71 @@ function ConfigFields({ node, tools, models, connections, onChange }: { node: Wo
       return <HttpFields node={node} connections={connections} set={(config) => onChange({ ...node, config })} />;
     case 'router':
       return <RouterFields node={node} set={(config) => onChange({ ...node, config })} />;
+    case 'model_router':
+      return <ModelRouterFields node={node} models={models} set={(config) => onChange({ ...node, config })} />;
+    case 'foreach':
+      return (
+        <>
+          <Field label="List" hint="A template that gives a list, for example {{ $input.items }} or {{ nodes.search.output.results }}. JSON text of a list is also correct.">
+            {(id) => <input id={id} type="text" className="mono-input" value={node.config.items} maxLength={2000} onChange={(e) => onChange({ ...node, config: { ...node.config, items: e.target.value } })} />}
+          </Field>
+          <Field label="Maximum number of items" hint="The node fails if the list is longer.">
+            {(id) => (
+              <input
+                id={id}
+                type="number"
+                min={1}
+                max={200}
+                value={node.config.maxItems}
+                onChange={(e) => onChange({ ...node, config: { ...node.config, maxItems: Number(e.target.value) } })}
+              />
+            )}
+          </Field>
+          <p className="hint">
+            Connect the each output to the first node of the body. Connect the last node of the body back to this node. Connect the done output to the node that runs after the last item.
+          </p>
+          <p className="hint">
+            In the body, use {'{{ nodes.' + node.id + '.output.item }}'} and {'{{ nodes.' + node.id + '.output.index }}'}. After the loop, {'{{ nodes.' + node.id + '.output.results }}'} is the list of the
+            outputs of the last node of the body. The items run one after the other.
+          </p>
+        </>
+      );
+    case 'loop':
+      return (
+        <>
+          <fieldset className="kv">
+            <legend>Stop when</legend>
+            <ConditionList
+              label="Stop condition"
+              match={node.config.match}
+              conditions={node.config.until}
+              valuePlaceholder={'A template, for example {{ nodes.check.output.ok }}'}
+              onChange={(next) => onChange({ ...node, config: { ...node.config, match: next.match, until: next.conditions } })}
+            />
+          </fieldset>
+          <Field label="Maximum number of rounds" hint="The loop stops after this number of rounds, also when the condition is not true.">
+            {(id) => (
+              <input
+                id={id}
+                type="number"
+                min={1}
+                max={50}
+                value={node.config.maxIterations}
+                onChange={(e) => onChange({ ...node, config: { ...node.config, maxIterations: Number(e.target.value) } })}
+              />
+            )}
+          </Field>
+          <p className="hint">
+            Connect the each output to the first node of the body. Connect the last node of the body back to this node. Connect the done output to the node that runs after the loop.
+          </p>
+          <p className="hint">
+            The node tests the condition after each round. The condition can use the outputs of the body. In the body, {'{{ nodes.' + node.id + '.output.index }}'} is the number of the round, from 0.
+            After the loop, the output has rounds, results and stopped.
+          </p>
+        </>
+      );
+    case 'subworkflow':
+      return <SubworkflowFields node={node} workflows={workflows} set={(config) => onChange({ ...node, config })} />;
     case 'approval':
       return (
         <>
@@ -587,7 +817,7 @@ function ConfigFields({ node, tools, models, connections, onChange }: { node: Wo
   }
 }
 
-export function NodeSettings({ node, tools, models, connections, canEdit, onChange, onDelete }: Props) {
+export function NodeSettings({ node, tools, models, connections, workflows, canEdit, onChange, onDelete }: Props) {
   return (
     <form className="node-settings" onSubmit={(e) => e.preventDefault()} aria-label={`${node.name} settings`}>
       <div className="node-settings-head">
@@ -601,7 +831,7 @@ export function NodeSettings({ node, tools, models, connections, canEdit, onChan
             {(id) => <input id={id} type="text" value={node.name} maxLength={80} onChange={(e) => onChange({ ...node, name: e.target.value })} />}
           </Field>
         )}
-        <ConfigFields node={node} tools={tools} models={models} connections={connections} onChange={onChange} />
+        <ConfigFields node={node} tools={tools} models={models} connections={connections} workflows={workflows} onChange={onChange} />
         <div>
           <button type="button" className="btn btn-sm btn-danger" onClick={onDelete}>
             Delete node

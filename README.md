@@ -23,7 +23,7 @@ A team can also use real models with its own key. The browser-facing API seals e
 
 ## Functions
 
-- **Workflow canvas** with trigger, schedule, agent, tool, router, approval, output and sticky-note nodes. The API validates the graph as a DAG before each run.
+- **Workflow canvas** with trigger, schedule, agent, tool, HTTP request, router, model router, for-each, loop, sub-workflow, approval, output and sticky-note nodes. The API validates the graph before each run.
 - **Live runs** over server-sent events: node states, streamed tokens, tool calls, retries and a timeline for each node.
 - **Scheduled workflows.** A schedule node starts a run from a cron expression in a time zone.
 - **Human approval.** A run stops at an approval node and saves a snapshot. It continues when a person with the Approver role makes a decision.
@@ -37,6 +37,7 @@ A team can also use real models with its own key. The browser-facing API seals e
 - **Fault injection and seeds** that you can repeat.
 - **Real models with your own key.** Eleven provider entries, a model picker on the agent node and fallback models. See [Model providers](#model-providers).
 - **Connectors.** A connection holds a sealed secret for one API host. An HTTP request node calls an API. A custom tool lets an agent call your API. An MCP server gives its tools to agents and tool nodes. See the **Connectors** page.
+- **Routing and control flow.** A router tests conditions with text, number, empty-value and regular expression operators. A model router lets a model select the route. A for-each node and a loop node repeat a group of nodes. An error branch continues the run after a node fails. A sub-workflow node runs a different workflow as one step, also one time for each item of a list with a limit on parallel runs. See [Routing and control flow](docs/architecture.md#routing-and-control-flow).
 - **Agent control.** An agent node has a temperature, an output token limit, a tool turn limit, a JSON Schema for its output and a list of fallback models.
 - **Privacy policy and terms of service** pages at `/privacy` and `/terms`. The sign-in page and the demo page link to them.
 - **A responsive layout** that you can use on a phone.
@@ -51,7 +52,7 @@ Switchyard has three parts:
 | Worker | Rust service | Polls the queue, runs the engine, calls the model providers and starts the scheduled runs. Only the worker has the private key. |
 | Database | Postgres | Holds the workspaces, the workflows, the runs, the job queue and the schedules. Row-level security isolates each workspace. |
 
-The engine, the worker and the key vault that run in production are Rust crates. The TypeScript engine in `backend/engine/` is the reference. Test vectors compare the two engines.
+The engine, the worker and the key vault that run in production are Rust crates. The TypeScript engine in `backend/engine/` is the reference for the first node types. Test vectors compare the two engines for those node types. The control-flow nodes run only in the Rust engine.
 
 For the full description, see [docs/architecture.md](docs/architecture.md).
 
@@ -226,7 +227,7 @@ DATABASE_URL=... cargo test --manifest-path backend/worker-rs/Cargo.toml -- --te
 
 ### Browser tests
 
-The browser tests in `e2e/` use Playwright. They open the demo, run the triage workflow through a rejection and an approval, and save a new version of a workflow. They use the local Postgres, the worker and the web app.
+The browser tests in `e2e/` use Playwright. They open the demo, run the triage workflow through a rejection and an approval, run a for-each workflow, add a sub-workflow node and save a new version of a workflow. They use the local Postgres, the worker and the web app.
 
 ```bash
 npx playwright install chromium

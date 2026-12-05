@@ -22,6 +22,7 @@ import {
   edgeFromConnection,
   graphProblems,
   isEntry,
+  isRouted,
   kindLabel,
   nextNodeId,
   remapRouterEdges,
@@ -32,6 +33,7 @@ import {
   type EditorEdge,
   type EditorNode,
   type ConnectionOption,
+  type WorkflowOption,
   type ModelOption,
   type ToolOption,
 } from '@/lib/graph-edit';
@@ -53,12 +55,13 @@ type Props = {
   tools: ToolOption[];
   models: ModelOption[];
   connections: ConnectionOption[];
+  workflows: WorkflowOption[];
   external: boolean;
 };
 
 type Engine = 'checking' | 'ready' | 'waking' | 'offline';
 
-const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'approval', 'output', 'note'];
+const addable: NodeType[] = ['trigger', 'schedule', 'agent', 'tool', 'http', 'router', 'model_router', 'foreach', 'loop', 'subworkflow', 'approval', 'output', 'note'];
 const deleteKeys = ['Backspace', 'Delete'];
 
 function freeSpot(nodes: EditorNode[], start: { x: number; y: number }) {
@@ -81,7 +84,7 @@ export function Builder(props: Props) {
   );
 }
 
-function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, external }: Props) {
+function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput, latestRunId, canEdit, canApprove, tools, models, connections, workflows, external }: Props) {
   const router = useRouter();
   const flow = useReactFlow<EditorNode, EditorEdge>();
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -143,27 +146,31 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
     [layout, view.nodes],
   );
 
+  const kinds = useMemo(() => new Map(layout.map((n) => [n.id, n.data.node.type])), [layout]);
+
   const edges = useMemo<EditorEdge[]>(
     () =>
       links.map((e) => {
         const src = view.nodes[e.source]?.status;
         const tgt = view.nodes[e.target]?.status;
-        const skipped = src === 'skipped' || tgt === 'skipped';
-        const flowing = src === 'done' && tgt === 'running';
-        const done = src === 'done' && (tgt === 'done' || tgt === 'waiting' || tgt === 'failed');
+        const onError = e.data?.when === 'error';
+        const from = onError ? 'failed' : 'done';
+        const skipped = src === 'skipped' || tgt === 'skipped' || (onError && src === 'done');
+        const flowing = src === from && tgt === 'running';
+        const done = src === from && (tgt === 'done' || tgt === 'waiting' || tgt === 'failed');
         const loop = e.data?.loop === true;
         const base = skipped ? 'var(--line-muted)' : flowing ? 'var(--accent)' : done ? 'var(--ok)' : 'var(--line-muted)';
         const stroke = loop && !skipped && !flowing && !done ? 'var(--warn)' : base;
         return {
           ...e,
-          label: loop ? 'revise' : (e.data?.route ?? e.data?.when),
+          label: loop ? (kinds.get(e.source) === 'approval' ? 'revise' : 'next') : onError ? 'on error' : (e.data?.route ?? e.data?.when),
           className: flowing ? 'flowing' : undefined,
           style: { stroke, strokeDasharray: skipped ? '2 5' : loop ? '4 4' : undefined },
           labelStyle: { fill: loop ? 'var(--warn)' : done ? 'var(--ok)' : 'var(--muted)', fontSize: 11 },
           labelBgStyle: { fill: 'var(--bg-sunk)' },
         };
       }),
-    [links, view.nodes],
+    [links, view.nodes, kinds],
   );
 
   const onNodesChange = useCallback((changes: NodeChangeset<EditorNode>) => setLayout((cur) => changes.applyTo(cur)), []);
@@ -204,7 +211,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
   function updateNode(next: WorkflowNode) {
     const before = layout.find((n) => n.id === next.id)?.data.node;
     setLayout((cur) => cur.map((n) => (n.id === next.id ? ({ ...n, data: { ...n.data, node: { ...next, position: n.position } } } as EditorNode) : n)));
-    if (before?.type === 'router' && next.type === 'router') setLinks((cur) => remapRouterEdges(cur, before, next));
+    if (before && isRouted(before) && isRouted(next)) setLinks((cur) => remapRouterEdges(cur, before, next));
   }
 
   function discard() {
@@ -278,6 +285,7 @@ function BuilderInner({ workflowId, graph, version: initialVersion, sampleInput,
       tools={tools}
       models={models}
       connections={connections}
+      workflows={workflows}
       canEdit={canEdit}
       onChange={updateNode}
       onDelete={() => void flow.deleteElements({ nodes: [{ id: selectedNode.id }] })}

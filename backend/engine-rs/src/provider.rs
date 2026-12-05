@@ -98,7 +98,7 @@ fn is_ws(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{0b}' | '\u{0c}')
 }
 
-fn approx_tokens(s: &str) -> i64 {
+pub(crate) fn approx_tokens(s: &str) -> i64 {
     let n = s.chars().count() as i64;
     ((n + 3) / 4).max(1)
 }

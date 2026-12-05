@@ -29,9 +29,20 @@ function subtitle(node: WorkflowNode, view?: NodeView): { text: string; tone?: s
       return { text: `${kind}, not on this path` };
     case 'done':
       if (failedAttempts > 0) return { text: `${kind}, ${failedAttempts} ${failedAttempts === 1 ? 'retry' : 'retries'}`, tone: 'var(--warn)' };
-      if (node.type === 'router') return { text: `Router, chose ${(view.output as { route?: string })?.route ?? '?'}` };
+      if (node.type === 'router' || node.type === 'model_router') return { text: `${kind}, chose ${(view.output as { route?: string })?.route ?? '?'}` };
+      if (node.type === 'foreach') {
+        const out = view.output as { count?: number; index?: number } | undefined;
+        if (typeof out?.index === 'number') return { text: `${kind}, item ${out.index + 1} of ${out.count ?? '?'}`, tone: 'var(--accent)' };
+        return { text: `${kind}, ${out?.count ?? 0} ${out?.count === 1 ? 'item' : 'items'}` };
+      }
+      if (node.type === 'loop') {
+        const out = view.output as { rounds?: number; index?: number } | undefined;
+        if (typeof out?.index === 'number') return { text: `${kind}, round ${out.index + 1}`, tone: 'var(--accent)' };
+        return { text: `${kind}, ${out?.rounds ?? 0} ${out?.rounds === 1 ? 'round' : 'rounds'}` };
+      }
       return { text: kind };
     default:
+      if (node.type === 'subworkflow') return { text: node.config.items === undefined ? kind : `${kind}, for each item` };
       if (node.type === 'tool') return { text: node.config.tool ? `Tool, ${node.config.tool}` : 'Tool, none chosen' };
       if (node.type === 'http') return { text: `${node.config.method} ${hostOf(node.config.url)}` };
       if (node.type === 'trigger') return { text: `Trigger, ${node.config.kind}` };

@@ -69,12 +69,91 @@ export const httpNode = z.object({
   }),
 });
 
+export const conditionOps = [
+  'equals',
+  'not_equals',
+  'contains',
+  'not_contains',
+  'starts_with',
+  'ends_with',
+  'matches',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'is_empty',
+  'is_not_empty',
+] as const;
+export type ConditionOp = (typeof conditionOps)[number];
+
+export const condition = z.object({
+  value: z.string().max(2000).optional(),
+  op: z.enum(conditionOps),
+  compare: z.string().max(2000).optional(),
+  ignoreCase: z.boolean().optional(),
+});
+export type Condition = z.infer<typeof condition>;
+
 export const routerNode = z.object({
   type: z.literal('router'),
   config: z.object({
     value: z.string(),
-    routes: z.array(z.object({ route: z.string(), equals: z.string() })).min(1),
+    routes: z
+      .array(
+        z.object({
+          route: z.string(),
+          equals: z.string(),
+          match: z.enum(['all', 'any']).optional(),
+          conditions: z.array(condition).max(10).optional(),
+        }),
+      )
+      .min(1),
     defaultRoute: z.string(),
+  }),
+});
+
+export const modelRouterNode = z.object({
+  type: z.literal('model_router'),
+  config: retryPolicy.extend({
+    model: z.string().default('simulated'),
+    modelName: z.string().trim().max(200).optional(),
+    instructions: z.string().max(10_000).default(''),
+    input: z.string().max(20_000).default('{{ $input.text }}'),
+    routes: z
+      .array(z.object({ route: z.string().trim().min(1, 'A route needs a name.').max(60), description: z.string().max(500).default('') }))
+      .min(1)
+      .max(20),
+    defaultRoute: z.string().trim().min(1, 'The model router needs a default route.').max(60),
+    writeState: stateWrites,
+  }),
+});
+
+export const foreachNode = z.object({
+  type: z.literal('foreach'),
+  config: z.object({
+    items: z.string().trim().min(1, 'A for-each node needs a list.').max(2000).default('{{ $input.items }}'),
+    maxItems: z.number().int().min(1).max(200).default(50),
+  }),
+});
+
+export const loopNode = z.object({
+  type: z.literal('loop'),
+  config: z.object({
+    match: z.enum(['all', 'any']).default('all'),
+    until: z.array(condition).min(1, 'A loop node needs a condition.').max(10),
+    maxIterations: z.number().int().min(1).max(50).default(5),
+  }),
+});
+
+export const subworkflowNode = z.object({
+  type: z.literal('subworkflow'),
+  config: z.object({
+    workflowId: z.string().trim().min(1, 'Select a workflow.').max(80),
+    input: z.string().max(20_000).default('{{ $input }}'),
+    items: z.string().trim().max(2000).optional(),
+    maxItems: z.number().int().min(1).max(200).default(50),
+    concurrency: z.number().int().min(1).max(8).default(1),
+    writeState: stateWrites,
   }),
 });
 
@@ -106,6 +185,10 @@ const nodeBody = z.discriminatedUnion('type', [
   toolNode,
   httpNode,
   routerNode,
+  modelRouterNode,
+  foreachNode,
+  loopNode,
+  subworkflowNode,
   approvalNode,
   outputNode,
   noteNode,
@@ -125,7 +208,7 @@ export const workflowEdge = z.object({
   source: z.string(),
   target: z.string(),
   route: z.string().optional(),
-  when: z.enum(['approved', 'rejected']).optional(),
+  when: z.enum(['approved', 'rejected', 'error']).optional(),
   loop: z.boolean().optional(),
 });
 

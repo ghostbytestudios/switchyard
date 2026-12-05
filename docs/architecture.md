@@ -49,7 +49,7 @@ A `schedule` node is an entry node, as a `trigger` node is. It has a cron expres
 
 - **Graph.** `validateGraph` checks the node ids and the edge ends. It checks that there is exactly one entry node, a `trigger` or a `schedule`, and that no edge goes into it. The forward edges must have no cycle. A node runs when all its inputs are done, so independent branches run in parallel.
 - **Loops (reject and revise).** A loop edge starts at an approval node, on the rejected branch, and points back to an earlier node. The forward graph stays acyclic, because the loop edge is not a forward edge. When the approval is rejected and the revision count is below the approval's `maxRevisions`, the engine resets the nodes between the loop target and the approval, re-runs them, and the approval waits for a fresh decision. Each revision keeps its own approval decision, through an `iteration` on the approvals table. Past the cap, the run follows the normal rejected edge. The step budget still bounds the run. On the canvas, a drag from the approval's rejected output back to an earlier node makes a loop edge.
-- **Routers.** A router gets a value from a template. It follows the edge with the `route` that matches the value. The engine marks the nodes on the other routes as `skipped`.
+- **Routers.** A router gets a value from a template. It follows the edge with the `route` that matches the value. The engine marks the nodes on the other routes as `skipped`. For conditions, model routers, loops, error branches and sub-workflows, see [Routing and control flow](#routing-and-control-flow).
 - **Reliability.** Each node has retries with exponential backoff and jitter, and a timeout through `AbortSignal`. Each run has a step budget and a token budget.
 - **Templates.** `{{ $input.text }}`, `{{ nodes.<id>.output }}`, `{{ $state.<key> }}`, `{{ $vars.<key> }}`.
 - **Simulated provider.** Each node has a seeded PRNG (mulberry32). The seed comes from the run seed and the node id. Personas (triage, researcher, writer, reviewer) give the text and the tool calls. The chaos settings add failures, incorrect output and latency.
@@ -139,6 +139,61 @@ An agent node has these optional settings. A graph without them runs as before.
 The schema check supports `type`, `enum`, `required`, `properties`, `additionalProperties: false`, `items`, `minimum` and `maximum`. The engine ignores other keywords. The OpenAI adapter also sends the schema as a `response_format`. If a compatible server refuses `response_format` or `stream_options`, the adapter sends the request again without that field.
 
 The adapters send a tool name with only letters, digits, `_` and `-`, because OpenAI and Anthropic refuse a dot. The adapter maps the tool call back to the real name.
+
+## Routing and control flow
+
+Only the Rust engine runs the functions in this section. The TypeScript engine refuses a graph that uses one of them, and the web tier does not run graphs. The tests are in `backend/engine-rs/tests/control_flow.rs`.
+
+### Conditions
+
+A route of a router can have a list of conditions in place of one exact value. The route applies when all conditions are true, or when one condition is true (`match: "any"`). The first route that applies wins. If no route applies, the run follows the default route.
+
+| Operator | Test |
+| --- | --- |
+| `equals`, `not_equals` | The text is the same, or is not the same. |
+| `contains`, `not_contains` | The text has the other text in it, or does not. For a list, the test is that one item is equal to the other text. |
+| `starts_with`, `ends_with` | The text starts or ends with the other text. |
+| `matches` | The text matches a regular expression. |
+| `gt`, `gte`, `lt`, `lte` | Number comparison. The condition is false when a side is not a number. |
+| `is_empty`, `is_not_empty` | The value is null, blank text, an empty list or an empty object, or is not. |
+
+`ignoreCase` makes a text test ignore the letter case. A condition without a `value` tests the value of the router. The regular expressions use the Rust `regex` crate. They run in linear time, so a pattern from a user cannot stall the worker. They do not support look-around and back-references. A pattern that is not valid fails the node.
+
+### Model router
+
+A `model_router` node sends its input and the list of routes, each with a description, to a model. The model answers with one route. An answer that is not a route selects the default route, and the output then has `fallback: true`. The node has retries, and it uses a workspace model key or the simulated model. The simulated model selects the route whose name and description share the most words with the input.
+
+### Error branch
+
+An agent, a tool, an HTTP request, a model router and a sub-workflow node have an error output. An edge from that output has `when: "error"`. When the node fails after its retries, the run follows the error edges, and the output of the node is `{ "error": "..." }`. The `node.failed` event then has `handled: true`. Without an error edge, a failed node fails the run. A run that is over its token budget fails also when the node has an error edge.
+
+### For-each and loop
+
+A `foreach` node and a `loop` node repeat a group of nodes, the body. These are the rules:
+
+- The node has an `each` output and a `done` output. The body is all nodes that you can reach from the `each` output.
+- Exactly one loop edge (`loop: true`) goes from the last node of the body back to the node. The output of that last node is the result of the round.
+- An edge into the body must start at the node or in the body. An approval node cannot be in the body.
+
+A `foreach` node gets a list from a template. JSON text of a list is also correct. The node fails if the list is longer than `maxItems` (a maximum of 200). In the body, `{{ nodes.<id>.output.item }}` is the item and `{{ nodes.<id>.output.index }}` is its position. After the last item, the output is `{ count, results }`. The items run one after the other.
+
+A `loop` node tests its conditions after each round. It stops when the conditions are true or after `maxIterations` rounds (a maximum of 50). After the loop, the output is `{ rounds, results, stopped }`, and `stopped` is `condition` or `limit`.
+
+The forward graph stays acyclic, because a loop edge is not a forward edge. After each round the engine resets the nodes of the body. The run snapshot keeps the position of each loop, so a run that waits for an approval after a loop resumes correctly. Each round adds the steps of the body to the step budget. The token budget does not change.
+
+### Sub-workflow
+
+A `subworkflow` node runs the current version of a different workflow of the same workspace. The `input` template gives the input of that workflow. An object goes in as it is, and text goes in as `{ "text": "..." }`. The output of the node is the output of the workflow.
+
+With an `items` template, the node runs the workflow one time for each item of the list. `{{ $item }}` and `{{ $index }}` are available in the `input` template. `concurrency` (from 1 to 8) is the number of runs that the engine does at the same time, each on its own thread. The output is `{ count, results }`, and the results keep the sequence of the list.
+
+These are the limits:
+
+- A sub-workflow cannot wait for an approval. The node fails if the workflow stops at an approval node.
+- Sub-workflows can be 3 levels deep. One run loads a maximum of 20 workflows.
+- The tokens of a sub-workflow count for the token budget of the parent run. Each sub-workflow run has its own step budget.
+- The worker loads the graphs in the tenant transaction, so a node cannot run a workflow of a different workspace. The save check refuses a workflow that does not exist and a node that runs its own workflow.
+- The run trace shows one `subworkflow.node` event for each node of the sub-workflow that completes or fails. It does not show the tokens of those nodes as a stream.
 
 ## Events
 

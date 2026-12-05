@@ -133,3 +133,105 @@ describe('graph editor model', () => {
     expect(nextNodeId('tool', nodes)).toBe('tool_1');
   });
 });
+
+describe('error branch', () => {
+  const nodes = toFlowNodes({
+    state: {},
+    nodes: [defaultNode('trigger', 'start', at, tools), defaultNode('tool', 'call', at, tools), defaultNode('output', 'fine', at, tools), defaultNode('output', 'rescue', at, tools)],
+    edges: [],
+  });
+
+  it('gives an error output to a node that can fail', () => {
+    expect(sourceHandles(defaultNode('tool', 'call', at, tools)).map((h) => h.id)).toEqual([null, 'error']);
+    expect(sourceHandles(defaultNode('trigger', 'start', at, tools)).map((h) => h.id)).toEqual([null]);
+  });
+
+  it('makes an error edge from the error output and keeps it through a save', () => {
+    const edge = edgeFromConnection({ source: 'call', target: 'rescue', sourceHandle: 'error', targetHandle: null }, nodes, []);
+    expect(edge?.data).toEqual({ when: 'error' });
+    const saved = toGraph(nodes, [edge!], {});
+    expect(saved.edges[0]).toMatchObject({ source: 'call', target: 'rescue', when: 'error' });
+    expect(toFlowEdges(saved)[0]?.sourceHandle).toBe('error');
+  });
+
+  it('reports an error edge from a node that cannot fail', () => {
+    const graph = toGraph(nodes, [], {});
+    graph.edges = [
+      { id: 'e1', source: 'start', target: 'call' },
+      { id: 'e2', source: 'start', target: 'rescue', when: 'error' },
+    ];
+    expect(graphProblems(graph)).toEqual(['Edge e2 is an error branch, but its source node has no error output.']);
+  });
+});
+
+describe('for-each node', () => {
+  const nodes = toFlowNodes({
+    state: {},
+    nodes: [
+      defaultNode('trigger', 'start', at, tools),
+      defaultNode('foreach', 'each', at, tools),
+      defaultNode('agent', 'work', at, tools),
+      defaultNode('router', 'pick', at, tools),
+      defaultNode('output', 'end', at, tools),
+    ],
+    edges: [],
+  });
+  const connect = (source: string, target: string, sourceHandle: string | null, edges: ReturnType<typeof toFlowEdges>) =>
+    edgeFromConnection({ source, target, sourceHandle, targetHandle: null }, nodes, edges);
+
+  it('has an each output and a done output', () => {
+    expect(sourceHandles(defaultNode('foreach', 'each', at, tools)).map((h) => h.id)).toEqual(['route:each', 'route:done']);
+  });
+
+  it('makes a loop edge from the last body node back to the node', () => {
+    const first = connect('each', 'work', 'route:each', [])!;
+    expect(first.data).toEqual({ route: 'each' });
+    const back = connect('work', 'each', null, [first])!;
+    expect(back.data).toEqual({ loop: true });
+    const done = connect('each', 'end', 'route:done', [first, back])!;
+    const graph = toGraph(nodes, [{ id: 'e0', source: 'start', target: 'each', data: {} }, first, back, done], {});
+    expect(graphProblems({ ...graph, nodes: graph.nodes.filter((n) => n.id !== 'pick') })).toEqual([]);
+    expect(toFlowEdges(graph).find((e) => e.id === back.id)?.sourceHandle).toBeNull();
+  });
+
+  it('refuses a loop edge from an output that is not the main output', () => {
+    const first = connect('each', 'pick', 'route:each', [])!;
+    expect(connectionProblem({ source: 'pick', target: 'each', sourceHandle: 'route:billing' }, nodes, [first])).toBe(
+      'Connect the loop edge from the main output of the last node in the body.',
+    );
+  });
+
+  it('reports a body that has no loop edge', () => {
+    const graph = toGraph(
+      nodes.filter((n) => n.id !== 'pick'),
+      [
+        { id: 'e0', source: 'start', target: 'each', data: {} },
+        { id: 'e1', source: 'each', target: 'work', data: { route: 'each' } },
+      ],
+      {},
+    );
+    expect(graphProblems(graph)).toEqual(['"For each item" needs one loop edge from the last node of its body back to "For each item".']);
+  });
+});
+
+describe('sub-workflow nodes', () => {
+  const call = defaultNode('subworkflow', 'sub', at, tools) as NodeOf<'subworkflow'>;
+  const nodes = toFlowNodes({ state: {}, nodes: [defaultNode('trigger', 'start', at, tools), call, defaultNode('output', 'done', at, tools)], edges: [] });
+  const links = [
+    { id: 'e0', source: 'start', target: 'sub', data: {} },
+    { id: 'e1', source: 'sub', target: 'done', data: {} },
+  ];
+
+  it('has a main output and an error output', () => {
+    expect(sourceHandles(call).map((h) => h.id)).toEqual([null, 'error']);
+  });
+
+  it('reports a node that has no workflow', () => {
+    expect(graphProblems(toGraph(nodes, links, {}))).toEqual(['Run a workflow (config.workflowId): Select a workflow.']);
+  });
+
+  it('accepts a node that has a workflow', () => {
+    const ready = toFlowNodes({ state: {}, nodes: [defaultNode('trigger', 'start', at, tools), { ...call, config: { ...call.config, workflowId: 'wf-1' } }, defaultNode('output', 'done', at, tools)], edges: [] });
+    expect(graphProblems(toGraph(ready, links, {}))).toEqual([]);
+  });
+});

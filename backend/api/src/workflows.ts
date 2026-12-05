@@ -237,6 +237,16 @@ async function checkExternal(t: TenantTx, ctx: Ctx, graph: WorkflowGraph) {
   }
 }
 
+async function checkSubworkflows(t: TenantTx, workflowId: string, graph: WorkflowGraph) {
+  const calls = graph.nodes.filter((n) => n.type === 'subworkflow');
+  if (calls.length === 0) return;
+  const known = new Set((await t.select({ id: schema.workflows.id }).from(schema.workflows)).map((w) => w.id));
+  for (const node of calls) {
+    if (node.config.workflowId === workflowId) throw new ApiError(400, `The node "${node.name}" cannot run its own workflow.`);
+    if (!known.has(node.config.workflowId)) throw new ApiError(400, `The node "${node.name}" uses a workflow that does not exist.`);
+  }
+}
+
 export async function saveVersion(ctx: Ctx, workflowId: string, graphInput: unknown) {
   requireRole(ctx, 'edit');
   const graph = parseGraph(graphInput);
@@ -245,6 +255,7 @@ export async function saveVersion(ctx: Ctx, workflowId: string, graphInput: unkn
     const [wf] = await t.select().from(schema.workflows).where(eq(schema.workflows.id, workflowId)).for('update');
     if (!wf) throw new ApiError(404, 'Workflow not found.');
     await checkExternal(t, ctx, graph);
+    await checkSubworkflows(t, workflowId, graph);
     const version = wf.currentVersion + 1;
     const [row] = await t
       .insert(schema.workflowVersions)
