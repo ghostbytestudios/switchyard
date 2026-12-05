@@ -176,11 +176,16 @@ suite('backend against Postgres', () => {
     });
 
     it('starts a run from a webhook with a workspace API key', async () => {
-      const { key } = await createApiKey(acme, 'test hook');
-      const run = await triggerWithApiKey(db, key, triageId, { input: { text: 'Login is broken' } });
+      const email = `hook-${Date.now()}@example.com`;
+      await provisionUser(db, { email, name: 'Hook Person' });
+      const own = ctxFor(db, await sessionFor(db, email));
+      const wf = await createFromTemplate(own, 'support-ticket-triage');
+      const { key } = await createApiKey(own, 'test hook');
+      const run = await triggerWithApiKey(db, key, wf.id, { input: { text: 'Login is broken' } });
       expect(run.id).toBeTruthy();
-      expect(await jobsFor(acme, run.id)).toHaveLength(1);
-      await expect(triggerWithApiKey(db, 'sy_wrong', triageId, { input: { text: 'x' } })).rejects.toMatchObject({ status: 401 });
+      expect(await jobsFor(own, run.id)).toHaveLength(1);
+      await expect(triggerWithApiKey(db, key, triageId, { input: { text: 'x' } })).rejects.toMatchObject({ status: 404 });
+      await expect(triggerWithApiKey(db, 'sy_wrong', wf.id, { input: { text: 'x' } })).rejects.toMatchObject({ status: 401 });
     });
   });
 
