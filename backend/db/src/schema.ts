@@ -19,6 +19,7 @@ export const tenants = pgTable('tenants', {
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
   externalAccess: boolean('external_access').notNull().default(true),
+  demo: boolean('demo').notNull().default(false),
   createdAt: created(),
 });
 

@@ -347,7 +347,7 @@ export function openApiDocument(serverUrl: string): Json {
               default: {},
             },
             wait: { type: 'number', minimum: 0, maximum: WAIT_HARD_MAX_SECONDS, description: 'The number of seconds to wait for the run to stop.' },
-            seed: { type: 'integer', description: 'The seed of the simulated model. The same seed gives the same simulated run.' },
+            seed: { type: 'integer', description: 'The seed of the simulated model. The same seed gives the same simulated run. Only the demo workspace has the simulated model.' },
           },
         },
         Decision: {

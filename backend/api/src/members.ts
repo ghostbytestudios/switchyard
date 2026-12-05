@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { schema, type Role, type TenantTx } from '@switchyard/db';
 import { normalizeEmail } from './auth';
 import { ApiError, audit, requireRole, tx, type Ctx } from './context';
+import { isDemoWorkspace } from './demo';
 
 export const roles: Role[] = ['owner', 'editor', 'approver', 'viewer'];
 
@@ -34,6 +35,7 @@ export async function addMember(ctx: Ctx, email: string, role: string) {
   const [user] = await ctx.db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, clean));
   if (!user) throw new ApiError(404, 'No account has that email. The person must sign in once first.');
   return tx(ctx, async (t) => {
+    if (await isDemoWorkspace(t, ctx)) throw new ApiError(403, 'The demo workspace does not accept new members.');
     const [already] = await t
       .select({ userId: schema.memberships.userId })
       .from(schema.memberships)

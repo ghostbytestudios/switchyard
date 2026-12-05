@@ -14,6 +14,10 @@ test('a person makes a local account, signs out and signs in again', async ({ pa
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page).toHaveURL(/\/workflows$/);
   await expect(page.getByRole('heading', { name: /Edith Example's workspace/ })).toBeVisible();
+  await expect(page.getByText('No workflows yet.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Start from a template' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Use template' })).toHaveCount(0);
+  await expect(page.getByText('You are in the shared demo workspace.')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/login$/);

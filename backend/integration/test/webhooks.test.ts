@@ -2,7 +2,6 @@ import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import {
-  createFromTemplate,
   createWebhook,
   ctxFor,
   deleteWebhook,
@@ -15,6 +14,7 @@ import {
   verifyWebhookSignature,
   type Ctx,
 } from '@switchyard/api';
+import { workflowGraph } from '@switchyard/shared';
 import { createDb, schema, withTenant } from '@switchyard/db';
 
 process.env.AUTH_SECRET ||= 'switchyard-test-only-auth-secret-value';
@@ -90,6 +90,15 @@ suite('signed webhooks against Postgres', () => {
   let demo: Ctx;
   let workflowId: string;
 
+  const echoGraph = workflowGraph.parse({
+    state: {},
+    nodes: [
+      { type: 'trigger', id: 'start', name: 'Start', position: { x: 0, y: 0 }, config: { kind: 'webhook' } },
+      { type: 'output', id: 'done', name: 'Done', position: { x: 0, y: 120 }, config: { template: 'Echo: {{ $input.text }}' } },
+    ],
+    edges: [{ id: 'e1', source: 'start', target: 'done' }],
+  });
+
   const signed = (data: Buffer) => new Headers({ 'X-Hub-Signature-256': `sha256=${hex(SECRET, data)}`, 'X-GitHub-Event': 'issues', 'Content-Type': 'application/json', Cookie: 'a=b', 'X-Forwarded-For': '10.0.0.1' });
 
   beforeAll(async () => {
@@ -99,7 +108,11 @@ suite('signed webhooks against Postgres', () => {
     owner = ctxFor(db, await sessionFor(db, `hooks-${stamp}@example.com`));
     other = ctxFor(db, await sessionFor(db, `hooks-other-${stamp}@example.com`));
     demo = ctxFor(db, await sessionFor(db, 'demo@switchyard.dev', 'acme'));
-    workflowId = (await createFromTemplate(owner, 'support-ticket-triage')).id;
+    workflowId = await withTenant(db, owner.tenantId, async (t) => {
+      const [wf] = await t.insert(schema.workflows).values({ tenantId: owner.tenantId, name: 'Issue echo', sampleInput: { text: '' } }).returning();
+      await t.insert(schema.workflowVersions).values({ tenantId: owner.tenantId, workflowId: wf!.id, version: 1, graph: echoGraph });
+      return wf!.id;
+    });
   });
 
   afterAll(async () => {
@@ -110,7 +123,7 @@ suite('signed webhooks against Postgres', () => {
     const made = await createWebhook(owner, { name: 'GitHub issues', workflowId, scheme: 'hmac-sha256', secret: SECRET });
     expect(made.secret).toBeUndefined();
     const listed = await listWebhooks(owner);
-    expect(listed).toEqual([expect.objectContaining({ id: made.id, name: 'GitHub issues', scheme: 'hmac-sha256', header: 'X-Hub-Signature-256', workflowName: 'Support ticket triage', lastUsedAt: null })]);
+    expect(listed).toEqual([expect.objectContaining({ id: made.id, name: 'GitHub issues', scheme: 'hmac-sha256', header: 'X-Hub-Signature-256', workflowName: 'Issue echo', lastUsedAt: null })]);
     expect(JSON.stringify(listed)).not.toContain(SECRET);
     const [row] = await withTenant(db, owner.tenantId, (t) => t.select().from(schema.webhooks).where(eq(schema.webhooks.id, made.id)));
     expect(row!.secret).not.toContain(SECRET);

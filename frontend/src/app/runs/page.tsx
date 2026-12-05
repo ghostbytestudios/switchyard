@@ -11,6 +11,7 @@ export default async function RunsPage() {
   const session = await tryGetSession();
   if (!session) redirect('/login');
   const runs = await listAllRuns(await getCtx(session));
+  const demo = session.active.demo;
   const fmt = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' });
   const money = new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', minimumFractionDigits: 4 });
 
@@ -22,7 +23,7 @@ export default async function RunsPage() {
             <h1 id="runs-h" className="grow" style={{ fontSize: 20 }}>Runs in {session.active.name}</h1>
           </div>
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-            Tokens and cost are simulated estimates.
+            {demo ? 'Tokens and cost are simulated estimates.' : 'The cost is an estimate.'}
           </p>
           {runs.length === 0 ? (
             <p className="muted">No runs yet. Open a workflow and start one.</p>
@@ -38,8 +39,8 @@ export default async function RunsPage() {
                       <div className="mono muted">{r.id}</div>
                     </div>
                     <span className="badge" data-status={r.status}>{r.status}</span>
-                    <span className="num" title="Simulated tokens">{r.tokens.toLocaleString('en')} tok</span>
-                    <span className="num" title="Simulated cost">{money.format(Number(r.costUsd))}</span>
+                    <span className="num" title={demo ? 'Simulated tokens' : 'Tokens'}>{r.tokens.toLocaleString('en')} tok</span>
+                    <span className="num" title={demo ? 'Simulated cost' : 'Estimated cost'}>{money.format(Number(r.costUsd))}</span>
                     <span className="muted" style={{ fontSize: 12 }}>{fmt.format(r.createdAt)}</span>
                   </div>
                 </li>
