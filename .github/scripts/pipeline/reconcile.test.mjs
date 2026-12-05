@@ -45,7 +45,11 @@ function fakeApi({ pulls, runs = {}, gates = {}, files = {}, behind = {}, commen
       const found = pulls.find((item) => item.number === number);
       return moved.has(number) ? { ...found, head: { ...found.head, sha: `${found.head.sha}-new` } } : found;
     },
-    latestCiRun: async (sha) => runs[sha] ?? null,
+    ciRuns: async (sha) => [runs[sha] ?? []].flat(),
+    deleteRun: async (runId) => {
+      record("deleteRun", runId);
+      return true;
+    },
     runJobs: async (runId) => {
       if (gates[runId]) return [gates[runId]];
       if (runId === staleRun.id) return staleJobs;
@@ -570,4 +574,39 @@ test("updates a stale pull request that changes protected paths together with th
   });
   const summary = await run(api);
   assert.deepEqual(summary.updated, [1, 2]);
+});
+
+const unapproved = {
+  id: 8,
+  run_number: 31,
+  event: "pull_request",
+  status: "completed",
+  conclusion: "action_required",
+  actor: bot,
+  run_started_at: "2026-01-01T00:00:10Z",
+};
+
+test("removes a CI run that waits for an approval and uses the run that the pipeline started", async () => {
+  const started = { ...passed, run_number: 30, run_started_at: "2026-01-01T00:00:05Z" };
+  const api = fakeApi({ pulls: [pull(1)], runs: { "sha-1": [unapproved, started] } });
+  const summary = await run(api);
+  assert.deepEqual(summary.merged, [1]);
+  assert.deepEqual(names(api)[0], ["deleteRun", 8]);
+});
+
+test("a CI run that waits for an approval is not a CI result", async () => {
+  const api = fakeApi({ pulls: [pull(1)], runs: { "sha-1": [unapproved] } });
+  const summary = await run(api);
+  assert.deepEqual(summary.merged, []);
+  assert.deepEqual(summary.rework, []);
+  assert.deepEqual(names(api), [["deleteRun", 8]]);
+});
+
+test("uses the CI run that started last, not the one with the highest number", async () => {
+  const cancelled = { ...failed, run_number: 120, run_started_at: "2026-01-01T00:00:00Z" };
+  const approved = { ...passed, run_number: 119, run_started_at: "2026-01-01T00:03:00Z" };
+  const api = fakeApi({ pulls: [pull(1)], runs: { "sha-1": [cancelled, approved] } });
+  const summary = await run(api);
+  assert.deepEqual(summary.merged, [1]);
+  assert.deepEqual(summary.rework, []);
 });

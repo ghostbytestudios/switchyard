@@ -203,6 +203,8 @@ The pipeline does not update a draft pull request or a pull request with the `ho
 
 If an update has a merge conflict, the pipeline adds the `needs-rework` label and a comment.
 
+GitHub makes a second CI run for each update by the pipeline. That run does not start. It waits for an approval, and the pull request shows a prompt to approve it. The pipeline does not use that run, because the CI run that the pipeline starts gives the result. The next run of the pipeline removes the run that waits. Do not approve that run. An approval stops the CI run of the pipeline and starts the same checks again.
+
 After you merge a pull request, the other pull requests that need approval get the update immediately. Their CI runs take some minutes. Thus a second merge is possible only after CI passes on the updated branch.
 
 ### Branch protection

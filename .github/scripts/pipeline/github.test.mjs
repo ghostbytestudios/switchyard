@@ -40,17 +40,20 @@ test("reads all pages of a list", async () => {
   );
 });
 
-test("picks the newest CI run for a commit", async () => {
+test("reads the CI runs for a commit", async () => {
   const { client, requests } = api(() => ({
     data: { workflow_runs: [{ id: 1, run_number: 4 }, { id: 2, run_number: 9 }, { id: 3, run_number: 6 }] },
   }));
-  assert.equal((await client.latestCiRun("abc")).id, 2);
+  assert.deepEqual((await client.ciRuns("abc")).map((run) => run.id), [1, 2, 3]);
   assert.equal(requests[0].path, "/actions/workflows/ci.yml/runs?head_sha=abc&per_page=100&page=1");
 });
 
-test("gives null when a commit has no CI run", async () => {
-  const { client } = api(() => ({ data: { workflow_runs: [] } }));
-  assert.equal(await client.latestCiRun("abc"), null);
+test("deleteRun reports a refusal and does not stop", async () => {
+  const removed = api(() => ({ status: 204 }));
+  assert.equal(await removed.client.deleteRun(9), true);
+  assert.deepEqual(removed.requests[0], { method: "DELETE", path: "/actions/runs/9", body: undefined });
+  const refused = api(() => ({ status: 403, data: { message: "Forbidden" } }));
+  assert.equal(await refused.client.deleteRun(9), false);
 });
 
 test("reads the jobs of the latest attempt of a run", async () => {

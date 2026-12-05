@@ -7,7 +7,9 @@ import {
   isApprovalComment,
   isReworkComment,
   isStaleRun,
+  latestRun,
   protectedFiles,
+  unapprovedBotRuns,
 } from "./decide.mjs";
 
 const HEAD_POLL_ATTEMPTS = 30;
@@ -28,7 +30,12 @@ export async function reconcile({ api, config, repo, log = () => {}, sleep = def
     const labels = pull.labels.map((label) => label.name);
     const sha = pull.head.sha;
     const blocked = pull.draft || labels.includes(hold);
-    const run = await api.latestCiRun(sha);
+    const runs = await api.ciRuns(sha);
+    for (const stray of unapprovedBotRuns(runs)) {
+      const removed = await api.deleteRun(stray.id);
+      log(`#${pull.number}: CI run ${stray.id} waits for an approval, ${removed ? "removed" : "not removed"}`);
+    }
+    const run = latestRun(runs);
     const jobs = run ? await api.runJobs(run.id) : [];
     const gate = jobs.find((job) => job.name === config.gateJob) ?? null;
     const state = ciState(run, gate);

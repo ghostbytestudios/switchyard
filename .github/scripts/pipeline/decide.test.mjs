@@ -9,7 +9,9 @@ import {
   isProtected,
   isReworkComment,
   isStaleRun,
+  latestRun,
   protectedFiles,
+  unapprovedBotRuns,
 } from "./decide.mjs";
 
 const bot = { login: "github-actions[bot]" };
@@ -83,4 +85,31 @@ test("isStaleRun finds the failed stale job", () => {
   assert.equal(isStaleRun([{ name: "stale", conclusion: "cancelled" }], "stale"), false);
   assert.equal(isStaleRun([], "stale"), false);
   assert.equal(isStaleRun(stale, undefined), false);
+});
+
+test("latestRun takes the run that started last and ignores a run that waits for an approval", () => {
+  const first = { id: 1, run_number: 5, run_started_at: "2026-01-01T00:00:00Z", conclusion: "failure" };
+  const second = { id: 2, run_number: 4, run_started_at: "2026-01-01T00:05:00Z", conclusion: "success" };
+  const waiting = { id: 3, run_number: 6, run_started_at: "2026-01-01T00:09:00Z", conclusion: "action_required" };
+  assert.equal(latestRun([first, second, waiting]).id, 2);
+  assert.equal(latestRun([waiting]), null);
+  assert.equal(latestRun([]), null);
+  const sameTime = [
+    { id: 4, run_number: 7, run_started_at: "2026-01-01T00:00:00Z" },
+    { id: 5, run_number: 8, run_started_at: "2026-01-01T00:00:00Z" },
+  ];
+  assert.equal(latestRun(sameTime).id, 5);
+  assert.equal(latestRun([{ id: 6, run_number: 1, created_at: "2026-01-01T00:00:00Z" }, { id: 7, run_number: 2 }]).id, 6);
+});
+
+test("unapprovedBotRuns finds only pull request runs of the Actions bot that wait for an approval", () => {
+  const base = { event: "pull_request", conclusion: "action_required", actor: { login: "github-actions[bot]" } };
+  const runs = [
+    { id: 1, ...base },
+    { id: 2, ...base, actor: { login: "stranger" } },
+    { id: 3, ...base, conclusion: "success" },
+    { id: 4, ...base, event: "workflow_dispatch" },
+    { id: 5, ...base, actor: null },
+  ];
+  assert.deepEqual(unapprovedBotRuns(runs).map((run) => run.id), [1]);
 });
