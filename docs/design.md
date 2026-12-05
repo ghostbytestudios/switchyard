@@ -7,6 +7,7 @@ The team made three design directions. The team selected **Control Room** and ma
 ## Principles
 
 - **The run is the most important item.** The canvas and the timeline lane use the same vertical positions. Thus a node and its bars show as one row.
+- **The palette is for edits, the lane is for runs.** While the node palette is open, the timeline lane does not show, so that the canvas keeps its width. A run closes the palette and shows the lane again.
 - **Color shows state.** Accent color is "running". Green is "done". Amber is "waits for a person". Red is "failed". Dotted gray is "not on this path". Other items do not have color.
 - **Fault injection is a main control of the demo.** It is not in a debug menu. The demo must show how a run recovers from a failure. A user workspace does not show it.
 - **Numbers are honest.** The demo shows that tokens and cost are simulated estimates. A user workspace shows that the cost is an estimate.

@@ -43,6 +43,41 @@ export const kindLabel: Record<NodeType, string> = {
 
 export const isEntry = (type: NodeType) => type === 'trigger' || type === 'schedule';
 
+export const nodeCategories = ['Start', 'AI', 'Tools and data', 'Logic', 'People', 'Output and notes'] as const;
+export type NodeCategory = (typeof nodeCategories)[number];
+export type CatalogEntry = { category: NodeCategory; description: string; keywords: string };
+
+export const nodeCatalog: Record<NodeType, CatalogEntry> = {
+  trigger: { category: 'Start', description: 'Starts the workflow when you run it or when a webhook calls it.', keywords: 'start manual webhook api' },
+  schedule: { category: 'Start', description: 'Starts the workflow at set times.', keywords: 'start cron timer time interval' },
+  agent: { category: 'AI', description: 'A model reads a prompt, can use tools and writes an answer.', keywords: 'llm model prompt chat ai' },
+  model_router: { category: 'AI', description: 'A model selects one of the routes.', keywords: 'llm classify branch ai condition' },
+  tool: { category: 'Tools and data', description: 'Runs one tool with the arguments that you set.', keywords: 'function custom mcp call' },
+  http: { category: 'Tools and data', description: 'Sends one HTTP request to an API.', keywords: 'api rest request connection url fetch' },
+  router: { category: 'Logic', description: 'Selects a route with conditions.', keywords: 'if switch condition branch filter' },
+  foreach: { category: 'Logic', description: 'Runs a group of nodes one time for each item of a list.', keywords: 'loop iterate list items batch' },
+  loop: { category: 'Logic', description: 'Repeats a group of nodes until a condition is true.', keywords: 'repeat while until iterate' },
+  subworkflow: { category: 'Logic', description: 'Runs a different workflow as one step.', keywords: 'call execute flow nested' },
+  approval: { category: 'People', description: 'Stops the run until a person approves or rejects.', keywords: 'human review wait checkpoint' },
+  output: { category: 'Output and notes', description: 'Writes the final output of the run.', keywords: 'result end reply response' },
+  note: { category: 'Output and notes', description: 'A text note on the canvas. The run ignores it.', keywords: 'comment sticky text' },
+};
+
+export type PaletteGroup = { category: NodeCategory; types: NodeType[] };
+
+export function paletteGroups(query: string, external: boolean): PaletteGroup[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const types = (Object.keys(nodeCatalog) as NodeType[]).filter((type) => {
+    if (type === 'http' && !external) return false;
+    const entry = nodeCatalog[type];
+    const text = `${kindLabel[type]} ${type} ${entry.category} ${entry.description} ${entry.keywords}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+  return nodeCategories
+    .map((category) => ({ category, types: types.filter((type) => nodeCatalog[type].category === category) }))
+    .filter((group) => group.types.length > 0);
+}
+
 const ROUTE_PREFIX = 'route:';
 
 export function toFlowNode(node: WorkflowNode): EditorNode {
@@ -212,6 +247,37 @@ export function nextNodeId(type: NodeType, nodes: Pick<EditorNode, 'id'>[]): str
     const id = `${type}_${i}`;
     if (!taken.has(id)) return id;
   }
+}
+
+export type Duplicate = { nodes: EditorNode[]; edges: EditorEdge[]; skipped: number };
+
+export function duplicateNodes(source: EditorNode[], edges: EditorEdge[], existing: EditorNode[], offset: XYPosition = { x: 40, y: 40 }): Duplicate {
+  const hasEntry = existing.some((n) => isEntry(n.data.node.type));
+  const copied = source.filter((n) => !(hasEntry && isEntry(n.data.node.type)));
+  const ids = new Map<string, string>();
+  const nodes: EditorNode[] = [];
+  for (const item of copied) {
+    const node = item.data.node;
+    const id = nextNodeId(node.type, [...existing, ...nodes]);
+    ids.set(item.id, id);
+    const position = { x: Math.round(item.position.x + offset.x), y: Math.round(item.position.y + offset.y) };
+    const name = node.type === 'note' ? node.name : `${node.name.replace(/ copy$/, '').slice(0, 75)} copy`;
+    const copy = { ...structuredClone(node), id, name, position } as WorkflowNode;
+    nodes.push({ ...toFlowNode(copy), selected: true });
+  }
+  const taken = new Set(edges.map((e) => e.id));
+  const added: EditorEdge[] = [];
+  for (const edge of edges) {
+    const from = ids.get(edge.source);
+    const to = ids.get(edge.target);
+    if (!from || !to) continue;
+    const base = `e_${from}_${to}`;
+    let id = base;
+    for (let i = 2; taken.has(id); i++) id = `${base}_${i}`;
+    taken.add(id);
+    added.push({ id, source: from, target: to, sourceHandle: edge.sourceHandle ?? null, data: edge.data ? { ...edge.data } : {} });
+  }
+  return { nodes, edges: added, skipped: source.length - copied.length };
 }
 
 export function defaultNode(type: NodeType, id: string, position: XYPosition, tools: ToolOption[]): WorkflowNode {

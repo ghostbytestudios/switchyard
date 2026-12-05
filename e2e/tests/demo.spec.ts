@@ -48,6 +48,7 @@ test('a workflow from a template saves a new version', async ({ page }) => {
   await card.getByRole('button', { name: 'Use template' }).click();
   await expect(page).toHaveURL(/\/workflows\/[0-9a-f-]+$/);
   await expect(page.getByText('Saved as v1')).toBeVisible();
+  await page.getByRole('button', { name: 'Add node' }).click();
   await page.getByRole('button', { name: 'Note', exact: true }).click();
   await expect(page.getByText('Unsaved changes')).toBeVisible();
   await page.getByRole('button', { name: 'Save version' }).click();
@@ -72,6 +73,7 @@ test('the builder adds a sub-workflow node and reports a node without a workflow
   const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Incident summary' }) });
   await card.getByRole('button', { name: 'Use template' }).click();
   await expect(page.getByText('Saved as v1')).toBeVisible();
+  await page.getByRole('button', { name: 'Add node' }).click();
   await page.getByRole('button', { name: 'Sub-workflow', exact: true }).click();
   await expect(page.getByLabel('Workflow', { exact: true })).toBeVisible();
   await expect(page.getByText('Run a workflow (config.workflowId): Select a workflow.')).toBeVisible();
@@ -87,6 +89,7 @@ test('the demo shows the fault injection panel and the simulated model', async (
   await openTriage(page);
   await expect(page.getByRole('heading', { name: 'Fault injection' })).toBeVisible();
   await expect(page.getByLabel('Seed')).toBeVisible();
+  await page.getByRole('button', { name: 'Add node' }).click();
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
   await expect(page.getByLabel('Model', { exact: true })).toHaveValue('simulated');
   await expect(page.getByLabel('Persona')).toBeVisible();

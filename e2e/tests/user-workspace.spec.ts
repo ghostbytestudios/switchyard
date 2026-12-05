@@ -61,6 +61,7 @@ test('the builder of a user workspace has no fault injection, no simulated model
   await expect(problem).toHaveCount(0);
   await expect(model.locator('option')).toHaveText(['Team key (Anthropic)']);
 
+  await page.getByRole('button', { name: 'Add node' }).click();
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('New agent');
   await expect(model).not.toHaveValue('simulated');

@@ -3,9 +3,13 @@ import type { NodeOf, WorkflowGraph } from '@switchyard/shared';
 import {
   connectionProblem,
   defaultNode,
+  duplicateNodes,
   edgeFromConnection,
   graphProblems,
   nextNodeId,
+  nodeCatalog,
+  nodeCategories,
+  paletteGroups,
   remapRouterEdges,
   sourceHandles,
   toFlowEdges,
@@ -233,5 +237,69 @@ describe('sub-workflow nodes', () => {
   it('accepts a node that has a workflow', () => {
     const ready = toFlowNodes({ state: {}, nodes: [defaultNode('trigger', 'start', at, tools), { ...call, config: { ...call.config, workflowId: 'wf-1' } }, defaultNode('output', 'done', at, tools)], edges: [] });
     expect(graphProblems(toGraph(ready, links, {}))).toEqual([]);
+  });
+});
+
+describe('the node palette', () => {
+  const typesOf = (query: string, external = true) => paletteGroups(query, external).flatMap((g) => g.types);
+
+  it('shows each node type one time, in the sequence of the categories', () => {
+    const groups = paletteGroups('', true);
+    expect(groups.map((g) => g.category)).toEqual([...nodeCategories]);
+    expect(typesOf('').sort()).toEqual(Object.keys(nodeCatalog).sort());
+    expect(groups.find((g) => g.category === 'Logic')!.types).toEqual(['router', 'foreach', 'loop', 'subworkflow']);
+  });
+
+  it('finds a node by its name, its description or a related word', () => {
+    expect(typesOf('http')).toEqual(['http']);
+    expect(typesOf('  LOOP ')).toEqual(['foreach', 'loop']);
+    expect(typesOf('human')).toEqual(['approval']);
+    expect(typesOf('model route')).toEqual(['model_router']);
+    expect(typesOf('logic')).toEqual(['router', 'foreach', 'loop', 'subworkflow']);
+    expect(paletteGroups('no such node', true)).toEqual([]);
+  });
+
+  it('hides the HTTP request node when connectors are off', () => {
+    expect(typesOf('', false)).not.toContain('http');
+    expect(typesOf('rest', false)).toEqual([]);
+  });
+});
+
+describe('duplicateNodes', () => {
+  const nodes = toFlowNodes(graph);
+  const edges = toFlowEdges(graph);
+  const pick = (...ids: string[]) => nodes.filter((n) => ids.includes(n.id));
+
+  it('copies nodes with new ids, an offset and the connections between them', () => {
+    const copy = duplicateNodes(pick('gate', 'writer'), edges, nodes);
+    expect(copy.skipped).toBe(0);
+    expect(copy.nodes.map((n) => n.id)).toEqual(['approval_1', 'agent_1']);
+    expect(copy.nodes.map((n) => n.data.node.name)).toEqual(['New approval copy', 'New agent copy']);
+    expect(copy.nodes.every((n) => n.selected && n.position.x === 40 && n.position.y === 40)).toBe(true);
+    const between = edges.filter((e) => ['gate', 'writer'].includes(e.source) && ['gate', 'writer'].includes(e.target));
+    expect(copy.edges).toHaveLength(between.length);
+    for (const edge of copy.edges) {
+      expect(['approval_1', 'agent_1']).toContain(edge.source);
+      expect(['approval_1', 'agent_1']).toContain(edge.target);
+      expect(edges.map((e) => e.id)).not.toContain(edge.id);
+    }
+    const all = toGraph([...nodes, ...copy.nodes], [...edges, ...copy.edges], {});
+    expect(new Set(all.nodes.map((n) => n.id)).size).toBe(all.nodes.length);
+    expect(new Set(all.edges.map((e) => e.id)).size).toBe(all.edges.length);
+  });
+
+  it('does not copy the start node when the workflow has one', () => {
+    const copy = duplicateNodes(pick('start', 'done'), edges, nodes);
+    expect(copy.skipped).toBe(1);
+    expect(copy.nodes.map((n) => n.data.node.type)).toEqual(['output']);
+    expect(copy.edges).toEqual([]);
+  });
+
+  it('gives each copy of the same node a different id and keeps one "copy" in the name', () => {
+    const first = duplicateNodes(pick('writer'), edges, nodes);
+    const second = duplicateNodes(first.nodes, [], [...nodes, ...first.nodes]);
+    expect(second.nodes[0]!.id).toBe('agent_2');
+    expect(second.nodes[0]!.data.node.name).toBe('New agent copy');
+    expect(duplicateNodes(pick('note_1'), edges, nodes).nodes[0]!.data.node.name).toBe('Note');
   });
 });
